@@ -14,7 +14,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { useToast } from '@/hooks/use-toast'
 import useFinancialStore, { addReceivable } from '@/stores/useFinancialStore'
-import { NovoLancamentoModal } from '@/components/financeiro/NovoLancamentoModal'
+import { NovaContaReceberModal } from '@/components/financeiro/NovaContaReceberModal'
 
 export default function ContasReceber() {
   const { toast } = useToast()
@@ -52,7 +52,8 @@ export default function ContasReceber() {
   const filteredReceivables = receivables.filter(
     (r) =>
       r.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      r.accountName.toLowerCase().includes(searchTerm.toLowerCase()),
+      r.accountName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      r.clienteName?.toLowerCase().includes(searchTerm.toLowerCase()),
   )
 
   return (
@@ -65,7 +66,7 @@ export default function ContasReceber() {
           </p>
         </div>
 
-        <NovoLancamentoModal type="receivable" onSave={handleSave} />
+        <NovaContaReceberModal onSave={handleSave} />
       </div>
 
       <Card className="border-[#e6e6e6]">
@@ -86,7 +87,7 @@ export default function ContasReceber() {
           <Table>
             <TableHeader className="bg-muted/30">
               <TableRow>
-                <TableHead>Cliente / Origem</TableHead>
+                <TableHead>Origem / Cliente</TableHead>
                 <TableHead>Plano de Contas</TableHead>
                 <TableHead>Previsão</TableHead>
                 <TableHead className="text-right">Valor</TableHead>
@@ -97,7 +98,16 @@ export default function ContasReceber() {
             <TableBody>
               {filteredReceivables.map((conta) => (
                 <TableRow key={conta.id}>
-                  <TableCell className="font-medium">{conta.description}</TableCell>
+                  <TableCell className="font-medium">
+                    <div className="flex flex-col">
+                      <span>{conta.description}</span>
+                      {conta.clienteName && (
+                        <span className="text-xs text-muted-foreground font-normal">
+                          {conta.clienteName}
+                        </span>
+                      )}
+                    </div>
+                  </TableCell>
                   <TableCell className="text-muted-foreground">
                     <Badge variant="outline" className="font-normal border-[#e6e6e6] bg-slate-50">
                       {conta.accountId} - {conta.accountName}

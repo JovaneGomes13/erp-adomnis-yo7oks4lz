@@ -14,7 +14,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { useToast } from '@/hooks/use-toast'
 import useFinancialStore, { addPayable } from '@/stores/useFinancialStore'
-import { NovoLancamentoModal } from '@/components/financeiro/NovoLancamentoModal'
+import { NovaContaPagarModal } from '@/components/financeiro/NovaContaPagarModal'
 
 export default function ContasPagar() {
   const { toast } = useToast()
@@ -52,7 +52,8 @@ export default function ContasPagar() {
   const filteredPayables = payables.filter(
     (p) =>
       p.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.accountName.toLowerCase().includes(searchTerm.toLowerCase()),
+      p.accountName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      p.fornecedorName?.toLowerCase().includes(searchTerm.toLowerCase()),
   )
 
   return (
@@ -65,7 +66,7 @@ export default function ContasPagar() {
           </p>
         </div>
 
-        <NovoLancamentoModal type="payable" onSave={handleSave} />
+        <NovaContaPagarModal onSave={handleSave} />
       </div>
 
       <Card className="border-[#e6e6e6]">
@@ -73,7 +74,7 @@ export default function ContasPagar() {
           <div className="flex items-center gap-4 p-4 border-b border-[#e6e6e6] bg-[#fdfdfd]">
             <div className="relative flex-1 max-w-sm">
               <Input
-                placeholder="Filtrar por descrição ou categoria..."
+                placeholder="Filtrar por descrição, fornecedor ou categoria..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="border-[#e6e6e6]"
@@ -97,7 +98,16 @@ export default function ContasPagar() {
             <TableBody>
               {filteredPayables.map((conta) => (
                 <TableRow key={conta.id}>
-                  <TableCell className="font-medium">{conta.description}</TableCell>
+                  <TableCell className="font-medium">
+                    <div className="flex flex-col">
+                      <span>{conta.description}</span>
+                      {conta.fornecedorName && (
+                        <span className="text-xs text-muted-foreground font-normal">
+                          {conta.fornecedorName}
+                        </span>
+                      )}
+                    </div>
+                  </TableCell>
                   <TableCell className="text-muted-foreground">
                     <Badge variant="outline" className="font-normal border-[#e6e6e6] bg-slate-50">
                       {conta.accountId} - {conta.accountName}

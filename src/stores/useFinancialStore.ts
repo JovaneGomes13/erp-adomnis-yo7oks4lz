@@ -44,6 +44,24 @@ export const CHART_OF_ACCOUNTS = [
   },
 ]
 
+export const FORMAS_PAGAMENTO = ['PIX', 'Boleto', 'Dinheiro', 'Cartão de Crédito', 'Transferência']
+export const CONTAS_PAGAMENTO = ['Caixa Físico', 'Banco Itaú (C/C)', 'Banco Santander (Poupança)']
+export const CLIENTES_MOCK_OPTIONS = [
+  { value: 'c1', label: 'Tech Solutions S/A' },
+  { value: 'c2', label: 'Comércio Varejista Ltda' },
+  { value: 'c3', label: 'Consultoria Alpha' },
+]
+export const FORNECEDORES_MOCK_OPTIONS = [
+  { value: 'f1', label: 'Distribuidora Alpha' },
+  { value: 'f2', label: 'AWS Cloud Services' },
+  { value: 'f3', label: 'Imobiliária Centro' },
+]
+export const PRODUTOS_MOCK_OPTIONS = [
+  { value: 'p1', label: 'Servidor Rack 1U' },
+  { value: 'p2', label: 'Licença Software Anual' },
+  { value: 'p3', label: 'Consultoria Técnica (Horas)' },
+]
+
 export type Movement = {
   id: string | number
   date: string
@@ -65,6 +83,7 @@ export type Payable = {
   accountId: string
   accountName: string
   status: string
+  fornecedorName?: string
 }
 
 export type Receivable = {
@@ -76,6 +95,7 @@ export type Receivable = {
   accountId: string
   accountName: string
   status: string
+  clienteName?: string
 }
 
 type FinancialState = {
@@ -118,34 +138,13 @@ const MOCK_MOVEMENTS: Movement[] = [
     type: 'out',
     status: 'Confirmado',
   },
-  {
-    id: 4,
-    date: '18/03/2026 14:20',
-    desc: 'Venda Balcão #00125',
-    accountId: '1.1',
-    accountName: 'Vendas de Produtos',
-    method: 'PIX',
-    val: 120.5,
-    type: 'in',
-    status: 'Pendente',
-  },
-  {
-    id: 5,
-    date: '18/03/2026 15:10',
-    desc: 'Venda Cancelada #00126',
-    accountId: '1.1',
-    accountName: 'Vendas de Produtos',
-    method: 'Cartão',
-    val: 89.9,
-    type: 'in',
-    status: 'Cancelado',
-  },
 ]
 
 const MOCK_PAYABLES: Payable[] = [
   {
     id: 'p1',
     description: 'Aluguel Escritório',
+    fornecedorName: 'Imobiliária Centro',
     value: 3500.0,
     dueDate: '2026-03-15',
     accountId: '2.1',
@@ -155,28 +154,20 @@ const MOCK_PAYABLES: Payable[] = [
   {
     id: 'p2',
     description: 'AWS Cloud',
+    fornecedorName: 'AWS Cloud Services',
     value: 1250.4,
     dueDate: '2026-03-18',
     accountId: '2.4',
     accountName: 'Material de Consumo',
     status: 'Pendente',
   },
-  {
-    id: 'p3',
-    description: 'Internet Corporativa',
-    value: 350.0,
-    dueDate: '2026-03-10',
-    paymentDate: '2026-03-10',
-    accountId: '2.4',
-    accountName: 'Material de Consumo',
-    status: 'Pago',
-  },
 ]
 
 const MOCK_RECEIVABLES: Receivable[] = [
   {
     id: 'r1',
-    description: 'Tech Solutions S/A (Projeto ERP)',
+    description: 'Projeto ERP',
+    clienteName: 'Tech Solutions S/A',
     value: 15500.0,
     dueDate: '2026-03-20',
     accountId: '1.2',
@@ -185,22 +176,14 @@ const MOCK_RECEIVABLES: Receivable[] = [
   },
   {
     id: 'r2',
-    description: 'Consultoria Alpha',
+    description: 'Consultoria Mensal',
+    clienteName: 'Consultoria Alpha',
     value: 4200.0,
     dueDate: '2026-03-12',
     receiptDate: '2026-03-12',
     accountId: '1.2',
     accountName: 'Serviços Prestados',
     status: 'Recebido',
-  },
-  {
-    id: 'r3',
-    description: 'Varejo Brasil',
-    value: 8900.0,
-    dueDate: '2026-03-10',
-    accountId: '1.1',
-    accountName: 'Vendas de Produtos',
-    status: 'Atrasado',
   },
 ]
 
