@@ -1205,6 +1205,10 @@ body{
   width: 100px;
 }
 
+.w-\[180px\]{
+  width: 180px;
+}
+
 .w-\[1px\]{
   width: 1px;
 }
@@ -2355,6 +2359,10 @@ body{
 
 .underline{
   text-decoration-line: underline;
+}
+
+.line-through{
+  text-decoration-line: line-through;
 }
 
 .underline-offset-4{

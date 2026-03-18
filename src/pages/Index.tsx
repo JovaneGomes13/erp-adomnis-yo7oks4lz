@@ -134,7 +134,7 @@ export default function Index() {
             asChild
             className="flex-1 sm:flex-none bg-[#024756] text-white hover:bg-[#024756]/90 shadow-sm transition-all"
           >
-            <Link to="/pdv">
+            <Link to="/pdv/movimentacao">
               <Store className="w-4 h-4 mr-2" />
               Abrir PDV
             </Link>
