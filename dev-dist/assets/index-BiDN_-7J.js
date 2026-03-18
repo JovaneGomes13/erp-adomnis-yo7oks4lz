@@ -54494,6 +54494,267 @@ function Badge({ className, variant, ...props }) {
 	});
 }
 //#endregion
+//#region src/stores/main.ts
+function createStore(initialState) {
+	let state = initialState;
+	const listeners = /* @__PURE__ */ new Set();
+	const subscribe = (listener) => {
+		listeners.add(listener);
+		return () => listeners.delete(listener);
+	};
+	const getSnapshot = () => state;
+	const setState = (updater) => {
+		state = updater(state);
+		listeners.forEach((l) => l());
+	};
+	const useStore = () => {
+		return (0, import_react.useSyncExternalStore)(subscribe, getSnapshot);
+	};
+	useStore.getState = getSnapshot;
+	useStore.setState = setState;
+	return useStore;
+}
+var formatDate = (d) => {
+	return `${d.getDate().toString().padStart(2, "0")}/${(d.getMonth() + 1).toString().padStart(2, "0")}/${d.getFullYear()} ${d.getHours().toString().padStart(2, "0")}:${d.getMinutes().toString().padStart(2, "0")}`;
+};
+//#endregion
+//#region src/stores/useFinancialStore.ts
+var CHART_OF_ACCOUNTS = [
+	{
+		group: "1. Receitas",
+		accounts: [
+			{
+				id: "1.1",
+				name: "Vendas de Produtos",
+				type: "in"
+			},
+			{
+				id: "1.2",
+				name: "Serviços Prestados",
+				type: "in"
+			},
+			{
+				id: "1.3",
+				name: "Rendimentos Financeiros",
+				type: "in"
+			}
+		]
+	},
+	{
+		group: "2. Despesas Operacionais",
+		accounts: [
+			{
+				id: "2.1",
+				name: "Aluguel",
+				type: "out"
+			},
+			{
+				id: "2.2",
+				name: "Energia Elétrica",
+				type: "out"
+			},
+			{
+				id: "2.3",
+				name: "Salários e Encargos",
+				type: "out"
+			},
+			{
+				id: "2.4",
+				name: "Material de Consumo",
+				type: "out"
+			}
+		]
+	},
+	{
+		group: "3. Despesas com Vendas",
+		accounts: [
+			{
+				id: "3.1",
+				name: "Comissões",
+				type: "out"
+			},
+			{
+				id: "3.2",
+				name: "Fretes e Logística",
+				type: "out"
+			},
+			{
+				id: "3.3",
+				name: "Marketing e Publicidade",
+				type: "out"
+			}
+		]
+	},
+	{
+		group: "4. Impostos",
+		accounts: [
+			{
+				id: "4.1",
+				name: "Simples Nacional",
+				type: "out"
+			},
+			{
+				id: "4.2",
+				name: "ICMS",
+				type: "out"
+			},
+			{
+				id: "4.3",
+				name: "ISS",
+				type: "out"
+			}
+		]
+	},
+	{
+		group: "5. Outros Movimentos",
+		accounts: [
+			{
+				id: "5.1",
+				name: "Ajuste de Saldo",
+				type: "both"
+			},
+			{
+				id: "5.2",
+				name: "Aporte de Sócios",
+				type: "in"
+			},
+			{
+				id: "5.3",
+				name: "Retirada de Lucros",
+				type: "out"
+			}
+		]
+	}
+];
+var useFinancialStore = createStore({
+	movements: [
+		{
+			id: 1,
+			date: "18/03/2026 08:30",
+			desc: "Abertura de Caixa (João)",
+			accountId: "5.1",
+			accountName: "Ajuste de Saldo",
+			method: "-",
+			val: 150,
+			type: "in",
+			status: "Confirmado"
+		},
+		{
+			id: 2,
+			date: "18/03/2026 09:15",
+			desc: "Venda Balcão #00124",
+			accountId: "1.1",
+			accountName: "Vendas de Produtos",
+			method: "Dinheiro",
+			val: 45.9,
+			type: "in",
+			status: "Confirmado"
+		},
+		{
+			id: 3,
+			date: "18/03/2026 11:00",
+			desc: "Sangria para pagamento água",
+			accountId: "2.2",
+			accountName: "Energia Elétrica",
+			method: "Dinheiro",
+			val: 50,
+			type: "out",
+			status: "Confirmado"
+		},
+		{
+			id: 4,
+			date: "18/03/2026 14:20",
+			desc: "Venda Balcão #00125",
+			accountId: "1.1",
+			accountName: "Vendas de Produtos",
+			method: "PIX",
+			val: 120.5,
+			type: "in",
+			status: "Pendente"
+		},
+		{
+			id: 5,
+			date: "18/03/2026 15:10",
+			desc: "Venda Cancelada #00126",
+			accountId: "1.1",
+			accountName: "Vendas de Produtos",
+			method: "Cartão",
+			val: 89.9,
+			type: "in",
+			status: "Cancelado"
+		}
+	],
+	payables: [
+		{
+			id: "p1",
+			description: "Aluguel Escritório",
+			value: 3500,
+			dueDate: "2026-03-15",
+			accountId: "2.1",
+			accountName: "Aluguel",
+			status: "Atrasado"
+		},
+		{
+			id: "p2",
+			description: "AWS Cloud",
+			value: 1250.4,
+			dueDate: "2026-03-18",
+			accountId: "2.4",
+			accountName: "Material de Consumo",
+			status: "Pendente"
+		},
+		{
+			id: "p3",
+			description: "Internet Corporativa",
+			value: 350,
+			dueDate: "2026-03-10",
+			paymentDate: "2026-03-10",
+			accountId: "2.4",
+			accountName: "Material de Consumo",
+			status: "Pago"
+		}
+	],
+	receivables: [
+		{
+			id: "r1",
+			description: "Tech Solutions S/A (Projeto ERP)",
+			value: 15500,
+			dueDate: "2026-03-20",
+			accountId: "1.2",
+			accountName: "Serviços Prestados",
+			status: "Pendente"
+		},
+		{
+			id: "r2",
+			description: "Consultoria Alpha",
+			value: 4200,
+			dueDate: "2026-03-12",
+			receiptDate: "2026-03-12",
+			accountId: "1.2",
+			accountName: "Serviços Prestados",
+			status: "Recebido"
+		},
+		{
+			id: "r3",
+			description: "Varejo Brasil",
+			value: 8900,
+			dueDate: "2026-03-10",
+			accountId: "1.1",
+			accountName: "Vendas de Produtos",
+			status: "Atrasado"
+		}
+	]
+});
+var addMovement = (mov) => {
+	useFinancialStore.setState((state) => ({ movements: [mov, ...state.movements] }));
+};
+var addPayable = (payable) => {
+	useFinancialStore.setState((state) => ({ payables: [payable, ...state.payables] }));
+};
+var addReceivable = (receivable) => {
+	useFinancialStore.setState((state) => ({ receivables: [receivable, ...state.receivables] }));
+};
+//#endregion
 //#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+react-label@2.1.8_@types+react-dom@19.2.3_@types+react@19.2.14__@types+react@_55fa612a976b7bdfbf4dcdd93d861aab/node_modules/@radix-ui/react-label/dist/index.mjs
 var NAME = "Label";
 var Label$2 = import_react.forwardRef((props, forwardedRef) => {
@@ -55613,364 +55874,496 @@ var SelectSeparator = import_react.forwardRef(({ className, ...props }, ref) => 
 }));
 SelectSeparator.displayName = Separator.displayName;
 //#endregion
+//#region src/components/financeiro/NovoLancamentoModal.tsx
+function NovoLancamentoModal({ type, onSave }) {
+	const [open, setOpen] = (0, import_react.useState)(false);
+	const [accountId, setAccountId] = (0, import_react.useState)("");
+	const [status, setStatus] = (0, import_react.useState)("Pendente");
+	const isPagar = type === "payable";
+	const filteredAccounts = (0, import_react.useMemo)(() => {
+		const targetType = isPagar ? "out" : "in";
+		return CHART_OF_ACCOUNTS.map((group) => ({
+			...group,
+			accounts: group.accounts.filter((acc) => acc.type === targetType || acc.type === "both")
+		})).filter((group) => group.accounts.length > 0);
+	}, [isPagar]);
+	const handleSubmit = (e) => {
+		e.preventDefault();
+		const formData = new FormData(e.currentTarget);
+		let accountName = "";
+		CHART_OF_ACCOUNTS.forEach((group) => {
+			group.accounts.forEach((acc) => {
+				if (acc.id === accountId) accountName = acc.name;
+			});
+		});
+		onSave({
+			id: Date.now().toString(),
+			description: formData.get("description"),
+			value: parseFloat(formData.get("value")),
+			dueDate: formData.get("dueDate"),
+			...isPagar ? { paymentDate: formData.get("actionDate") } : { receiptDate: formData.get("actionDate") },
+			accountId,
+			accountName,
+			status
+		});
+		setOpen(false);
+		setAccountId("");
+		setStatus("Pendente");
+	};
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Sheet, {
+		"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:79:5",
+		"data-prohibitions": "[editContent]",
+		open,
+		onOpenChange: setOpen,
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SheetTrigger, {
+			"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:80:7",
+			"data-prohibitions": "[editContent]",
+			asChild: true,
+			children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
+				"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:81:9",
+				"data-prohibitions": "[editContent]",
+				className: isPagar ? "bg-rose-600 hover:bg-rose-700 text-white" : "bg-emerald-600 hover:bg-emerald-700 text-white",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, {
+						"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:88:11",
+						"data-prohibitions": "[editContent]",
+						className: "mr-2 h-4 w-4"
+					}),
+					" ",
+					isPagar ? "Nova Conta a Pagar" : "Novo Recebimento"
+				]
+			})
+		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SheetContent, {
+			"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:91:7",
+			"data-prohibitions": "[editContent]",
+			className: "sm:max-w-[425px] border-[#e6e6e6]",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SheetHeader, {
+				"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:92:9",
+				"data-prohibitions": "[editContent]",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SheetTitle, {
+					"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:93:11",
+					"data-prohibitions": "[editContent]",
+					className: "text-[#024756]",
+					children: isPagar ? "Nova Conta a Pagar" : "Novo Lançamento (Receita)"
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SheetDescription, {
+					"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:96:11",
+					"data-prohibitions": "[editContent]",
+					children: isPagar ? "Preencha os dados da despesa para inclusão nas obrigações." : "Registre uma nova previsão de entrada ou recebimento."
+				})]
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+				"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:102:9",
+				"data-prohibitions": "[editContent]",
+				onSubmit: handleSubmit,
+				className: "space-y-4 mt-6",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:103:11",
+						"data-prohibitions": "[]",
+						className: "space-y-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
+							"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:104:13",
+							"data-prohibitions": "[]",
+							children: "Descrição / Origem"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+							"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:105:13",
+							"data-prohibitions": "[editContent]",
+							name: "description",
+							placeholder: isPagar ? "Ex: Compra de Equipamentos" : "Nome do cliente ou origem",
+							required: true,
+							className: "border-[#e6e6e6]"
+						})]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:112:11",
+						"data-prohibitions": "[]",
+						className: "grid grid-cols-2 gap-4",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:113:13",
+							"data-prohibitions": "[]",
+							className: "space-y-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
+								"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:114:15",
+								"data-prohibitions": "[]",
+								children: "Valor (R$)"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+								"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:115:15",
+								"data-prohibitions": "[editContent]",
+								name: "value",
+								type: "number",
+								step: "0.01",
+								placeholder: "0,00",
+								required: true,
+								className: "border-[#e6e6e6]"
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:124:13",
+							"data-prohibitions": "[]",
+							className: "space-y-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
+								"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:125:15",
+								"data-prohibitions": "[]",
+								children: "Vencimento / Previsão"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+								"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:126:15",
+								"data-prohibitions": "[editContent]",
+								name: "dueDate",
+								type: "date",
+								required: true,
+								className: "border-[#e6e6e6]"
+							})]
+						})]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:130:11",
+						"data-prohibitions": "[editContent]",
+						className: "space-y-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
+							"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:131:13",
+							"data-prohibitions": "[]",
+							children: "Categoria (Plano de Contas)"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Select, {
+							"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:132:13",
+							"data-prohibitions": "[editContent]",
+							value: accountId,
+							onValueChange: setAccountId,
+							required: true,
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectTrigger, {
+								"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:133:15",
+								"data-prohibitions": "[]",
+								className: "border-[#e6e6e6]",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectValue, {
+									"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:134:17",
+									"data-prohibitions": "[editContent]",
+									placeholder: "Selecione a classificação..."
+								})
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectContent, {
+								"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:136:15",
+								"data-prohibitions": "[editContent]",
+								children: filteredAccounts.map((group) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SelectGroup, {
+									"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:138:19",
+									"data-prohibitions": "[editContent]",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectLabel, {
+										"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:139:21",
+										"data-prohibitions": "[editContent]",
+										className: "bg-muted/50 py-1 text-xs",
+										children: group.group
+									}), group.accounts.map((acc) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SelectItem, {
+										"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:141:23",
+										"data-prohibitions": "[editContent]",
+										value: acc.id,
+										children: [
+											acc.id,
+											" - ",
+											acc.name
+										]
+									}, acc.id))]
+								}, group.group))
+							})]
+						})]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:151:11",
+						"data-prohibitions": "[editContent]",
+						className: "grid grid-cols-2 gap-4",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:152:13",
+							"data-prohibitions": "[editContent]",
+							className: "space-y-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
+								"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:153:15",
+								"data-prohibitions": "[]",
+								children: "Status"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Select, {
+								"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:154:15",
+								"data-prohibitions": "[editContent]",
+								value: status,
+								onValueChange: setStatus,
+								required: true,
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectTrigger, {
+									"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:155:17",
+									"data-prohibitions": "[]",
+									className: "border-[#e6e6e6]",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectValue, {
+										"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:156:19",
+										"data-prohibitions": "[editContent]"
+									})
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SelectContent, {
+									"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:158:17",
+									"data-prohibitions": "[editContent]",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectItem, {
+										"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:159:19",
+										"data-prohibitions": "[]",
+										value: "Pendente",
+										children: "Pendente"
+									}), isPagar ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectItem, {
+										"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:162:23",
+										"data-prohibitions": "[]",
+										value: "Pago",
+										children: "Pago"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectItem, {
+										"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:163:23",
+										"data-prohibitions": "[]",
+										value: "Atrasado",
+										children: "Atrasado"
+									})] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectItem, {
+										"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:167:23",
+										"data-prohibitions": "[]",
+										value: "Recebido",
+										children: "Recebido"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectItem, {
+										"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:168:23",
+										"data-prohibitions": "[]",
+										value: "Atrasado",
+										children: "Atrasado"
+									})] })]
+								})]
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:174:13",
+							"data-prohibitions": "[editContent]",
+							className: "space-y-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Label$1, {
+								"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:175:15",
+								"data-prohibitions": "[editContent]",
+								children: [isPagar ? "Data Pagamento" : "Data Recebimento", " (Opc.)"]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+								"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:176:15",
+								"data-prohibitions": "[editContent]",
+								name: "actionDate",
+								type: "date",
+								className: "border-[#e6e6e6]"
+							})]
+						})]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
+						"data-uid": "src/components/financeiro/NovoLancamentoModal.tsx:180:11",
+						"data-prohibitions": "[editContent]",
+						type: "submit",
+						className: `w-full mt-4 ${isPagar ? "bg-rose-600 hover:bg-rose-700" : "bg-emerald-600 hover:bg-emerald-700"} text-white`,
+						children: "Salvar Lançamento"
+					})
+				]
+			})]
+		})]
+	});
+}
+//#endregion
 //#region src/pages/financeiro/ContasPagar.tsx
-var MOCK_DATA$1 = [
-	{
-		id: "1",
-		desc: "Aluguel Escritório",
-		cat: "Infraestrutura",
-		vencimento: "15/03/2026",
-		valor: 3500,
-		status: "Atrasado"
-	},
-	{
-		id: "2",
-		desc: "AWS Cloud",
-		cat: "Tecnologia",
-		vencimento: "18/03/2026",
-		valor: 1250.4,
-		status: "Pendente"
-	},
-	{
-		id: "3",
-		desc: "Internet Corporativa",
-		cat: "Infraestrutura",
-		vencimento: "10/03/2026",
-		valor: 350,
-		status: "Pago"
-	}
-];
 function ContasPagar() {
 	const { toast } = useToast();
-	const [open, setOpen] = (0, import_react.useState)(false);
-	const handleSave = (e) => {
-		e.preventDefault();
-		setOpen(false);
+	const { payables } = useFinancialStore();
+	const [searchTerm, setSearchTerm] = (0, import_react.useState)("");
+	const handleSave = (data) => {
+		addPayable(data);
 		toast({
 			title: "Conta Registrada",
-			description: "A conta a pagar foi adicionada com sucesso."
+			description: "A conta a pagar foi adicionada com sucesso.",
+			className: "bg-emerald-50 border-emerald-200"
 		});
 	};
 	const getStatusBadge = (status) => {
 		switch (status) {
 			case "Pago": return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Badge, {
-				"data-uid": "src/pages/financeiro/ContasPagar.tsx:76:16",
+				"data-uid": "src/pages/financeiro/ContasPagar.tsx:37:11",
 				"data-prohibitions": "[]",
-				className: "bg-emerald-500 hover:bg-emerald-600",
+				className: "bg-emerald-500 hover:bg-emerald-600 text-white border-transparent",
 				children: "Pago"
 			});
 			case "Atrasado": return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Badge, {
-				"data-uid": "src/pages/financeiro/ContasPagar.tsx:78:16",
+				"data-uid": "src/pages/financeiro/ContasPagar.tsx:42:16",
 				"data-prohibitions": "[]",
 				variant: "destructive",
 				children: "Atrasado"
 			});
 			default: return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Badge, {
-				"data-uid": "src/pages/financeiro/ContasPagar.tsx:80:16",
+				"data-uid": "src/pages/financeiro/ContasPagar.tsx:45:11",
 				"data-prohibitions": "[]",
-				className: "bg-amber-500 hover:bg-amber-600",
+				className: "bg-amber-500 hover:bg-amber-600 text-white border-transparent",
 				children: "Pendente"
 			});
 		}
 	};
+	const filteredPayables = payables.filter((p) => p.description.toLowerCase().includes(searchTerm.toLowerCase()) || p.accountName.toLowerCase().includes(searchTerm.toLowerCase()));
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-		"data-uid": "src/pages/financeiro/ContasPagar.tsx:85:5",
+		"data-uid": "src/pages/financeiro/ContasPagar.tsx:59:5",
 		"data-prohibitions": "[editContent]",
 		className: "space-y-6",
 		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			"data-uid": "src/pages/financeiro/ContasPagar.tsx:86:7",
+			"data-uid": "src/pages/financeiro/ContasPagar.tsx:60:7",
 			"data-prohibitions": "[]",
 			className: "flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4",
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				"data-uid": "src/pages/financeiro/ContasPagar.tsx:87:9",
+				"data-uid": "src/pages/financeiro/ContasPagar.tsx:61:9",
 				"data-prohibitions": "[]",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
-					"data-uid": "src/pages/financeiro/ContasPagar.tsx:88:11",
+					"data-uid": "src/pages/financeiro/ContasPagar.tsx:62:11",
 					"data-prohibitions": "[]",
-					className: "text-2xl font-bold tracking-tight",
+					className: "text-2xl font-bold tracking-tight text-[#024756]",
 					children: "Contas a Pagar"
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-					"data-uid": "src/pages/financeiro/ContasPagar.tsx:89:11",
+					"data-uid": "src/pages/financeiro/ContasPagar.tsx:63:11",
 					"data-prohibitions": "[]",
 					className: "text-muted-foreground",
-					children: "Gerencie suas obrigações financeiras."
+					children: "Gerencie suas obrigações financeiras (Despesas/Saídas)."
 				})]
-			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Sheet, {
-				"data-uid": "src/pages/financeiro/ContasPagar.tsx:92:9",
-				"data-prohibitions": "[]",
-				open,
-				onOpenChange: setOpen,
-				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SheetTrigger, {
-					"data-uid": "src/pages/financeiro/ContasPagar.tsx:93:11",
-					"data-prohibitions": "[]",
-					asChild: true,
-					children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
-						"data-uid": "src/pages/financeiro/ContasPagar.tsx:94:13",
-						"data-prohibitions": "[]",
-						className: "bg-accent hover:bg-accent/90",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, {
-							"data-uid": "src/pages/financeiro/ContasPagar.tsx:95:15",
-							"data-prohibitions": "[editContent]",
-							className: "mr-2 h-4 w-4"
-						}), " Novo Lançamento"]
-					})
-				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SheetContent, {
-					"data-uid": "src/pages/financeiro/ContasPagar.tsx:98:11",
-					"data-prohibitions": "[]",
-					className: "sm:max-w-[425px]",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SheetHeader, {
-						"data-uid": "src/pages/financeiro/ContasPagar.tsx:99:13",
-						"data-prohibitions": "[]",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SheetTitle, {
-							"data-uid": "src/pages/financeiro/ContasPagar.tsx:100:15",
-							"data-prohibitions": "[]",
-							children: "Nova Conta a Pagar"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SheetDescription, {
-							"data-uid": "src/pages/financeiro/ContasPagar.tsx:101:15",
-							"data-prohibitions": "[]",
-							children: "Preencha os dados do documento para inclusão no fluxo."
-						})]
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
-						"data-uid": "src/pages/financeiro/ContasPagar.tsx:105:13",
-						"data-prohibitions": "[]",
-						onSubmit: handleSave,
-						className: "space-y-4 mt-6",
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								"data-uid": "src/pages/financeiro/ContasPagar.tsx:106:15",
-								"data-prohibitions": "[]",
-								className: "space-y-2",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:107:17",
-									"data-prohibitions": "[]",
-									children: "Descrição"
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:108:17",
-									"data-prohibitions": "[editContent]",
-									placeholder: "Ex: Compra de Equipamentos",
-									required: true
-								})]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								"data-uid": "src/pages/financeiro/ContasPagar.tsx:110:15",
-								"data-prohibitions": "[]",
-								className: "grid grid-cols-2 gap-4",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:111:17",
-									"data-prohibitions": "[]",
-									className: "space-y-2",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
-										"data-uid": "src/pages/financeiro/ContasPagar.tsx:112:19",
-										"data-prohibitions": "[]",
-										children: "Valor (R$)"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
-										"data-uid": "src/pages/financeiro/ContasPagar.tsx:113:19",
-										"data-prohibitions": "[editContent]",
-										type: "number",
-										step: "0.01",
-										placeholder: "0,00",
-										required: true
-									})]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:115:17",
-									"data-prohibitions": "[]",
-									className: "space-y-2",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
-										"data-uid": "src/pages/financeiro/ContasPagar.tsx:116:19",
-										"data-prohibitions": "[]",
-										children: "Vencimento"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
-										"data-uid": "src/pages/financeiro/ContasPagar.tsx:117:19",
-										"data-prohibitions": "[editContent]",
-										type: "date",
-										required: true
-									})]
-								})]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								"data-uid": "src/pages/financeiro/ContasPagar.tsx:120:15",
-								"data-prohibitions": "[]",
-								className: "space-y-2",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:121:17",
-									"data-prohibitions": "[]",
-									children: "Categoria"
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Select, {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:122:17",
-									"data-prohibitions": "[]",
-									required: true,
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectTrigger, {
-										"data-uid": "src/pages/financeiro/ContasPagar.tsx:123:19",
-										"data-prohibitions": "[]",
-										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectValue, {
-											"data-uid": "src/pages/financeiro/ContasPagar.tsx:124:21",
-											"data-prohibitions": "[editContent]",
-											placeholder: "Selecione..."
-										})
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SelectContent, {
-										"data-uid": "src/pages/financeiro/ContasPagar.tsx:126:19",
-										"data-prohibitions": "[]",
-										children: [
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectItem, {
-												"data-uid": "src/pages/financeiro/ContasPagar.tsx:127:21",
-												"data-prohibitions": "[]",
-												value: "infra",
-												children: "Infraestrutura"
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectItem, {
-												"data-uid": "src/pages/financeiro/ContasPagar.tsx:128:21",
-												"data-prohibitions": "[]",
-												value: "tech",
-												children: "Tecnologia"
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectItem, {
-												"data-uid": "src/pages/financeiro/ContasPagar.tsx:129:21",
-												"data-prohibitions": "[]",
-												value: "impostos",
-												children: "Impostos"
-											})
-										]
-									})]
-								})]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
-								"data-uid": "src/pages/financeiro/ContasPagar.tsx:133:15",
-								"data-prohibitions": "[]",
-								type: "submit",
-								className: "w-full mt-4 bg-accent",
-								children: "Salvar Lançamento"
-							})
-						]
-					})]
-				})]
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(NovoLancamentoModal, {
+				"data-uid": "src/pages/financeiro/ContasPagar.tsx:68:9",
+				"data-prohibitions": "[editContent]",
+				type: "payable",
+				onSave: handleSave
 			})]
 		}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Card, {
-			"data-uid": "src/pages/financeiro/ContasPagar.tsx:141:7",
+			"data-uid": "src/pages/financeiro/ContasPagar.tsx:71:7",
 			"data-prohibitions": "[editContent]",
+			className: "border-[#e6e6e6]",
 			children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(CardContent, {
-				"data-uid": "src/pages/financeiro/ContasPagar.tsx:142:9",
+				"data-uid": "src/pages/financeiro/ContasPagar.tsx:72:9",
 				"data-prohibitions": "[editContent]",
 				className: "p-0",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					"data-uid": "src/pages/financeiro/ContasPagar.tsx:143:11",
+					"data-uid": "src/pages/financeiro/ContasPagar.tsx:73:11",
 					"data-prohibitions": "[]",
-					className: "flex items-center gap-4 p-4 border-b",
+					className: "flex items-center gap-4 p-4 border-b border-[#e6e6e6] bg-[#fdfdfd]",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						"data-uid": "src/pages/financeiro/ContasPagar.tsx:144:13",
+						"data-uid": "src/pages/financeiro/ContasPagar.tsx:74:13",
 						"data-prohibitions": "[]",
 						className: "relative flex-1 max-w-sm",
 						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
-							"data-uid": "src/pages/financeiro/ContasPagar.tsx:145:15",
+							"data-uid": "src/pages/financeiro/ContasPagar.tsx:75:15",
 							"data-prohibitions": "[editContent]",
-							placeholder: "Filtrar por descrição...",
-							className: "pl-8"
+							placeholder: "Filtrar por descrição ou categoria...",
+							value: searchTerm,
+							onChange: (e) => setSearchTerm(e.target.value),
+							className: "border-[#e6e6e6]"
 						})
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
-						"data-uid": "src/pages/financeiro/ContasPagar.tsx:147:13",
+						"data-uid": "src/pages/financeiro/ContasPagar.tsx:82:13",
 						"data-prohibitions": "[]",
 						variant: "outline",
 						size: "icon",
+						className: "border-[#e6e6e6]",
 						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Funnel, {
-							"data-uid": "src/pages/financeiro/ContasPagar.tsx:148:15",
+							"data-uid": "src/pages/financeiro/ContasPagar.tsx:83:15",
 							"data-prohibitions": "[editContent]",
 							className: "h-4 w-4"
 						})
 					})]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Table, {
-					"data-uid": "src/pages/financeiro/ContasPagar.tsx:151:11",
+					"data-uid": "src/pages/financeiro/ContasPagar.tsx:86:11",
 					"data-prohibitions": "[editContent]",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHeader, {
-						"data-uid": "src/pages/financeiro/ContasPagar.tsx:152:13",
+						"data-uid": "src/pages/financeiro/ContasPagar.tsx:87:13",
 						"data-prohibitions": "[]",
+						className: "bg-muted/30",
 						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableRow, {
-							"data-uid": "src/pages/financeiro/ContasPagar.tsx:153:15",
+							"data-uid": "src/pages/financeiro/ContasPagar.tsx:88:15",
 							"data-prohibitions": "[]",
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:154:17",
+									"data-uid": "src/pages/financeiro/ContasPagar.tsx:89:17",
 									"data-prohibitions": "[]",
 									children: "Descrição"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:155:17",
+									"data-uid": "src/pages/financeiro/ContasPagar.tsx:90:17",
 									"data-prohibitions": "[]",
-									children: "Categoria"
+									children: "Plano de Contas"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:156:17",
+									"data-uid": "src/pages/financeiro/ContasPagar.tsx:91:17",
 									"data-prohibitions": "[]",
 									children: "Vencimento"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:157:17",
+									"data-uid": "src/pages/financeiro/ContasPagar.tsx:92:17",
 									"data-prohibitions": "[]",
 									className: "text-right",
 									children: "Valor"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:158:17",
+									"data-uid": "src/pages/financeiro/ContasPagar.tsx:93:17",
 									"data-prohibitions": "[]",
 									children: "Status"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:159:17",
+									"data-uid": "src/pages/financeiro/ContasPagar.tsx:94:17",
 									"data-prohibitions": "[]",
 									className: "w-[50px]"
 								})
 							]
 						})
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableBody, {
-						"data-uid": "src/pages/financeiro/ContasPagar.tsx:162:13",
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableBody, {
+						"data-uid": "src/pages/financeiro/ContasPagar.tsx:97:13",
 						"data-prohibitions": "[editContent]",
-						children: MOCK_DATA$1.map((conta) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableRow, {
-							"data-uid": "src/pages/financeiro/ContasPagar.tsx:164:17",
+						children: [filteredPayables.map((conta) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableRow, {
+							"data-uid": "src/pages/financeiro/ContasPagar.tsx:99:17",
 							"data-prohibitions": "[editContent]",
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:165:19",
+									"data-uid": "src/pages/financeiro/ContasPagar.tsx:100:19",
 									"data-prohibitions": "[editContent]",
 									className: "font-medium",
-									children: conta.desc
+									children: conta.description
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:166:19",
+									"data-uid": "src/pages/financeiro/ContasPagar.tsx:101:19",
 									"data-prohibitions": "[editContent]",
 									className: "text-muted-foreground",
-									children: conta.cat
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Badge, {
+										"data-uid": "src/pages/financeiro/ContasPagar.tsx:102:21",
+										"data-prohibitions": "[editContent]",
+										variant: "outline",
+										className: "font-normal border-[#e6e6e6] bg-slate-50",
+										children: [
+											conta.accountId,
+											" - ",
+											conta.accountName
+										]
+									})
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:167:19",
+									"data-uid": "src/pages/financeiro/ContasPagar.tsx:106:19",
 									"data-prohibitions": "[editContent]",
-									children: conta.vencimento
+									children: new Date(conta.dueDate).toLocaleDateString("pt-BR", { timeZone: "UTC" })
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableCell, {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:168:19",
+									"data-uid": "src/pages/financeiro/ContasPagar.tsx:109:19",
 									"data-prohibitions": "[editContent]",
-									className: "text-right font-medium",
-									children: ["R$ ", conta.valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })]
+									className: "text-right font-medium text-rose-600",
+									children: ["R$ ", conta.value.toLocaleString("pt-BR", { minimumFractionDigits: 2 })]
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:171:19",
+									"data-uid": "src/pages/financeiro/ContasPagar.tsx:112:19",
 									"data-prohibitions": "[editContent]",
 									children: getStatusBadge(conta.status)
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
-									"data-uid": "src/pages/financeiro/ContasPagar.tsx:172:19",
+									"data-uid": "src/pages/financeiro/ContasPagar.tsx:113:19",
 									"data-prohibitions": "[]",
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
-										"data-uid": "src/pages/financeiro/ContasPagar.tsx:173:21",
+										"data-uid": "src/pages/financeiro/ContasPagar.tsx:114:21",
 										"data-prohibitions": "[]",
 										variant: "ghost",
 										size: "icon",
 										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Ellipsis, {
-											"data-uid": "src/pages/financeiro/ContasPagar.tsx:174:23",
+											"data-uid": "src/pages/financeiro/ContasPagar.tsx:115:23",
 											"data-prohibitions": "[editContent]",
 											className: "h-4 w-4"
 										})
 									})
 								})
 							]
-						}, conta.id))
+						}, conta.id)), filteredPayables.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableRow, {
+							"data-uid": "src/pages/financeiro/ContasPagar.tsx:121:17",
+							"data-prohibitions": "[]",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
+								"data-uid": "src/pages/financeiro/ContasPagar.tsx:122:19",
+								"data-prohibitions": "[]",
+								colSpan: 6,
+								className: "text-center py-6 text-muted-foreground",
+								children: "Nenhuma conta a pagar encontrada."
+							})
+						})]
 					})]
 				})]
 			})
@@ -55979,331 +56372,221 @@ function ContasPagar() {
 }
 //#endregion
 //#region src/pages/financeiro/ContasReceber.tsx
-var MOCK_DATA = [
-	{
-		id: "1",
-		cliente: "Tech Solutions S/A",
-		ref: "NFe-00123",
-		recebimento: "20/03/2026",
-		valor: 15500,
-		status: "Pendente"
-	},
-	{
-		id: "2",
-		cliente: "Consultoria Alpha",
-		ref: "NFSe-0089",
-		recebimento: "12/03/2026",
-		valor: 4200,
-		status: "Recebido"
-	},
-	{
-		id: "3",
-		cliente: "Varejo Brasil",
-		ref: "Contrato Anual",
-		recebimento: "10/03/2026",
-		valor: 8900,
-		status: "Atrasado"
-	}
-];
 function ContasReceber() {
 	const { toast } = useToast();
-	const [open, setOpen] = (0, import_react.useState)(false);
-	const handleSave = (e) => {
-		e.preventDefault();
-		setOpen(false);
+	const { receivables } = useFinancialStore();
+	const [searchTerm, setSearchTerm] = (0, import_react.useState)("");
+	const handleSave = (data) => {
+		addReceivable(data);
 		toast({
 			title: "Recebimento Registrado",
-			description: "O lançamento foi adicionado com sucesso."
+			description: "O lançamento foi adicionado com sucesso.",
+			className: "bg-emerald-50 border-emerald-200"
 		});
 	};
 	const getStatusBadge = (status) => {
 		switch (status) {
 			case "Recebido": return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Badge, {
-				"data-uid": "src/pages/financeiro/ContasReceber.tsx:76:16",
+				"data-uid": "src/pages/financeiro/ContasReceber.tsx:37:11",
 				"data-prohibitions": "[]",
-				className: "bg-emerald-500 hover:bg-emerald-600",
+				className: "bg-emerald-500 hover:bg-emerald-600 text-white border-transparent",
 				children: "Recebido"
 			});
 			case "Atrasado": return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Badge, {
-				"data-uid": "src/pages/financeiro/ContasReceber.tsx:78:16",
+				"data-uid": "src/pages/financeiro/ContasReceber.tsx:42:16",
 				"data-prohibitions": "[]",
 				variant: "destructive",
 				children: "Atrasado"
 			});
 			default: return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Badge, {
-				"data-uid": "src/pages/financeiro/ContasReceber.tsx:80:16",
+				"data-uid": "src/pages/financeiro/ContasReceber.tsx:45:11",
 				"data-prohibitions": "[]",
-				className: "bg-amber-500 hover:bg-amber-600",
+				className: "bg-amber-500 hover:bg-amber-600 text-white border-transparent",
 				children: "Aguardando"
 			});
 		}
 	};
+	const filteredReceivables = receivables.filter((r) => r.description.toLowerCase().includes(searchTerm.toLowerCase()) || r.accountName.toLowerCase().includes(searchTerm.toLowerCase()));
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-		"data-uid": "src/pages/financeiro/ContasReceber.tsx:85:5",
+		"data-uid": "src/pages/financeiro/ContasReceber.tsx:59:5",
 		"data-prohibitions": "[editContent]",
 		className: "space-y-6",
 		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			"data-uid": "src/pages/financeiro/ContasReceber.tsx:86:7",
+			"data-uid": "src/pages/financeiro/ContasReceber.tsx:60:7",
 			"data-prohibitions": "[]",
 			className: "flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4",
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				"data-uid": "src/pages/financeiro/ContasReceber.tsx:87:9",
+				"data-uid": "src/pages/financeiro/ContasReceber.tsx:61:9",
 				"data-prohibitions": "[]",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
-					"data-uid": "src/pages/financeiro/ContasReceber.tsx:88:11",
+					"data-uid": "src/pages/financeiro/ContasReceber.tsx:62:11",
 					"data-prohibitions": "[]",
-					className: "text-2xl font-bold tracking-tight",
+					className: "text-2xl font-bold tracking-tight text-[#024756]",
 					children: "Contas a Receber"
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-					"data-uid": "src/pages/financeiro/ContasReceber.tsx:89:11",
+					"data-uid": "src/pages/financeiro/ContasReceber.tsx:63:11",
 					"data-prohibitions": "[]",
 					className: "text-muted-foreground",
-					children: "Acompanhe as entradas previstas no caixa."
+					children: "Acompanhe as entradas previstas no caixa (Receitas/Entradas)."
 				})]
-			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Sheet, {
-				"data-uid": "src/pages/financeiro/ContasReceber.tsx:92:9",
-				"data-prohibitions": "[]",
-				open,
-				onOpenChange: setOpen,
-				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SheetTrigger, {
-					"data-uid": "src/pages/financeiro/ContasReceber.tsx:93:11",
-					"data-prohibitions": "[]",
-					asChild: true,
-					children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
-						"data-uid": "src/pages/financeiro/ContasReceber.tsx:94:13",
-						"data-prohibitions": "[]",
-						className: "bg-emerald-600 hover:bg-emerald-700 text-white",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, {
-							"data-uid": "src/pages/financeiro/ContasReceber.tsx:95:15",
-							"data-prohibitions": "[editContent]",
-							className: "mr-2 h-4 w-4"
-						}), " Novo Recebimento"]
-					})
-				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SheetContent, {
-					"data-uid": "src/pages/financeiro/ContasReceber.tsx:98:11",
-					"data-prohibitions": "[]",
-					className: "sm:max-w-[425px]",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SheetHeader, {
-						"data-uid": "src/pages/financeiro/ContasReceber.tsx:99:13",
-						"data-prohibitions": "[]",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SheetTitle, {
-							"data-uid": "src/pages/financeiro/ContasReceber.tsx:100:15",
-							"data-prohibitions": "[]",
-							children: "Novo Lançamento (Receita)"
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SheetDescription, {
-							"data-uid": "src/pages/financeiro/ContasReceber.tsx:101:15",
-							"data-prohibitions": "[]",
-							children: "Registre uma nova previsão de entrada."
-						})]
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
-						"data-uid": "src/pages/financeiro/ContasReceber.tsx:103:13",
-						"data-prohibitions": "[]",
-						onSubmit: handleSave,
-						className: "space-y-4 mt-6",
-						children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								"data-uid": "src/pages/financeiro/ContasReceber.tsx:104:15",
-								"data-prohibitions": "[]",
-								className: "space-y-2",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:105:17",
-									"data-prohibitions": "[]",
-									children: "Cliente / Origem"
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:106:17",
-									"data-prohibitions": "[editContent]",
-									placeholder: "Nome do cliente",
-									required: true
-								})]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								"data-uid": "src/pages/financeiro/ContasReceber.tsx:108:15",
-								"data-prohibitions": "[]",
-								className: "space-y-2",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:109:17",
-									"data-prohibitions": "[]",
-									children: "Referência"
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:110:17",
-									"data-prohibitions": "[editContent]",
-									placeholder: "Ex: Fatura #123"
-								})]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								"data-uid": "src/pages/financeiro/ContasReceber.tsx:112:15",
-								"data-prohibitions": "[]",
-								className: "grid grid-cols-2 gap-4",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:113:17",
-									"data-prohibitions": "[]",
-									className: "space-y-2",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
-										"data-uid": "src/pages/financeiro/ContasReceber.tsx:114:19",
-										"data-prohibitions": "[]",
-										children: "Valor (R$)"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
-										"data-uid": "src/pages/financeiro/ContasReceber.tsx:115:19",
-										"data-prohibitions": "[editContent]",
-										type: "number",
-										step: "0.01",
-										placeholder: "0,00",
-										required: true
-									})]
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:117:17",
-									"data-prohibitions": "[]",
-									className: "space-y-2",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
-										"data-uid": "src/pages/financeiro/ContasReceber.tsx:118:19",
-										"data-prohibitions": "[]",
-										children: "Data Prevista"
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
-										"data-uid": "src/pages/financeiro/ContasReceber.tsx:119:19",
-										"data-prohibitions": "[editContent]",
-										type: "date",
-										required: true
-									})]
-								})]
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
-								"data-uid": "src/pages/financeiro/ContasReceber.tsx:122:15",
-								"data-prohibitions": "[]",
-								type: "submit",
-								className: "w-full mt-4 bg-emerald-600 hover:bg-emerald-700",
-								children: "Salvar Lançamento"
-							})
-						]
-					})]
-				})]
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(NovoLancamentoModal, {
+				"data-uid": "src/pages/financeiro/ContasReceber.tsx:68:9",
+				"data-prohibitions": "[editContent]",
+				type: "receivable",
+				onSave: handleSave
 			})]
 		}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Card, {
-			"data-uid": "src/pages/financeiro/ContasReceber.tsx:130:7",
+			"data-uid": "src/pages/financeiro/ContasReceber.tsx:71:7",
 			"data-prohibitions": "[editContent]",
+			className: "border-[#e6e6e6]",
 			children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(CardContent, {
-				"data-uid": "src/pages/financeiro/ContasReceber.tsx:131:9",
+				"data-uid": "src/pages/financeiro/ContasReceber.tsx:72:9",
 				"data-prohibitions": "[editContent]",
 				className: "p-0",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					"data-uid": "src/pages/financeiro/ContasReceber.tsx:132:11",
+					"data-uid": "src/pages/financeiro/ContasReceber.tsx:73:11",
 					"data-prohibitions": "[]",
-					className: "flex items-center gap-4 p-4 border-b",
+					className: "flex items-center gap-4 p-4 border-b border-[#e6e6e6] bg-[#fdfdfd]",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						"data-uid": "src/pages/financeiro/ContasReceber.tsx:133:13",
+						"data-uid": "src/pages/financeiro/ContasReceber.tsx:74:13",
 						"data-prohibitions": "[]",
 						className: "relative flex-1 max-w-sm",
 						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
-							"data-uid": "src/pages/financeiro/ContasReceber.tsx:134:15",
+							"data-uid": "src/pages/financeiro/ContasReceber.tsx:75:15",
 							"data-prohibitions": "[editContent]",
-							placeholder: "Buscar por cliente ou referência...",
-							className: "pl-8"
+							placeholder: "Buscar por cliente, origem ou categoria...",
+							value: searchTerm,
+							onChange: (e) => setSearchTerm(e.target.value),
+							className: "border-[#e6e6e6]"
 						})
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
-						"data-uid": "src/pages/financeiro/ContasReceber.tsx:136:13",
+						"data-uid": "src/pages/financeiro/ContasReceber.tsx:82:13",
 						"data-prohibitions": "[]",
 						variant: "outline",
 						size: "icon",
+						className: "border-[#e6e6e6]",
 						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Funnel, {
-							"data-uid": "src/pages/financeiro/ContasReceber.tsx:137:15",
+							"data-uid": "src/pages/financeiro/ContasReceber.tsx:83:15",
 							"data-prohibitions": "[editContent]",
 							className: "h-4 w-4"
 						})
 					})]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Table, {
-					"data-uid": "src/pages/financeiro/ContasReceber.tsx:140:11",
+					"data-uid": "src/pages/financeiro/ContasReceber.tsx:86:11",
 					"data-prohibitions": "[editContent]",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHeader, {
-						"data-uid": "src/pages/financeiro/ContasReceber.tsx:141:13",
+						"data-uid": "src/pages/financeiro/ContasReceber.tsx:87:13",
 						"data-prohibitions": "[]",
+						className: "bg-muted/30",
 						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableRow, {
-							"data-uid": "src/pages/financeiro/ContasReceber.tsx:142:15",
+							"data-uid": "src/pages/financeiro/ContasReceber.tsx:88:15",
 							"data-prohibitions": "[]",
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:143:17",
+									"data-uid": "src/pages/financeiro/ContasReceber.tsx:89:17",
 									"data-prohibitions": "[]",
-									children: "Cliente"
+									children: "Cliente / Origem"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:144:17",
+									"data-uid": "src/pages/financeiro/ContasReceber.tsx:90:17",
 									"data-prohibitions": "[]",
-									children: "Referência"
+									children: "Plano de Contas"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:145:17",
+									"data-uid": "src/pages/financeiro/ContasReceber.tsx:91:17",
 									"data-prohibitions": "[]",
 									children: "Previsão"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:146:17",
+									"data-uid": "src/pages/financeiro/ContasReceber.tsx:92:17",
 									"data-prohibitions": "[]",
 									className: "text-right",
 									children: "Valor"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:147:17",
+									"data-uid": "src/pages/financeiro/ContasReceber.tsx:93:17",
 									"data-prohibitions": "[]",
 									children: "Status"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:148:17",
+									"data-uid": "src/pages/financeiro/ContasReceber.tsx:94:17",
 									"data-prohibitions": "[]",
 									className: "w-[50px]"
 								})
 							]
 						})
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableBody, {
-						"data-uid": "src/pages/financeiro/ContasReceber.tsx:151:13",
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableBody, {
+						"data-uid": "src/pages/financeiro/ContasReceber.tsx:97:13",
 						"data-prohibitions": "[editContent]",
-						children: MOCK_DATA.map((conta) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableRow, {
-							"data-uid": "src/pages/financeiro/ContasReceber.tsx:153:17",
+						children: [filteredReceivables.map((conta) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableRow, {
+							"data-uid": "src/pages/financeiro/ContasReceber.tsx:99:17",
 							"data-prohibitions": "[editContent]",
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:154:19",
+									"data-uid": "src/pages/financeiro/ContasReceber.tsx:100:19",
 									"data-prohibitions": "[editContent]",
 									className: "font-medium",
-									children: conta.cliente
+									children: conta.description
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:155:19",
+									"data-uid": "src/pages/financeiro/ContasReceber.tsx:101:19",
 									"data-prohibitions": "[editContent]",
 									className: "text-muted-foreground",
-									children: conta.ref
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Badge, {
+										"data-uid": "src/pages/financeiro/ContasReceber.tsx:102:21",
+										"data-prohibitions": "[editContent]",
+										variant: "outline",
+										className: "font-normal border-[#e6e6e6] bg-slate-50",
+										children: [
+											conta.accountId,
+											" - ",
+											conta.accountName
+										]
+									})
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:156:19",
+									"data-uid": "src/pages/financeiro/ContasReceber.tsx:106:19",
 									"data-prohibitions": "[editContent]",
-									children: conta.recebimento
+									children: new Date(conta.dueDate).toLocaleDateString("pt-BR", { timeZone: "UTC" })
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableCell, {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:157:19",
+									"data-uid": "src/pages/financeiro/ContasReceber.tsx:109:19",
 									"data-prohibitions": "[editContent]",
 									className: "text-right font-medium text-emerald-600",
-									children: ["R$ ", conta.valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })]
+									children: ["R$ ", conta.value.toLocaleString("pt-BR", { minimumFractionDigits: 2 })]
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:160:19",
+									"data-uid": "src/pages/financeiro/ContasReceber.tsx:112:19",
 									"data-prohibitions": "[editContent]",
 									children: getStatusBadge(conta.status)
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
-									"data-uid": "src/pages/financeiro/ContasReceber.tsx:161:19",
+									"data-uid": "src/pages/financeiro/ContasReceber.tsx:113:19",
 									"data-prohibitions": "[]",
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
-										"data-uid": "src/pages/financeiro/ContasReceber.tsx:162:21",
+										"data-uid": "src/pages/financeiro/ContasReceber.tsx:114:21",
 										"data-prohibitions": "[]",
 										variant: "ghost",
 										size: "icon",
 										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Ellipsis, {
-											"data-uid": "src/pages/financeiro/ContasReceber.tsx:163:23",
+											"data-uid": "src/pages/financeiro/ContasReceber.tsx:115:23",
 											"data-prohibitions": "[editContent]",
 											className: "h-4 w-4"
 										})
 									})
 								})
 							]
-						}, conta.id))
+						}, conta.id)), filteredReceivables.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableRow, {
+							"data-uid": "src/pages/financeiro/ContasReceber.tsx:121:17",
+							"data-prohibitions": "[]",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
+								"data-uid": "src/pages/financeiro/ContasReceber.tsx:122:19",
+								"data-prohibitions": "[]",
+								colSpan: 6,
+								className: "text-center py-6 text-muted-foreground",
+								children: "Nenhuma conta a receber encontrada."
+							})
+						})]
 					})]
 				})]
 			})
@@ -58168,30 +58451,6 @@ function Produtos() {
 		})]
 	});
 }
-//#endregion
-//#region src/stores/main.ts
-function createStore(initialState) {
-	let state = initialState;
-	const listeners = /* @__PURE__ */ new Set();
-	const subscribe = (listener) => {
-		listeners.add(listener);
-		return () => listeners.delete(listener);
-	};
-	const getSnapshot = () => state;
-	const setState = (updater) => {
-		state = updater(state);
-		listeners.forEach((l) => l());
-	};
-	const useStore = () => {
-		return (0, import_react.useSyncExternalStore)(subscribe, getSnapshot);
-	};
-	useStore.getState = getSnapshot;
-	useStore.setState = setState;
-	return useStore;
-}
-var formatDate = (d) => {
-	return `${d.getDate().toString().padStart(2, "0")}/${(d.getMonth() + 1).toString().padStart(2, "0")}/${d.getFullYear()} ${d.getHours().toString().padStart(2, "0")}:${d.getMinutes().toString().padStart(2, "0")}`;
-};
 //#endregion
 //#region src/stores/useInventoryStore.ts
 var useInventoryStore = createStore({
@@ -60087,167 +60346,6 @@ function NovaVendaModal({ onSave }) {
 		})]
 	});
 }
-//#endregion
-//#region src/stores/useFinancialStore.ts
-var CHART_OF_ACCOUNTS = [
-	{
-		group: "1. Receitas",
-		accounts: [{
-			id: "1.1",
-			name: "Vendas de Produtos",
-			type: "in"
-		}, {
-			id: "1.2",
-			name: "Serviços Prestados",
-			type: "in"
-		}]
-	},
-	{
-		group: "2. Despesas Operacionais",
-		accounts: [
-			{
-				id: "2.1",
-				name: "Aluguel",
-				type: "out"
-			},
-			{
-				id: "2.2",
-				name: "Energia Elétrica",
-				type: "out"
-			},
-			{
-				id: "2.3",
-				name: "Salários e Encargos",
-				type: "out"
-			},
-			{
-				id: "2.4",
-				name: "Material de Consumo",
-				type: "out"
-			}
-		]
-	},
-	{
-		group: "3. Despesas com Vendas",
-		accounts: [
-			{
-				id: "3.1",
-				name: "Comissões",
-				type: "out"
-			},
-			{
-				id: "3.2",
-				name: "Fretes e Logística",
-				type: "out"
-			},
-			{
-				id: "3.3",
-				name: "Marketing e Publicidade",
-				type: "out"
-			}
-		]
-	},
-	{
-		group: "4. Impostos",
-		accounts: [
-			{
-				id: "4.1",
-				name: "Simples Nacional",
-				type: "out"
-			},
-			{
-				id: "4.2",
-				name: "ICMS",
-				type: "out"
-			},
-			{
-				id: "4.3",
-				name: "ISS",
-				type: "out"
-			}
-		]
-	},
-	{
-		group: "5. Outros Movimentos",
-		accounts: [
-			{
-				id: "5.1",
-				name: "Ajuste de Saldo",
-				type: "both"
-			},
-			{
-				id: "5.2",
-				name: "Aporte de Sócios",
-				type: "in"
-			},
-			{
-				id: "5.3",
-				name: "Retirada de Lucros",
-				type: "out"
-			}
-		]
-	}
-];
-var useFinancialStore = createStore({ movements: [
-	{
-		id: 1,
-		date: "18/03/2026 08:30",
-		desc: "Abertura de Caixa (João)",
-		accountId: "5.1",
-		accountName: "Ajuste de Saldo",
-		method: "-",
-		val: 150,
-		type: "in",
-		status: "Confirmado"
-	},
-	{
-		id: 2,
-		date: "18/03/2026 09:15",
-		desc: "Venda Balcão #00124",
-		accountId: "1.1",
-		accountName: "Vendas de Produtos",
-		method: "Dinheiro",
-		val: 45.9,
-		type: "in",
-		status: "Confirmado"
-	},
-	{
-		id: 3,
-		date: "18/03/2026 11:00",
-		desc: "Retirada pagamento água",
-		accountId: "2.2",
-		accountName: "Energia Elétrica",
-		method: "Dinheiro",
-		val: 50,
-		type: "out",
-		status: "Confirmado"
-	},
-	{
-		id: 4,
-		date: "18/03/2026 14:20",
-		desc: "Venda Balcão #00125",
-		accountId: "1.1",
-		accountName: "Vendas de Produtos",
-		method: "PIX",
-		val: 120.5,
-		type: "in",
-		status: "Pendente"
-	},
-	{
-		id: 5,
-		date: "18/03/2026 15:10",
-		desc: "Venda Cancelada #00126",
-		accountId: "1.1",
-		accountName: "Vendas de Produtos",
-		method: "Cartão",
-		val: 89.9,
-		type: "in",
-		status: "Cancelado"
-	}
-] });
-var addMovement = (mov) => {
-	useFinancialStore.setState((state) => ({ movements: [mov, ...state.movements] }));
-};
 //#endregion
 //#region src/components/pdv/NovaMovimentacaoModal.tsx
 function NovaMovimentacaoModal({ onSave }) {
@@ -62164,4 +62262,4 @@ var App = () => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BrowserRouter, {
 }));
 //#endregion
 
-//# sourceMappingURL=index-CXrLogan.js.map
+//# sourceMappingURL=index-BiDN_-7J.js.map

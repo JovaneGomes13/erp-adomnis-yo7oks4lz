@@ -6,6 +6,7 @@ export const CHART_OF_ACCOUNTS = [
     accounts: [
       { id: '1.1', name: 'Vendas de Produtos', type: 'in' },
       { id: '1.2', name: 'Serviços Prestados', type: 'in' },
+      { id: '1.3', name: 'Rendimentos Financeiros', type: 'in' },
     ],
   },
   {
@@ -55,8 +56,32 @@ export type Movement = {
   status: string
 }
 
+export type Payable = {
+  id: string | number
+  description: string
+  value: number
+  dueDate: string
+  paymentDate?: string
+  accountId: string
+  accountName: string
+  status: string
+}
+
+export type Receivable = {
+  id: string | number
+  description: string
+  value: number
+  dueDate: string
+  receiptDate?: string
+  accountId: string
+  accountName: string
+  status: string
+}
+
 type FinancialState = {
   movements: Movement[]
+  payables: Payable[]
+  receivables: Receivable[]
 }
 
 const MOCK_MOVEMENTS: Movement[] = [
@@ -85,7 +110,7 @@ const MOCK_MOVEMENTS: Movement[] = [
   {
     id: 3,
     date: '18/03/2026 11:00',
-    desc: 'Retirada pagamento água',
+    desc: 'Sangria para pagamento água',
     accountId: '2.2',
     accountName: 'Energia Elétrica',
     method: 'Dinheiro',
@@ -117,13 +142,89 @@ const MOCK_MOVEMENTS: Movement[] = [
   },
 ]
 
+const MOCK_PAYABLES: Payable[] = [
+  {
+    id: 'p1',
+    description: 'Aluguel Escritório',
+    value: 3500.0,
+    dueDate: '2026-03-15',
+    accountId: '2.1',
+    accountName: 'Aluguel',
+    status: 'Atrasado',
+  },
+  {
+    id: 'p2',
+    description: 'AWS Cloud',
+    value: 1250.4,
+    dueDate: '2026-03-18',
+    accountId: '2.4',
+    accountName: 'Material de Consumo',
+    status: 'Pendente',
+  },
+  {
+    id: 'p3',
+    description: 'Internet Corporativa',
+    value: 350.0,
+    dueDate: '2026-03-10',
+    paymentDate: '2026-03-10',
+    accountId: '2.4',
+    accountName: 'Material de Consumo',
+    status: 'Pago',
+  },
+]
+
+const MOCK_RECEIVABLES: Receivable[] = [
+  {
+    id: 'r1',
+    description: 'Tech Solutions S/A (Projeto ERP)',
+    value: 15500.0,
+    dueDate: '2026-03-20',
+    accountId: '1.2',
+    accountName: 'Serviços Prestados',
+    status: 'Pendente',
+  },
+  {
+    id: 'r2',
+    description: 'Consultoria Alpha',
+    value: 4200.0,
+    dueDate: '2026-03-12',
+    receiptDate: '2026-03-12',
+    accountId: '1.2',
+    accountName: 'Serviços Prestados',
+    status: 'Recebido',
+  },
+  {
+    id: 'r3',
+    description: 'Varejo Brasil',
+    value: 8900.0,
+    dueDate: '2026-03-10',
+    accountId: '1.1',
+    accountName: 'Vendas de Produtos',
+    status: 'Atrasado',
+  },
+]
+
 const useFinancialStore = createStore<FinancialState>({
   movements: MOCK_MOVEMENTS,
+  payables: MOCK_PAYABLES,
+  receivables: MOCK_RECEIVABLES,
 })
 
 export const addMovement = (mov: Movement) => {
   useFinancialStore.setState((state) => ({
     movements: [mov, ...state.movements],
+  }))
+}
+
+export const addPayable = (payable: Payable) => {
+  useFinancialStore.setState((state) => ({
+    payables: [payable, ...state.payables],
+  }))
+}
+
+export const addReceivable = (receivable: Receivable) => {
+  useFinancialStore.setState((state) => ({
+    receivables: [receivable, ...state.receivables],
   }))
 }
 
