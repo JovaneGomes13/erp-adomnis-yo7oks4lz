@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { ArrowDownCircle, ArrowUpCircle, Search, Filter } from 'lucide-react'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import {
@@ -21,66 +20,14 @@ import {
 import { useToast } from '@/hooks/use-toast'
 import { cn } from '@/lib/utils'
 import { NovaMovimentacaoModal } from '@/components/pdv/NovaMovimentacaoModal'
-
-const MOCK_MOVIMENTACAO = [
-  {
-    id: 1,
-    date: '18/03/2026 08:30',
-    desc: 'Abertura de Caixa (João)',
-    cat: 'Abertura',
-    method: '-',
-    val: 150.0,
-    type: 'in',
-    status: 'Confirmado',
-  },
-  {
-    id: 2,
-    date: '18/03/2026 09:15',
-    desc: 'Venda Balcão #00124',
-    cat: 'Venda',
-    method: 'Dinheiro',
-    val: 45.9,
-    type: 'in',
-    status: 'Confirmado',
-  },
-  {
-    id: 3,
-    date: '18/03/2026 11:00',
-    desc: 'Retirada pagamento água',
-    cat: 'Sangria',
-    method: 'Dinheiro',
-    val: 50.0,
-    type: 'out',
-    status: 'Confirmado',
-  },
-  {
-    id: 4,
-    date: '18/03/2026 14:20',
-    desc: 'Venda Balcão #00125',
-    cat: 'Venda',
-    method: 'PIX',
-    val: 120.5,
-    type: 'in',
-    status: 'Pendente',
-  },
-  {
-    id: 5,
-    date: '18/03/2026 15:10',
-    desc: 'Venda Cancelada #00126',
-    cat: 'Venda',
-    method: 'Cartão',
-    val: 89.9,
-    type: 'in',
-    status: 'Cancelado',
-  },
-]
+import useFinancialStore, { addMovement } from '@/stores/useFinancialStore'
 
 export default function Movimentacao() {
-  const [movimentos, setMovimentos] = useState(MOCK_MOVIMENTACAO)
+  const { movements } = useFinancialStore()
   const { toast } = useToast()
 
   const handleSaveMovimentacao = (novoMov: any) => {
-    setMovimentos([novoMov, ...movimentos])
+    addMovement(novoMov)
     toast({
       title: 'Movimentação Registrada',
       description: 'Registro adicionado ao fluxo do caixa com sucesso.',
@@ -116,7 +63,9 @@ export default function Movimentacao() {
           <h1 className="text-2xl font-bold tracking-tight text-[#024756]">
             Movimentação de Caixa
           </h1>
-          <p className="text-muted-foreground">Acompanhe entradas e saídas do terminal PDV.</p>
+          <p className="text-muted-foreground">
+            Acompanhe entradas e saídas e conciliação contábil.
+          </p>
         </div>
         <NovaMovimentacaoModal onSave={handleSaveMovimentacao} />
       </div>
@@ -149,22 +98,22 @@ export default function Movimentacao() {
               <TableRow>
                 <TableHead>Data / Hora</TableHead>
                 <TableHead>Descrição</TableHead>
-                <TableHead>Categoria</TableHead>
+                <TableHead>Conta (Plano)</TableHead>
                 <TableHead>Pagamento</TableHead>
                 <TableHead className="text-right">Valor</TableHead>
                 <TableHead>Status</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {movimentos.map((mov) => (
+              {movements.map((mov) => (
                 <TableRow key={mov.id}>
                   <TableCell className="text-muted-foreground whitespace-nowrap">
                     {mov.date}
                   </TableCell>
                   <TableCell className="font-medium">{mov.desc}</TableCell>
                   <TableCell>
-                    <Badge variant="outline" className="font-normal border-[#e6e6e6]">
-                      {mov.cat}
+                    <Badge variant="outline" className="font-normal border-[#e6e6e6] bg-slate-50">
+                      {mov.accountName}
                     </Badge>
                   </TableCell>
                   <TableCell className="text-muted-foreground">{mov.method}</TableCell>

@@ -13,6 +13,7 @@ import {
   ArrowLeftRight,
   UserCheck,
   ReceiptText,
+  Package,
 } from 'lucide-react'
 import {
   Sidebar,
@@ -160,7 +161,9 @@ export function AppSidebar() {
         </SidebarGroup>
 
         <SidebarGroup>
-          <SidebarGroupLabel className="text-sidebar-foreground/60">Cadastros</SidebarGroupLabel>
+          <SidebarGroupLabel className="text-sidebar-foreground/60">
+            Cadastros e Estoque
+          </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
@@ -176,6 +179,14 @@ export function AppSidebar() {
                   <Link to="/cadastros/produtos">
                     <Box />
                     <span>Produtos</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/estoque')}>
+                  <Link to="/estoque">
+                    <Package />
+                    <span>Estoque e Kardex</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>

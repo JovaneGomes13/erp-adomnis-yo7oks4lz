@@ -20,6 +20,9 @@ import {
 } from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
 import { NovaVendaModal } from '@/components/pdv/NovaVendaModal'
+import { registerSaleInInventory } from '@/stores/useInventoryStore'
+import { addMovement } from '@/stores/useFinancialStore'
+import { formatDate } from '@/stores/main'
 
 const MOCK_VENDAS = [
   { id: 1, nome: 'João Silva', qtd: 45, total: 4520.5, ticket: 100.45 },
@@ -33,8 +36,6 @@ export default function VendasVendedor() {
   const { toast } = useToast()
 
   const handleSaveVenda = (novaVenda: any) => {
-    // In a real app, we'd assign this to the logged-in seller.
-    // Here we'll just add it to 'João Silva' to reflect the update.
     const updatedVendas = vendas.map((v) => {
       if (v.id === 1) {
         return {
@@ -48,9 +49,28 @@ export default function VendasVendedor() {
     })
 
     setVendas(updatedVendas)
+
+    const itemsForKardex = novaVenda.items.map((i: any) => ({
+      productId: i.productId,
+      qty: i.qty,
+      document: `Venda Vendedor`,
+    }))
+    registerSaleInInventory(itemsForKardex)
+
+    addMovement({
+      id: Date.now(),
+      date: formatDate(new Date()),
+      desc: 'Venda por Vendedor',
+      accountName: 'Vendas de Produtos',
+      method: 'Múltiplos',
+      val: novaVenda.total,
+      type: 'in',
+      status: 'Confirmado',
+    })
+
     toast({
-      title: 'Venda Lançada',
-      description: 'A venda foi registrada com sucesso.',
+      title: 'Venda Lançada e Computada',
+      description: 'A venda foi registrada e o estoque deduzido.',
       className: 'bg-emerald-50 border-emerald-200',
     })
   }

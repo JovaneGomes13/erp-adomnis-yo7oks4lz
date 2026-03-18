@@ -26,6 +26,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import useInventoryStore from '@/stores/useInventoryStore'
+import { useToast } from '@/hooks/use-toast'
 
 export function NovaVendaModal({ onSave }: { onSave: (venda: any) => void }) {
   const [open, setOpen] = useState(false)
@@ -33,19 +35,52 @@ export function NovaVendaModal({ onSave }: { onSave: (venda: any) => void }) {
   const [barcode, setBarcode] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
 
+  const { products } = useInventoryStore()
+  const { toast } = useToast()
+
   const handleAdd = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault()
       if (!barcode.trim()) return
 
-      const price = Math.floor(Math.random() * 100) + 10.9
-      setCart([
-        ...cart,
-        { id: Date.now().toString(), name: `Produto (EAN: ${barcode})`, qty: 1, price },
-      ])
-      setBarcode('')
+      const prod = products.find(
+        (p) => p.ean === barcode || p.name.toLowerCase().includes(barcode.toLowerCase()),
+      )
 
-      // Keep focus on barcode input for continuous scanning
+      if (prod) {
+        if (prod.currentStock <= 0) {
+          toast({
+            title: 'Produto sem estoque',
+            description: 'Não há saldo para vender este item.',
+            variant: 'destructive',
+          })
+        } else {
+          setCart([
+            ...cart,
+            {
+              id: Date.now().toString(),
+              productId: prod.id,
+              name: prod.name,
+              qty: 1,
+              price: prod.sellPrice,
+            },
+          ])
+        }
+      } else {
+        const fallbackPrice = Math.floor(Math.random() * 100) + 10.9
+        setCart([
+          ...cart,
+          {
+            id: Date.now().toString(),
+            productId: null,
+            name: `Diversos (${barcode})`,
+            qty: 1,
+            price: fallbackPrice,
+          },
+        ])
+      }
+
+      setBarcode('')
       setTimeout(() => inputRef.current?.focus(), 10)
     }
   }
@@ -137,7 +172,12 @@ export function NovaVendaModal({ onSave }: { onSave: (venda: any) => void }) {
                 )}
                 {cart.map((item) => (
                   <TableRow key={item.id}>
-                    <TableCell className="font-medium">{item.name}</TableCell>
+                    <TableCell className="font-medium">
+                      {item.name}
+                      {!item.productId && (
+                        <span className="text-[10px] text-muted-foreground block">S/ Cadastro</span>
+                      )}
+                    </TableCell>
                     <TableCell className="text-center">{item.qty}</TableCell>
                     <TableCell className="text-right text-muted-foreground">
                       R$ {item.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}

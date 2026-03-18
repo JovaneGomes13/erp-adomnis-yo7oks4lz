@@ -6,7 +6,9 @@ import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
@@ -19,6 +21,8 @@ import {
   DialogFooter,
   DialogDescription,
 } from '@/components/ui/dialog'
+import { CHART_OF_ACCOUNTS } from '@/stores/useFinancialStore'
+import { formatDate } from '@/stores/main'
 
 export function NovaMovimentacaoModal({ onSave }: { onSave: (data: any) => void }) {
   const [open, setOpen] = useState(false)
@@ -27,15 +31,13 @@ export function NovaMovimentacaoModal({ onSave }: { onSave: (data: any) => void 
     e.preventDefault()
     const formData = new FormData(e.currentTarget)
 
-    // Format date from datetime-local to DD/MM/YYYY HH:mm
     const dateObj = new Date(formData.get('date') as string)
-    const formattedDate = `${dateObj.getDate().toString().padStart(2, '0')}/${(dateObj.getMonth() + 1).toString().padStart(2, '0')}/${dateObj.getFullYear()} ${dateObj.getHours().toString().padStart(2, '0')}:${dateObj.getMinutes().toString().padStart(2, '0')}`
 
     onSave({
       id: Date.now(),
-      date: formattedDate,
+      date: formatDate(dateObj),
       desc: formData.get('desc'),
-      cat: formData.get('cat'),
+      accountName: formData.get('accountName'),
       method: formData.get('method') || 'Dinheiro',
       val: parseFloat(formData.get('val') as string),
       type: formData.get('type'),
@@ -44,7 +46,6 @@ export function NovaMovimentacaoModal({ onSave }: { onSave: (data: any) => void 
     setOpen(false)
   }
 
-  // Set default to current local time for datetime-local input
   const defaultDate = new Date().toISOString().slice(0, 16)
 
   return (
@@ -60,7 +61,7 @@ export function NovaMovimentacaoModal({ onSave }: { onSave: (data: any) => void 
             <ArrowRightLeft className="w-5 h-5" /> Nova Movimentação de Caixa
           </DialogTitle>
           <DialogDescription>
-            Registre uma entrada ou saída financeira diretamente no caixa atual.
+            Registre uma entrada ou saída no fluxo com classificação contábil.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4 mt-2">
@@ -127,16 +128,22 @@ export function NovaMovimentacaoModal({ onSave }: { onSave: (data: any) => void 
 
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>Categoria</Label>
-              <Select name="cat" required>
+              <Label>Plano de Contas</Label>
+              <Select name="accountName" required>
                 <SelectTrigger className="border-[#e6e6e6]">
                   <SelectValue placeholder="Selecione..." />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="Suprimento">Suprimento (Adição)</SelectItem>
-                  <SelectItem value="Sangria">Sangria (Retirada)</SelectItem>
-                  <SelectItem value="Venda">Venda Manual</SelectItem>
-                  <SelectItem value="Outros">Outros</SelectItem>
+                  {CHART_OF_ACCOUNTS.map((group) => (
+                    <SelectGroup key={group.group}>
+                      <SelectLabel className="bg-muted/50 py-1 text-xs">{group.group}</SelectLabel>
+                      {group.accounts.map((acc) => (
+                        <SelectItem key={acc.id} value={acc.name}>
+                          {acc.id} - {acc.name}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
