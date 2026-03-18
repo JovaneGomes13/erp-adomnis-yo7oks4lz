@@ -1,112 +1,146 @@
-import { ArrowUpRight, ArrowDownRight, DollarSign, TrendingUp } from 'lucide-react'
+import { Plus, ArrowUpCircle, ArrowDownCircle, Wallet, ArrowRight } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { CashFlowChart } from '@/components/dashboard/CashFlowChart'
-import { InvoiceStatusChart } from '@/components/dashboard/InvoiceStatusChart'
-import { Button } from '@/components/ui/button'
+import { SalesChart } from '@/components/dashboard/SalesChart'
 
-const SummaryCard = ({ title, value, subtext, icon: Icon, trend }: any) => (
-  <Card>
-    <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-      <CardTitle className="text-sm font-medium text-muted-foreground">{title}</CardTitle>
-      <Icon
-        className={`h-4 w-4 ${trend === 'up' ? 'text-emerald-500' : trend === 'down' ? 'text-rose-500' : 'text-blue-500'}`}
-      />
+const FinancialStatusCard = ({
+  title,
+  type,
+  overdue,
+  today,
+}: {
+  title: string
+  type: 'receber' | 'pagar'
+  overdue: string
+  today: string
+}) => (
+  <Card className="flex flex-col border-[#e6e6e6] shadow-sm overflow-hidden">
+    <CardHeader className="pb-3 border-b border-[#e6e6e6] bg-[#fdfdfd]">
+      <CardTitle className="text-lg font-semibold text-[#024756] flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          {type === 'receber' ? (
+            <ArrowUpCircle className="text-emerald-500 w-5 h-5" />
+          ) : (
+            <ArrowDownCircle className="text-rose-500 w-5 h-5" />
+          )}
+          {title}
+        </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8 text-muted-foreground hover:text-[#024756]"
+        >
+          <ArrowRight className="w-4 h-4" />
+        </Button>
+      </CardTitle>
     </CardHeader>
-    <CardContent>
-      <div className="text-2xl font-bold">{value}</div>
-      <p className="text-xs text-muted-foreground mt-1">{subtext}</p>
+    <CardContent className="pt-5 flex-1 flex flex-col justify-center gap-5">
+      <div className="flex justify-between items-center group cursor-pointer">
+        <span className="text-muted-foreground font-medium group-hover:text-[#024756] transition-colors">
+          Vencidos
+        </span>
+        <span className="text-rose-600 font-bold text-lg">R$ {overdue}</span>
+      </div>
+      <div className="flex justify-between items-center group cursor-pointer">
+        <span className="text-muted-foreground font-medium group-hover:text-[#024756] transition-colors">
+          Vencem hoje
+        </span>
+        <span className="text-foreground font-bold text-lg">R$ {today}</span>
+      </div>
+    </CardContent>
+  </Card>
+)
+
+const BankAccountsCard = () => (
+  <Card className="flex flex-col h-full border-[#e6e6e6] shadow-sm overflow-hidden">
+    <CardHeader className="pb-3 border-b border-[#e6e6e6] bg-[#fdfdfd]">
+      <CardTitle className="text-lg font-semibold text-[#024756] flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Wallet className="w-5 h-5 text-[#024756]" />
+          Contas
+        </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8 text-muted-foreground hover:text-[#024756]"
+        >
+          <ArrowRight className="w-4 h-4" />
+        </Button>
+      </CardTitle>
+    </CardHeader>
+    <CardContent className="pt-5 flex-1 flex flex-col">
+      <div className="space-y-4 flex-1">
+        <div className="flex justify-between items-center">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-full bg-[#fceea7] flex items-center justify-center text-xs font-bold text-[#937107]">
+              BB
+            </div>
+            <span className="font-medium text-sm text-muted-foreground">Banco do Brasil</span>
+          </div>
+          <span className="font-semibold text-foreground">R$ 45.200,00</span>
+        </div>
+        <div className="flex justify-between items-center">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-full bg-[#fed7aa] flex items-center justify-center text-xs font-bold text-[#c2410c]">
+              IT
+            </div>
+            <span className="font-medium text-sm text-muted-foreground">Itaú</span>
+          </div>
+          <span className="font-semibold text-foreground">R$ 62.150,00</span>
+        </div>
+        <div className="flex justify-between items-center">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-full bg-[#e9d5ff] flex items-center justify-center text-xs font-bold text-[#6b21a8]">
+              NU
+            </div>
+            <span className="font-medium text-sm text-muted-foreground">Nubank PJ</span>
+          </div>
+          <span className="font-semibold text-foreground">R$ 17.150,00</span>
+        </div>
+      </div>
+      <div className="mt-5 pt-4 border-t border-[#e6e6e6] flex justify-between items-center bg-[#fdfdfd] -mx-6 px-6 -mb-6 pb-6 rounded-b-lg">
+        <span className="font-medium text-muted-foreground">Saldo Total</span>
+        <span className="font-bold text-xl text-[#024756]">R$ 124.500,00</span>
+      </div>
     </CardContent>
   </Card>
 )
 
 export default function Index() {
   return (
-    <div className="space-y-6">
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <SummaryCard
-          title="Saldo Total"
-          value="R$ 124.500,00"
-          subtext="+2.5% em relação ao mês anterior"
-          icon={DollarSign}
-        />
-        <SummaryCard
-          title="Receitas do Mês"
-          value="R$ 45.231,89"
-          subtext="+12% em relação ao mês anterior"
-          icon={ArrowUpRight}
-          trend="up"
-        />
-        <SummaryCard
-          title="Despesas do Mês"
-          value="R$ 28.120,40"
-          subtext="-4% em relação ao mês anterior"
-          icon={ArrowDownRight}
-          trend="down"
-        />
-        <SummaryCard
-          title="Previsão de Lucro"
-          value="R$ 17.111,49"
-          subtext="Baseado nas contas a receber"
-          icon={TrendingUp}
-          trend="up"
-        />
+    <div className="space-y-6 animate-fade-in-up">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-6 rounded-xl border border-[#e6e6e6] shadow-sm">
+        <div>
+          <h1 className="text-2xl font-bold text-[#024756] tracking-tight">Visão Geral</h1>
+          <p className="text-muted-foreground text-sm mt-1">
+            Acompanhe a saúde financeira da sua empresa hoje.
+          </p>
+        </div>
+        <div className="flex items-center gap-3 w-full sm:w-auto">
+          <Button
+            variant="outline"
+            className="flex-1 sm:flex-none border-[#024756] text-[#024756] hover:bg-[#024756]/5 transition-all"
+          >
+            <Plus className="w-4 h-4 mr-2" />
+            Nova Despesa
+          </Button>
+          <Button className="flex-1 sm:flex-none bg-[#024756] text-white hover:bg-[#024756]/90 shadow-sm transition-all">
+            <Plus className="w-4 h-4 mr-2" />
+            Nova Venda
+          </Button>
+        </div>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-1 lg:grid-cols-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <FinancialStatusCard title="A Receber" type="receber" overdue="4.500,00" today="1.200,00" />
+        <FinancialStatusCard title="A Pagar" type="pagar" overdue="850,00" today="3.450,00" />
+        <BankAccountsCard />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <CashFlowChart />
-        <InvoiceStatusChart />
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle className="text-lg">Próximos Pagamentos</CardTitle>
-            <Button variant="link" size="sm" className="text-accent">
-              Ver todos
-            </Button>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-4">
-              {[1, 2, 3].map((i) => (
-                <div
-                  key={i}
-                  className="flex items-center justify-between border-b pb-4 last:border-0 last:pb-0"
-                >
-                  <div>
-                    <p className="font-medium">Fornecedor Serviços Tech Ltda</p>
-                    <p className="text-sm text-muted-foreground">Vence em {i} dia(s)</p>
-                  </div>
-                  <div className="font-semibold text-rose-600">- R$ {1500 * i},00</div>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle className="text-lg">Próximos Recebimentos</CardTitle>
-            <Button variant="link" size="sm" className="text-accent">
-              Ver todos
-            </Button>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-4">
-              {[1, 2, 3].map((i) => (
-                <div
-                  key={i}
-                  className="flex items-center justify-between border-b pb-4 last:border-0 last:pb-0"
-                >
-                  <div>
-                    <p className="font-medium">Cliente Corporativo {i} S/A</p>
-                    <p className="text-sm text-muted-foreground">Recebimento em {i + 2} dia(s)</p>
-                  </div>
-                  <div className="font-semibold text-emerald-600">+ R$ {4500 * i},00</div>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
+        <SalesChart />
       </div>
     </div>
   )

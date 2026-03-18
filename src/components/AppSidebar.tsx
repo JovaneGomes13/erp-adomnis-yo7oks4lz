@@ -10,8 +10,6 @@ import {
   History,
   Users,
   Box,
-  Building2,
-  Briefcase,
 } from 'lucide-react'
 import {
   Sidebar,
@@ -24,7 +22,6 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from '@/components/ui/sidebar'
-import { cn } from '@/lib/utils'
 
 export function AppSidebar() {
   const location = useLocation()
@@ -33,8 +30,8 @@ export function AppSidebar() {
 
   return (
     <Sidebar variant="sidebar" className="border-r-0">
-      <SidebarHeader className="p-4 flex flex-row items-center gap-2">
-        <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+      <SidebarHeader className="p-4 flex flex-row items-center gap-3">
+        <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-white/10 text-white">
           <Wallet className="size-4" />
         </div>
         <div className="grid flex-1 text-left text-sm leading-tight">
@@ -44,7 +41,7 @@ export function AppSidebar() {
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
-          <SidebarGroupLabel>Visão Geral</SidebarGroupLabel>
+          <SidebarGroupLabel className="text-sidebar-foreground/60">Visão Geral</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
@@ -60,7 +57,7 @@ export function AppSidebar() {
         </SidebarGroup>
 
         <SidebarGroup>
-          <SidebarGroupLabel>Financeiro</SidebarGroupLabel>
+          <SidebarGroupLabel className="text-sidebar-foreground/60">Financeiro</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
@@ -92,7 +89,9 @@ export function AppSidebar() {
         </SidebarGroup>
 
         <SidebarGroup>
-          <SidebarGroupLabel>Vendas & Notas</SidebarGroupLabel>
+          <SidebarGroupLabel className="text-sidebar-foreground/60">
+            Vendas & Notas
+          </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
@@ -124,7 +123,7 @@ export function AppSidebar() {
         </SidebarGroup>
 
         <SidebarGroup>
-          <SidebarGroupLabel>Cadastros</SidebarGroupLabel>
+          <SidebarGroupLabel className="text-sidebar-foreground/60">Cadastros</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>

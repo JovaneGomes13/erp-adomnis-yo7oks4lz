@@ -5,16 +5,17 @@ import {
   ChartTooltip,
   ChartTooltipContent,
 } from '@/components/ui/chart'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { LineChart } from 'lucide-react'
 
 const chartData = [
-  { date: '01/Mar', inflow: 4000, outflow: 2400 },
-  { date: '05/Mar', inflow: 3000, outflow: 1398 },
-  { date: '10/Mar', inflow: 2000, outflow: 9800 },
-  { date: '15/Mar', inflow: 2780, outflow: 3908 },
-  { date: '20/Mar', inflow: 1890, outflow: 4800 },
-  { date: '25/Mar', inflow: 2390, outflow: 3800 },
-  { date: '30/Mar', inflow: 3490, outflow: 4300 },
+  { date: '01/Mar', inflow: 14000, outflow: 8400 },
+  { date: '05/Mar', inflow: 13000, outflow: 11398 },
+  { date: '10/Mar', inflow: 12000, outflow: 9800 },
+  { date: '15/Mar', inflow: 12780, outflow: 13908 },
+  { date: '20/Mar', inflow: 11890, outflow: 8800 },
+  { date: '25/Mar', inflow: 12390, outflow: 13800 },
+  { date: '30/Mar', inflow: 13490, outflow: 4300 },
 ]
 
 const chartConfig = {
@@ -30,12 +31,14 @@ const chartConfig = {
 
 export function CashFlowChart() {
   return (
-    <Card className="col-span-1 lg:col-span-2">
-      <CardHeader>
-        <CardTitle>Fluxo de Caixa</CardTitle>
-        <CardDescription>Histórico de entradas e saídas dos últimos 30 dias</CardDescription>
+    <Card className="border-[#e6e6e6] shadow-sm">
+      <CardHeader className="border-b border-[#e6e6e6] pb-4 bg-[#fdfdfd] rounded-t-lg">
+        <CardTitle className="text-lg font-semibold text-[#024756] flex items-center gap-2">
+          <LineChart className="w-5 h-5 text-[#024756]" />
+          Fluxo de Caixa
+        </CardTitle>
       </CardHeader>
-      <CardContent>
+      <CardContent className="pt-6">
         <ChartContainer config={chartConfig} className="h-[300px] w-full">
           <AreaChart
             accessibilityLayer
@@ -47,14 +50,14 @@ export function CashFlowChart() {
               bottom: 0,
             }}
           >
-            <CartesianGrid vertical={false} strokeDasharray="3 3" />
+            <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="#e6e6e6" />
             <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={8} />
             <YAxis
               tickLine={false}
               axisLine={false}
               tickMargin={8}
               tickFormatter={(value) => `R$${value}`}
-              width={60}
+              width={80}
             />
             <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
             <defs>
