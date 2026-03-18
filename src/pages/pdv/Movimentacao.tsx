@@ -113,6 +113,7 @@ export default function Movimentacao() {
                   <TableCell className="font-medium">{mov.desc}</TableCell>
                   <TableCell>
                     <Badge variant="outline" className="font-normal border-[#e6e6e6] bg-slate-50">
+                      {mov.accountId ? `${mov.accountId} - ` : ''}
                       {mov.accountName}
                     </Badge>
                   </TableCell>

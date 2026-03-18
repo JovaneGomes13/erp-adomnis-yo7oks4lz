@@ -60094,10 +60094,12 @@ var CHART_OF_ACCOUNTS = [
 		group: "1. Receitas",
 		accounts: [{
 			id: "1.1",
-			name: "Vendas de Produtos"
+			name: "Vendas de Produtos",
+			type: "in"
 		}, {
 			id: "1.2",
-			name: "Serviços Prestados"
+			name: "Serviços Prestados",
+			type: "in"
 		}]
 	},
 	{
@@ -60105,19 +60107,23 @@ var CHART_OF_ACCOUNTS = [
 		accounts: [
 			{
 				id: "2.1",
-				name: "Aluguel"
+				name: "Aluguel",
+				type: "out"
 			},
 			{
 				id: "2.2",
-				name: "Energia Elétrica"
+				name: "Energia Elétrica",
+				type: "out"
 			},
 			{
 				id: "2.3",
-				name: "Salários e Encargos"
+				name: "Salários e Encargos",
+				type: "out"
 			},
 			{
 				id: "2.4",
-				name: "Material de Consumo"
+				name: "Material de Consumo",
+				type: "out"
 			}
 		]
 	},
@@ -60126,15 +60132,18 @@ var CHART_OF_ACCOUNTS = [
 		accounts: [
 			{
 				id: "3.1",
-				name: "Comissões"
+				name: "Comissões",
+				type: "out"
 			},
 			{
 				id: "3.2",
-				name: "Fretes e Logística"
+				name: "Fretes e Logística",
+				type: "out"
 			},
 			{
 				id: "3.3",
-				name: "Marketing e Publicidade"
+				name: "Marketing e Publicidade",
+				type: "out"
 			}
 		]
 	},
@@ -60143,15 +60152,18 @@ var CHART_OF_ACCOUNTS = [
 		accounts: [
 			{
 				id: "4.1",
-				name: "Simples Nacional"
+				name: "Simples Nacional",
+				type: "out"
 			},
 			{
 				id: "4.2",
-				name: "ICMS"
+				name: "ICMS",
+				type: "out"
 			},
 			{
 				id: "4.3",
-				name: "ISS"
+				name: "ISS",
+				type: "out"
 			}
 		]
 	},
@@ -60160,15 +60172,18 @@ var CHART_OF_ACCOUNTS = [
 		accounts: [
 			{
 				id: "5.1",
-				name: "Ajuste de Saldo"
+				name: "Ajuste de Saldo",
+				type: "both"
 			},
 			{
 				id: "5.2",
-				name: "Aporte de Sócios"
+				name: "Aporte de Sócios",
+				type: "in"
 			},
 			{
 				id: "5.3",
-				name: "Retirada de Lucros"
+				name: "Retirada de Lucros",
+				type: "out"
 			}
 		]
 	}
@@ -60178,6 +60193,7 @@ var useFinancialStore = createStore({ movements: [
 		id: 1,
 		date: "18/03/2026 08:30",
 		desc: "Abertura de Caixa (João)",
+		accountId: "5.1",
 		accountName: "Ajuste de Saldo",
 		method: "-",
 		val: 150,
@@ -60188,6 +60204,7 @@ var useFinancialStore = createStore({ movements: [
 		id: 2,
 		date: "18/03/2026 09:15",
 		desc: "Venda Balcão #00124",
+		accountId: "1.1",
 		accountName: "Vendas de Produtos",
 		method: "Dinheiro",
 		val: 45.9,
@@ -60198,6 +60215,7 @@ var useFinancialStore = createStore({ movements: [
 		id: 3,
 		date: "18/03/2026 11:00",
 		desc: "Retirada pagamento água",
+		accountId: "2.2",
 		accountName: "Energia Elétrica",
 		method: "Dinheiro",
 		val: 50,
@@ -60208,6 +60226,7 @@ var useFinancialStore = createStore({ movements: [
 		id: 4,
 		date: "18/03/2026 14:20",
 		desc: "Venda Balcão #00125",
+		accountId: "1.1",
 		accountName: "Vendas de Produtos",
 		method: "PIX",
 		val: 120.5,
@@ -60218,6 +60237,7 @@ var useFinancialStore = createStore({ movements: [
 		id: 5,
 		date: "18/03/2026 15:10",
 		desc: "Venda Cancelada #00126",
+		accountId: "1.1",
 		accountName: "Vendas de Produtos",
 		method: "Cartão",
 		val: 89.9,
@@ -60232,122 +60252,144 @@ var addMovement = (mov) => {
 //#region src/components/pdv/NovaMovimentacaoModal.tsx
 function NovaMovimentacaoModal({ onSave }) {
 	const [open, setOpen] = (0, import_react.useState)(false);
+	const [movementType, setMovementType] = (0, import_react.useState)("");
+	const [accountId, setAccountId] = (0, import_react.useState)("");
+	const handleOpenChange = (newOpen) => {
+		if (newOpen) {
+			setMovementType("");
+			setAccountId("");
+		}
+		setOpen(newOpen);
+	};
 	const handleSubmit = (e) => {
 		e.preventDefault();
 		const formData = new FormData(e.currentTarget);
 		const dateObj = new Date(formData.get("date"));
+		let accountName = "";
+		CHART_OF_ACCOUNTS.forEach((group) => {
+			group.accounts.forEach((acc) => {
+				if (acc.id === accountId) accountName = acc.name;
+			});
+		});
 		onSave({
 			id: Date.now(),
 			date: formatDate(dateObj),
 			desc: formData.get("desc"),
-			accountName: formData.get("accountName"),
+			accountId,
+			accountName,
 			method: formData.get("method") || "Dinheiro",
 			val: parseFloat(formData.get("val")),
-			type: formData.get("type"),
+			type: movementType,
 			status: formData.get("status")
 		});
-		setOpen(false);
+		handleOpenChange(false);
 	};
-	const defaultDate = (/* @__PURE__ */ new Date()).toISOString().slice(0, 16);
+	const filteredAccounts = (0, import_react.useMemo)(() => {
+		if (!movementType) return [];
+		return CHART_OF_ACCOUNTS.map((group) => ({
+			...group,
+			accounts: group.accounts.filter((acc) => acc.type === movementType || acc.type === "both")
+		})).filter((group) => group.accounts.length > 0);
+	}, [movementType]);
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Dialog, {
-		"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:52:5",
+		"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:75:5",
 		"data-prohibitions": "[editContent]",
 		open,
-		onOpenChange: setOpen,
+		onOpenChange: handleOpenChange,
 		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(DialogTrigger, {
-			"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:53:7",
+			"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:76:7",
 			"data-prohibitions": "[]",
 			asChild: true,
 			children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
-				"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:54:9",
+				"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:77:9",
 				"data-prohibitions": "[]",
 				className: "bg-[#024756] text-white hover:bg-[#024756]/90 shadow-sm",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, {
-					"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:55:11",
+					"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:78:11",
 					"data-prohibitions": "[editContent]",
 					className: "mr-2 h-4 w-4"
 				}), " Nova Movimentação"]
 			})
 		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(DialogContent, {
-			"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:58:7",
+			"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:81:7",
 			"data-prohibitions": "[editContent]",
 			className: "sm:max-w-[500px] border-[#e6e6e6]",
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(DialogHeader, {
-				"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:59:9",
+				"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:82:9",
 				"data-prohibitions": "[]",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(DialogTitle, {
-					"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:60:11",
+					"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:83:11",
 					"data-prohibitions": "[]",
 					className: "text-[#024756] flex items-center gap-2",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowRightLeft, {
-						"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:61:13",
+						"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:84:13",
 						"data-prohibitions": "[editContent]",
 						className: "w-5 h-5"
 					}), " Nova Movimentação de Caixa"]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(DialogDescription, {
-					"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:63:11",
+					"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:86:11",
 					"data-prohibitions": "[]",
 					children: "Registre uma entrada ou saída no fluxo com classificação contábil."
 				})]
 			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
-				"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:67:9",
+				"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:90:9",
 				"data-prohibitions": "[editContent]",
 				onSubmit: handleSubmit,
 				className: "space-y-4 mt-2",
 				children: [
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:68:11",
+						"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:91:11",
 						"data-prohibitions": "[]",
 						className: "grid grid-cols-2 gap-4",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:69:13",
+							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:92:13",
 							"data-prohibitions": "[]",
 							className: "space-y-2",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
-								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:70:15",
+								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:93:15",
 								"data-prohibitions": "[]",
 								children: "Data e Hora"
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
-								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:71:15",
+								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:94:15",
 								"data-prohibitions": "[editContent]",
 								name: "date",
 								type: "datetime-local",
 								required: true,
-								defaultValue: defaultDate,
+								defaultValue: (/* @__PURE__ */ new Date()).toISOString().slice(0, 16),
 								className: "border-[#e6e6e6]"
 							})]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:79:13",
+							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:102:13",
 							"data-prohibitions": "[]",
 							className: "space-y-2",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
-								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:80:15",
+								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:103:15",
 								"data-prohibitions": "[]",
 								children: "Status"
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Select, {
-								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:81:15",
+								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:104:15",
 								"data-prohibitions": "[]",
 								name: "status",
 								defaultValue: "Confirmado",
 								required: true,
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectTrigger, {
-									"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:82:17",
+									"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:105:17",
 									"data-prohibitions": "[]",
 									className: "border-[#e6e6e6]",
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectValue, {
-										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:83:19",
+										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:106:19",
 										"data-prohibitions": "[editContent]"
 									})
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SelectContent, {
-									"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:85:17",
+									"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:108:17",
 									"data-prohibitions": "[]",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectItem, {
-										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:86:19",
+										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:109:19",
 										"data-prohibitions": "[]",
 										value: "Confirmado",
 										children: "Confirmado"
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectItem, {
-										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:87:19",
+										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:110:19",
 										"data-prohibitions": "[]",
 										value: "Pendente",
 										children: "Pendente"
@@ -60357,58 +60399,63 @@ function NovaMovimentacaoModal({ onSave }) {
 						})]
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:93:11",
+						"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:116:11",
 						"data-prohibitions": "[]",
 						className: "space-y-2",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
-							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:94:13",
+							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:117:13",
 							"data-prohibitions": "[]",
 							children: "Descrição"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
-							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:95:13",
+							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:118:13",
 							"data-prohibitions": "[editContent]",
 							name: "desc",
-							placeholder: "Ex: Reforço de troco, Pagamento de água...",
+							placeholder: "Ex: Reforço de troco...",
 							required: true,
 							className: "border-[#e6e6e6]"
 						})]
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:103:11",
+						"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:126:11",
 						"data-prohibitions": "[]",
 						className: "grid grid-cols-2 gap-4",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:104:13",
+							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:127:13",
 							"data-prohibitions": "[]",
 							className: "space-y-2",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
-								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:105:15",
+								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:128:15",
 								"data-prohibitions": "[]",
 								children: "Tipo de Movimento"
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Select, {
-								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:106:15",
+								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:129:15",
 								"data-prohibitions": "[]",
 								name: "type",
-								defaultValue: "in",
+								value: movementType || void 0,
+								onValueChange: (val) => {
+									setMovementType(val);
+									setAccountId("");
+								},
 								required: true,
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectTrigger, {
-									"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:107:17",
+									"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:138:17",
 									"data-prohibitions": "[]",
 									className: "border-[#e6e6e6]",
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectValue, {
-										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:108:19",
-										"data-prohibitions": "[editContent]"
+										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:139:19",
+										"data-prohibitions": "[editContent]",
+										placeholder: "Selecione..."
 									})
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SelectContent, {
-									"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:110:17",
+									"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:141:17",
 									"data-prohibitions": "[]",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectItem, {
-										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:111:19",
+										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:142:19",
 										"data-prohibitions": "[]",
 										value: "in",
 										children: "Entrada (+)"
 									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectItem, {
-										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:112:19",
+										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:143:19",
 										"data-prohibitions": "[]",
 										value: "out",
 										children: "Saída (-)"
@@ -60416,15 +60463,15 @@ function NovaMovimentacaoModal({ onSave }) {
 								})]
 							})]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:116:13",
+							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:147:13",
 							"data-prohibitions": "[]",
 							className: "space-y-2",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
-								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:117:15",
+								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:148:15",
 								"data-prohibitions": "[]",
 								children: "Valor (R$)"
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
-								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:118:15",
+								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:149:15",
 								"data-prohibitions": "[editContent]",
 								name: "val",
 								type: "number",
@@ -60436,46 +60483,49 @@ function NovaMovimentacaoModal({ onSave }) {
 						})]
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:129:11",
+						"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:160:11",
 						"data-prohibitions": "[editContent]",
 						className: "grid grid-cols-2 gap-4",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:130:13",
+							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:161:13",
 							"data-prohibitions": "[editContent]",
 							className: "space-y-2",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
-								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:131:15",
+								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:162:15",
 								"data-prohibitions": "[]",
 								children: "Plano de Contas"
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Select, {
-								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:132:15",
+								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:163:15",
 								"data-prohibitions": "[editContent]",
-								name: "accountName",
+								name: "accountId",
+								value: accountId || void 0,
+								onValueChange: setAccountId,
+								disabled: !movementType,
 								required: true,
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectTrigger, {
-									"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:133:17",
+									"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:170:17",
 									"data-prohibitions": "[]",
 									className: "border-[#e6e6e6]",
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectValue, {
-										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:134:19",
+										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:171:19",
 										"data-prohibitions": "[editContent]",
-										placeholder: "Selecione..."
+										placeholder: movementType ? "Selecione..." : "Selecione o tipo"
 									})
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectContent, {
-									"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:136:17",
+									"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:173:17",
 									"data-prohibitions": "[editContent]",
-									children: CHART_OF_ACCOUNTS.map((group) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SelectGroup, {
-										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:138:21",
+									children: filteredAccounts.map((group) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SelectGroup, {
+										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:175:21",
 										"data-prohibitions": "[editContent]",
 										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectLabel, {
-											"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:139:23",
+											"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:176:23",
 											"data-prohibitions": "[editContent]",
 											className: "bg-muted/50 py-1 text-xs",
 											children: group.group
 										}), group.accounts.map((acc) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SelectItem, {
-											"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:141:25",
+											"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:178:25",
 											"data-prohibitions": "[editContent]",
-											value: acc.name,
+											value: acc.id,
 											children: [
 												acc.id,
 												" - ",
@@ -60486,50 +60536,50 @@ function NovaMovimentacaoModal({ onSave }) {
 								})]
 							})]
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:150:13",
+							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:187:13",
 							"data-prohibitions": "[]",
 							className: "space-y-2",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Label$1, {
-								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:151:15",
+								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:188:15",
 								"data-prohibitions": "[]",
 								children: "Forma de Pagamento"
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Select, {
-								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:152:15",
+								"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:189:15",
 								"data-prohibitions": "[]",
 								name: "method",
 								defaultValue: "Dinheiro",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectTrigger, {
-									"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:153:17",
+									"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:190:17",
 									"data-prohibitions": "[]",
 									className: "border-[#e6e6e6]",
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectValue, {
-										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:154:19",
+										"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:191:19",
 										"data-prohibitions": "[editContent]"
 									})
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SelectContent, {
-									"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:156:17",
+									"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:193:17",
 									"data-prohibitions": "[]",
 									children: [
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectItem, {
-											"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:157:19",
+											"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:194:19",
 											"data-prohibitions": "[]",
 											value: "Dinheiro",
 											children: "Dinheiro"
 										}),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectItem, {
-											"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:158:19",
+											"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:195:19",
 											"data-prohibitions": "[]",
 											value: "PIX",
 											children: "PIX"
 										}),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectItem, {
-											"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:159:19",
+											"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:196:19",
 											"data-prohibitions": "[]",
 											value: "Cartão",
 											children: "Cartão"
 										}),
 										/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SelectItem, {
-											"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:160:19",
+											"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:197:19",
 											"data-prohibitions": "[]",
 											value: "-",
 											children: "Não se aplica"
@@ -60540,18 +60590,18 @@ function NovaMovimentacaoModal({ onSave }) {
 						})]
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(DialogFooter, {
-						"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:166:11",
+						"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:203:11",
 						"data-prohibitions": "[]",
 						className: "pt-4 mt-2 border-t border-[#e6e6e6]",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
-							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:167:13",
+							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:204:13",
 							"data-prohibitions": "[]",
 							type: "button",
 							variant: "outline",
-							onClick: () => setOpen(false),
+							onClick: () => handleOpenChange(false),
 							children: "Cancelar"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
-							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:170:13",
+							"data-uid": "src/components/pdv/NovaMovimentacaoModal.tsx:207:13",
 							"data-prohibitions": "[]",
 							type: "submit",
 							className: "bg-[#024756] text-white hover:bg-[#024756]/90",
@@ -60995,50 +61045,50 @@ function Movimentacao() {
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
 									"data-uid": "src/pages/pdv/Movimentacao.tsx:114:19",
 									"data-prohibitions": "[editContent]",
-									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Badge, {
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Badge, {
 										"data-uid": "src/pages/pdv/Movimentacao.tsx:115:21",
 										"data-prohibitions": "[editContent]",
 										variant: "outline",
 										className: "font-normal border-[#e6e6e6] bg-slate-50",
-										children: mov.accountName
+										children: [mov.accountId ? `${mov.accountId} - ` : "", mov.accountName]
 									})
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
-									"data-uid": "src/pages/pdv/Movimentacao.tsx:119:19",
+									"data-uid": "src/pages/pdv/Movimentacao.tsx:120:19",
 									"data-prohibitions": "[editContent]",
 									className: "text-muted-foreground",
 									children: mov.method
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
-									"data-uid": "src/pages/pdv/Movimentacao.tsx:120:19",
+									"data-uid": "src/pages/pdv/Movimentacao.tsx:121:19",
 									"data-prohibitions": "[editContent]",
 									className: "text-right",
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-										"data-uid": "src/pages/pdv/Movimentacao.tsx:121:21",
+										"data-uid": "src/pages/pdv/Movimentacao.tsx:122:21",
 										"data-prohibitions": "[editContent]",
 										className: "flex justify-end items-center gap-2 font-medium",
 										children: mov.type === "in" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
 											/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleArrowUp, {
-												"data-uid": "src/pages/pdv/Movimentacao.tsx:124:27",
+												"data-uid": "src/pages/pdv/Movimentacao.tsx:125:27",
 												"data-prohibitions": "[editContent]",
 												className: "w-4 h-4 text-emerald-500"
 											}),
 											" ",
 											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-												"data-uid": "src/pages/pdv/Movimentacao.tsx:125:27",
+												"data-uid": "src/pages/pdv/Movimentacao.tsx:126:27",
 												"data-prohibitions": "[editContent]",
 												className: cn$1(mov.status === "Cancelado" ? "line-through text-muted-foreground" : "text-emerald-600"),
 												children: ["R$ ", mov.val.toLocaleString("pt-BR", { minimumFractionDigits: 2 })]
 											})
 										] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
 											/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleArrowDown, {
-												"data-uid": "src/pages/pdv/Movimentacao.tsx:137:27",
+												"data-uid": "src/pages/pdv/Movimentacao.tsx:138:27",
 												"data-prohibitions": "[editContent]",
 												className: "w-4 h-4 text-rose-500"
 											}),
 											" ",
 											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-												"data-uid": "src/pages/pdv/Movimentacao.tsx:138:27",
+												"data-uid": "src/pages/pdv/Movimentacao.tsx:139:27",
 												"data-prohibitions": "[editContent]",
 												className: "text-rose-600",
 												children: ["- R$ ", mov.val.toLocaleString("pt-BR", { minimumFractionDigits: 2 })]
@@ -61047,7 +61097,7 @@ function Movimentacao() {
 									})
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
-									"data-uid": "src/pages/pdv/Movimentacao.tsx:145:19",
+									"data-uid": "src/pages/pdv/Movimentacao.tsx:146:19",
 									"data-prohibitions": "[editContent]",
 									children: getStatusBadge(mov.status)
 								})
@@ -62114,4 +62164,4 @@ var App = () => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BrowserRouter, {
 }));
 //#endregion
 
-//# sourceMappingURL=index-Daz1B5HJ.js.map
+//# sourceMappingURL=index-CXrLogan.js.map
