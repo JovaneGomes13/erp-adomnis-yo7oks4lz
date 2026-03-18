@@ -10,6 +10,9 @@ import {
   History,
   Users,
   Box,
+  ArrowLeftRight,
+  UserCheck,
+  ReceiptText,
 } from 'lucide-react'
 import {
   Sidebar,
@@ -49,6 +52,40 @@ export function AppSidebar() {
                   <Link to="/">
                     <LayoutDashboard />
                     <span>Dashboard</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        <SidebarGroup>
+          <SidebarGroupLabel className="text-sidebar-foreground/60">
+            Frente de Caixa
+          </SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/pdv/movimentacao')}>
+                  <Link to="/pdv/movimentacao">
+                    <ArrowLeftRight />
+                    <span>Movimentação</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/pdv/vendas-vendedor')}>
+                  <Link to="/pdv/vendas-vendedor">
+                    <UserCheck />
+                    <span>Vendas por vendedor</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/pdv/notas-fiscais')}>
+                  <Link to="/pdv/notas-fiscais">
+                    <ReceiptText />
+                    <span>Notas fiscais</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>

@@ -17657,7 +17657,7 @@ function createContext2(rootComponentName, defaultContext) {
 	}
 	return [Provider, useContext2];
 }
-function createContextScope(scopeName, createContextScopeDeps = []) {
+function createContextScope$1(scopeName, createContextScopeDeps = []) {
 	let defaultContexts = [];
 	function createContext3(rootComponentName, defaultContext) {
 		const BaseContext = import_react.createContext(defaultContext);
@@ -17695,9 +17695,9 @@ function createContextScope(scopeName, createContextScopeDeps = []) {
 		};
 	};
 	createScope.scopeName = scopeName;
-	return [createContext3, composeContextScopes(createScope, ...createContextScopeDeps)];
+	return [createContext3, composeContextScopes$1(createScope, ...createContextScopeDeps)];
 }
-function composeContextScopes(...scopes) {
+function composeContextScopes$1(...scopes) {
 	const baseScope = scopes[0];
 	if (scopes.length === 1) return baseScope;
 	const createScope = () => {
@@ -17815,7 +17815,7 @@ function getElementRef$2(element) {
 //#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+react-collection@1.1.7_@types+react-dom@19.2.3_@types+react@19.2.14__@types+r_161926fa2509d0b7370b60b8bb4eb8b0/node_modules/@radix-ui/react-collection/dist/index.mjs
 function createCollection(name) {
 	const PROVIDER_NAME = name + "CollectionProvider";
-	const [createCollectionContext, createCollectionScope] = createContextScope(PROVIDER_NAME);
+	const [createCollectionContext, createCollectionScope] = createContextScope$1(PROVIDER_NAME);
 	const [CollectionProviderImpl, useCollectionContext] = createCollectionContext(PROVIDER_NAME, {
 		collectionRef: { current: null },
 		itemMap: /* @__PURE__ */ new Map()
@@ -18118,7 +18118,7 @@ function handleAndDispatchCustomEvent$1(name, handler, detail, { discrete }) {
 	if (discrete) dispatchDiscreteCustomEvent(target, event);
 	else target.dispatchEvent(event);
 }
-var Root$6 = DismissableLayer;
+var Root$8 = DismissableLayer;
 var Branch = DismissableLayerBranch;
 //#endregion
 //#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+react-use-layout-effect@1.1.1_@types+react@19.2.14_react@19.2.4/node_modules/@radix-ui/react-use-layout-effect/dist/index.mjs
@@ -18139,7 +18139,7 @@ var Portal$3 = import_react.forwardRef((props, forwardedRef) => {
 Portal$3.displayName = PORTAL_NAME$5;
 //#endregion
 //#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+react-presence@1.1.5_@types+react-dom@19.2.3_@types+react@19.2.14__@types+rea_c01c26c80b5ab5e3ecefbda6eca51ad1/node_modules/@radix-ui/react-presence/dist/index.mjs
-function useStateMachine(initialState, machine) {
+function useStateMachine$1(initialState, machine) {
 	return import_react.useReducer((state, event) => {
 		return machine[state][event] ?? state;
 	}, initialState);
@@ -18157,7 +18157,7 @@ function usePresence(present) {
 	const stylesRef = import_react.useRef(null);
 	const prevPresentRef = import_react.useRef(present);
 	const prevAnimationNameRef = import_react.useRef("none");
-	const [state, send] = useStateMachine(present ? "mounted" : "unmounted", {
+	const [state, send] = useStateMachine$1(present ? "mounted" : "unmounted", {
 		mounted: {
 			UNMOUNT: "unmounted",
 			ANIMATION_OUT: "unmountSuspended"
@@ -18318,12 +18318,12 @@ var VisuallyHidden = import_react.forwardRef((props, forwardedRef) => {
 	});
 });
 VisuallyHidden.displayName = NAME$3;
-var Root$5 = VisuallyHidden;
+var Root$7 = VisuallyHidden;
 //#endregion
 //#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+react-toast@1.2.15_@types+react-dom@19.2.3_@types+react@19.2.14__@types+react_4581e89c6ba13e4159ce65546c8b2a16/node_modules/@radix-ui/react-toast/dist/index.mjs
 var PROVIDER_NAME$1 = "ToastProvider";
 var [Collection$3, useCollection$3, createCollectionScope$3] = createCollection("Toast");
-var [createToastContext, createToastScope] = createContextScope("Toast", [createCollectionScope$3]);
+var [createToastContext, createToastScope] = createContextScope$1("Toast", [createCollectionScope$3]);
 var [ToastProviderProvider, useToastProviderContext] = createToastContext(PROVIDER_NAME$1);
 var ToastProvider$1 = (props) => {
 	const { __scopeToast, label = "Notification", duration = 5e3, swipeDirection = "right", swipeThreshold = 50, children } = props;
@@ -18352,13 +18352,13 @@ var ToastProvider$1 = (props) => {
 	});
 };
 ToastProvider$1.displayName = PROVIDER_NAME$1;
-var VIEWPORT_NAME$1 = "ToastViewport";
+var VIEWPORT_NAME$2 = "ToastViewport";
 var VIEWPORT_DEFAULT_HOTKEY = ["F8"];
 var VIEWPORT_PAUSE = "toast.viewportPause";
 var VIEWPORT_RESUME = "toast.viewportResume";
 var ToastViewport$1 = import_react.forwardRef((props, forwardedRef) => {
 	const { __scopeToast, hotkey = VIEWPORT_DEFAULT_HOTKEY, label = "Notifications ({hotkey})", ...viewportProps } = props;
-	const context = useToastProviderContext(VIEWPORT_NAME$1, __scopeToast);
+	const context = useToastProviderContext(VIEWPORT_NAME$2, __scopeToast);
 	const getItems = useCollection$3(__scopeToast);
 	const wrapperRef = import_react.useRef(null);
 	const headFocusProxyRef = import_react.useRef(null);
@@ -18474,7 +18474,7 @@ var ToastViewport$1 = import_react.forwardRef((props, forwardedRef) => {
 		]
 	});
 });
-ToastViewport$1.displayName = VIEWPORT_NAME$1;
+ToastViewport$1.displayName = VIEWPORT_NAME$2;
 var FOCUS_PROXY_NAME = "ToastFocusProxy";
 var FocusProxy = import_react.forwardRef((props, forwardedRef) => {
 	const { __scopeToast, onFocusFromOutsideViewport, ...proxyProps } = props;
@@ -18618,7 +18618,7 @@ var ToastImpl = import_react.forwardRef((props, forwardedRef) => {
 		onClose: handleClose,
 		children: import_react_dom.createPortal(/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Collection$3.ItemSlot, {
 			scope: __scopeToast,
-			children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Root$6, {
+			children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Root$8, {
 				asChild: true,
 				onEscapeKeyDown: composeEventHandlers(onEscapeKeyDown, () => {
 					if (!context.isFocusedToastEscapeKeyDownRef.current) handleClose();
@@ -18847,7 +18847,7 @@ function focusFirst$3(candidates) {
 	});
 }
 var Provider$1 = ToastProvider$1;
-var Viewport$1 = ToastViewport$1;
+var Viewport$2 = ToastViewport$1;
 var Root2$3 = Toast$2;
 var Title$1 = ToastTitle$1;
 var Description$1 = ToastDescription$1;
@@ -19051,6 +19051,24 @@ var ArrowDownToLine = createLucideIcon("arrow-down-to-line", [
 		key: "150jfl"
 	}]
 ]);
+var ArrowLeftRight = createLucideIcon("arrow-left-right", [
+	["path", {
+		d: "M8 3 4 7l4 4",
+		key: "9rb6wj"
+	}],
+	["path", {
+		d: "M4 7h16",
+		key: "6tx8e3"
+	}],
+	["path", {
+		d: "m16 21 4-4-4-4",
+		key: "siv7j2"
+	}],
+	["path", {
+		d: "M20 17H4",
+		key: "h6l3hr"
+	}]
+]);
 var ArrowRight = createLucideIcon("arrow-right", [["path", {
 	d: "M5 12h14",
 	key: "1ays0h"
@@ -19151,6 +19169,20 @@ var ChartLine = createLucideIcon("chart-line", [["path", {
 	d: "m19 9-5 5-4-4-3 3",
 	key: "2osh9i"
 }]]);
+var ChartNoAxesColumnIncreasing = createLucideIcon("chart-no-axes-column-increasing", [
+	["path", {
+		d: "M5 21v-6",
+		key: "1hz6c0"
+	}],
+	["path", {
+		d: "M12 21V9",
+		key: "uvy0l4"
+	}],
+	["path", {
+		d: "M19 21V3",
+		key: "11j9sm"
+	}]
+]);
 var Check = createLucideIcon("check", [["path", {
 	d: "M20 6 9 17l-5-5",
 	key: "1gmf2c"
@@ -19229,6 +19261,20 @@ var Circle = createLucideIcon("circle", [["circle", {
 	cy: "12",
 	r: "10",
 	key: "1mglay"
+}]]);
+var CreditCard = createLucideIcon("credit-card", [["rect", {
+	width: "20",
+	height: "14",
+	x: "2",
+	y: "5",
+	rx: "2",
+	key: "ynyp8z"
+}], ["line", {
+	x1: "2",
+	x2: "22",
+	y1: "10",
+	y2: "10",
+	key: "1b3vmo"
 }]]);
 var Download = createLucideIcon("download", [
 	["path", {
@@ -19394,6 +19440,24 @@ var Printer = createLucideIcon("printer", [
 		key: "1ue0tg"
 	}]
 ]);
+var ReceiptText = createLucideIcon("receipt-text", [
+	["path", {
+		d: "M13 16H8",
+		key: "wsln4y"
+	}],
+	["path", {
+		d: "M14 8H8",
+		key: "1l3xfs"
+	}],
+	["path", {
+		d: "M16 12H8",
+		key: "1fr5h0"
+	}],
+	["path", {
+		d: "M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z",
+		key: "ycz6yz"
+	}]
+]);
 var Receipt = createLucideIcon("receipt", [
 	["path", {
 		d: "M12 17V7",
@@ -19417,6 +19481,38 @@ var Search = createLucideIcon("search", [["path", {
 	r: "8",
 	key: "4ej97u"
 }]]);
+var ShoppingCart = createLucideIcon("shopping-cart", [
+	["circle", {
+		cx: "8",
+		cy: "21",
+		r: "1",
+		key: "jimo8o"
+	}],
+	["circle", {
+		cx: "19",
+		cy: "21",
+		r: "1",
+		key: "13723u"
+	}],
+	["path", {
+		d: "M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12",
+		key: "9zh506"
+	}]
+]);
+var Store = createLucideIcon("store", [
+	["path", {
+		d: "M15 21v-5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5",
+		key: "slp6dd"
+	}],
+	["path", {
+		d: "M17.774 10.31a1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.451 0 1.12 1.12 0 0 0-1.548 0 2.5 2.5 0 0 1-3.452 0 1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.77-3.248l2.889-4.184A2 2 0 0 1 7 2h10a2 2 0 0 1 1.653.873l2.895 4.192a2.5 2.5 0 0 1-3.774 3.244",
+		key: "o0xfot"
+	}],
+	["path", {
+		d: "M4 10.95V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.05",
+		key: "wn3emo"
+	}]
+]);
 var TrendingUp = createLucideIcon("trending-up", [["path", {
 	d: "M16 7h6v6",
 	key: "box55l"
@@ -19424,6 +19520,22 @@ var TrendingUp = createLucideIcon("trending-up", [["path", {
 	d: "m22 7-8.5 8.5-5-5L2 17",
 	key: "1t1m79"
 }]]);
+var UserCheck = createLucideIcon("user-check", [
+	["path", {
+		d: "m16 11 2 2 4-4",
+		key: "9rsbq5"
+	}],
+	["path", {
+		d: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2",
+		key: "1yyitq"
+	}],
+	["circle", {
+		cx: "9",
+		cy: "7",
+		r: "4",
+		key: "nufk8"
+	}]
+]);
 var User = createLucideIcon("user", [["path", {
 	d: "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2",
 	key: "975kel"
@@ -20891,14 +21003,14 @@ function cn$1(...inputs) {
 //#endregion
 //#region src/components/ui/toast.tsx
 var ToastProvider = Provider$1;
-var ToastViewport = import_react.forwardRef(({ className, ...props }, ref) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Viewport$1, {
+var ToastViewport = import_react.forwardRef(({ className, ...props }, ref) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Viewport$2, {
 	"data-uid": "src/components/ui/toast.tsx:15:3",
 	"data-prohibitions": "[editContent]",
 	ref,
 	className: cn$1("fixed top-0 z-[100] flex max-h-screen w-full flex-col-reverse p-4 sm:bottom-0 sm:right-0 sm:top-auto sm:flex-col md:max-w-[420px]", className),
 	...props
 }));
-ToastViewport.displayName = Viewport$1.displayName;
+ToastViewport.displayName = Viewport$2.displayName;
 var toastVariants = cva("group pointer-events-auto relative flex w-full items-center justify-between space-x-4 overflow-hidden rounded-md border p-6 pr-8 shadow-lg transition-all data-[swipe=cancel]:translate-x-0 data-[swipe=end]:translate-x-[var(--radix-toast-swipe-end-x)] data-[swipe=move]:translate-x-[var(--radix-toast-swipe-move-x)] data-[swipe=move]:transition-none data-[state=open]:animate-in data-[state=closed]:animate-out data-[swipe=end]:animate-out data-[state=closed]:fade-out-80 data-[state=closed]:slide-out-to-right-full data-[state=open]:slide-in-from-top-full data-[state=open]:sm:slide-in-from-bottom-full", {
 	variants: { variant: {
 		default: "border bg-background text-foreground",
@@ -23641,7 +23753,7 @@ var Arrow$1 = import_react.forwardRef((props, forwardedRef) => {
 	});
 });
 Arrow$1.displayName = NAME$2;
-var Root$4 = Arrow$1;
+var Root$6 = Arrow$1;
 //#endregion
 //#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+react-use-size@1.1.1_@types+react@19.2.14_react@19.2.4/node_modules/@radix-ui/react-use-size/dist/index.mjs
 function useSize(element) {
@@ -23681,7 +23793,7 @@ function useSize(element) {
 //#endregion
 //#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+react-popper@1.2.8_@types+react-dom@19.2.3_@types+react@19.2.14__@types+react_13e0521d8aea7ebfbfb8bee1fb615c05/node_modules/@radix-ui/react-popper/dist/index.mjs
 var POPPER_NAME = "Popper";
-var [createPopperContext, createPopperScope] = createContextScope(POPPER_NAME);
+var [createPopperContext, createPopperScope] = createContextScope$1(POPPER_NAME);
 var [PopperProvider, usePopperContext] = createPopperContext(POPPER_NAME);
 var Popper = (props) => {
 	const { __scopePopper, children } = props;
@@ -23862,7 +23974,7 @@ var PopperArrow = import_react.forwardRef(function PopperArrow2(props, forwarded
 			}[contentContext.placedSide],
 			visibility: contentContext.shouldHideArrow ? "hidden" : void 0
 		},
-		children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Root$4, {
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Root$6, {
 			...arrowProps,
 			ref: forwardedRef,
 			style: {
@@ -23923,7 +24035,7 @@ var Content$1 = PopperContent;
 var Arrow = PopperArrow;
 //#endregion
 //#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+react-tooltip@1.2.8_@types+react-dom@19.2.3_@types+react@19.2.14__@types+reac_9074d9fb06315b089b2bee17c4c65951/node_modules/@radix-ui/react-tooltip/dist/index.mjs
-var [createTooltipContext, createTooltipScope] = createContextScope("Tooltip", [createPopperScope]);
+var [createTooltipContext, createTooltipScope] = createContextScope$1("Tooltip", [createPopperScope]);
 var usePopperScope$2 = createPopperScope();
 var PROVIDER_NAME = "TooltipProvider";
 var DEFAULT_DELAY_DURATION = 700;
@@ -24246,7 +24358,7 @@ var TooltipContentImpl = import_react.forwardRef((props, forwardedRef) => {
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Slottable, { children }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(VisuallyHiddenContentContextProvider, {
 				scope: __scopeTooltip,
 				isInside: true,
-				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Root$5, {
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Root$7, {
 					id: context.contentId,
 					role: "tooltip",
 					children: ariaLabel || children
@@ -24637,10 +24749,10 @@ Separator$3.displayName = NAME$1;
 function isValidOrientation(orientation) {
 	return ORIENTATIONS.includes(orientation);
 }
-var Root$3 = Separator$3;
+var Root$5 = Separator$3;
 //#endregion
 //#region src/components/ui/separator.tsx
-var Separator$2 = import_react.forwardRef(({ className, orientation = "horizontal", decorative = true, ...props }, ref) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Root$3, {
+var Separator$2 = import_react.forwardRef(({ className, orientation = "horizontal", decorative = true, ...props }, ref) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Root$5, {
 	"data-uid": "src/components/ui/separator.tsx:11:3",
 	"data-prohibitions": "[editContent]",
 	ref,
@@ -24649,7 +24761,7 @@ var Separator$2 = import_react.forwardRef(({ className, orientation = "horizonta
 	className: cn$1("shrink-0 bg-border", orientation === "horizontal" ? "h-[1px] w-full" : "h-full w-[1px]", className),
 	...props
 }));
-Separator$2.displayName = Root$3.displayName;
+Separator$2.displayName = Root$5.displayName;
 //#endregion
 //#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+react-focus-scope@1.1.7_@types+react-dom@19.2.3_@types+react@19.2.14__@types+_f62f3af4ca2ba305a7aecf04c8534604/node_modules/@radix-ui/react-focus-scope/dist/index.mjs
 var AUTOFOCUS_ON_MOUNT = "focusScope.autoFocusOnMount";
@@ -25686,7 +25798,7 @@ var hideOthers = function(originalTarget, parentNode, markerName) {
 //#endregion
 //#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+react-dialog@1.1.15_@types+react-dom@19.2.3_@types+react@19.2.14__@types+reac_779045218dc2799d336e7197abef9d38/node_modules/@radix-ui/react-dialog/dist/index.mjs
 var DIALOG_NAME = "Dialog";
-var [createDialogContext, createDialogScope] = createContextScope(DIALOG_NAME);
+var [createDialogContext, createDialogScope] = createContextScope$1(DIALOG_NAME);
 var [DialogProvider, useDialogContext] = createDialogContext(DIALOG_NAME);
 var Dialog = (props) => {
 	const { __scopeDialog, children, open: openProp, defaultOpen, onOpenChange, modal = true } = props;
@@ -25953,7 +26065,7 @@ var DescriptionWarning = ({ contentRef, descriptionId }) => {
 	]);
 	return null;
 };
-var Root$2 = Dialog;
+var Root$4 = Dialog;
 var Trigger$2 = DialogTrigger;
 var Portal$2 = DialogPortal;
 var Overlay = DialogOverlay;
@@ -25963,7 +26075,7 @@ var Description = DialogDescription;
 var Close = DialogClose;
 //#endregion
 //#region src/components/ui/sheet.tsx
-var Sheet = Root$2;
+var Sheet = Root$4;
 var SheetTrigger = Trigger$2;
 var SheetPortal = Portal$2;
 var SheetOverlay = import_react.forwardRef(({ className, ...props }, ref) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Overlay, {
@@ -26519,74 +26631,74 @@ function AppSidebar() {
 	const location = useLocation();
 	const isActive = (path) => location.pathname === path;
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Sidebar, {
-		"data-uid": "src/components/AppSidebar.tsx:32:5",
+		"data-uid": "src/components/AppSidebar.tsx:35:5",
 		"data-prohibitions": "[]",
 		variant: "sidebar",
 		className: "border-r-0",
 		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SidebarHeader, {
-			"data-uid": "src/components/AppSidebar.tsx:33:7",
+			"data-uid": "src/components/AppSidebar.tsx:36:7",
 			"data-prohibitions": "[]",
 			className: "p-4 flex flex-row items-center gap-3",
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				"data-uid": "src/components/AppSidebar.tsx:34:9",
+				"data-uid": "src/components/AppSidebar.tsx:37:9",
 				"data-prohibitions": "[]",
 				className: "flex aspect-square size-8 items-center justify-center rounded-lg bg-white/10 text-white",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, {
-					"data-uid": "src/components/AppSidebar.tsx:35:11",
+					"data-uid": "src/components/AppSidebar.tsx:38:11",
 					"data-prohibitions": "[editContent]",
 					className: "size-4"
 				})
 			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				"data-uid": "src/components/AppSidebar.tsx:37:9",
+				"data-uid": "src/components/AppSidebar.tsx:40:9",
 				"data-prohibitions": "[]",
 				className: "grid flex-1 text-left text-sm leading-tight",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-					"data-uid": "src/components/AppSidebar.tsx:38:11",
+					"data-uid": "src/components/AppSidebar.tsx:41:11",
 					"data-prohibitions": "[]",
 					className: "truncate font-semibold text-sidebar-foreground",
 					children: "ERP Financeiro"
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-					"data-uid": "src/components/AppSidebar.tsx:39:11",
+					"data-uid": "src/components/AppSidebar.tsx:42:11",
 					"data-prohibitions": "[]",
 					className: "truncate text-xs text-sidebar-foreground/70",
 					children: "Pro Edition"
 				})]
 			})]
 		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SidebarContent, {
-			"data-uid": "src/components/AppSidebar.tsx:42:7",
+			"data-uid": "src/components/AppSidebar.tsx:45:7",
 			"data-prohibitions": "[]",
 			children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SidebarGroup, {
-					"data-uid": "src/components/AppSidebar.tsx:43:9",
+					"data-uid": "src/components/AppSidebar.tsx:46:9",
 					"data-prohibitions": "[]",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarGroupLabel, {
-						"data-uid": "src/components/AppSidebar.tsx:44:11",
+						"data-uid": "src/components/AppSidebar.tsx:47:11",
 						"data-prohibitions": "[]",
 						className: "text-sidebar-foreground/60",
 						children: "Visão Geral"
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarGroupContent, {
-						"data-uid": "src/components/AppSidebar.tsx:45:11",
+						"data-uid": "src/components/AppSidebar.tsx:48:11",
 						"data-prohibitions": "[]",
 						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenu, {
-							"data-uid": "src/components/AppSidebar.tsx:46:13",
+							"data-uid": "src/components/AppSidebar.tsx:49:13",
 							"data-prohibitions": "[]",
 							children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuItem, {
-								"data-uid": "src/components/AppSidebar.tsx:47:15",
+								"data-uid": "src/components/AppSidebar.tsx:50:15",
 								"data-prohibitions": "[]",
 								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuButton, {
-									"data-uid": "src/components/AppSidebar.tsx:48:17",
+									"data-uid": "src/components/AppSidebar.tsx:51:17",
 									"data-prohibitions": "[]",
 									asChild: true,
 									isActive: isActive("/"),
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Link, {
-										"data-uid": "src/components/AppSidebar.tsx:49:19",
+										"data-uid": "src/components/AppSidebar.tsx:52:19",
 										"data-prohibitions": "[]",
 										to: "/",
 										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LayoutDashboard, {
-											"data-uid": "src/components/AppSidebar.tsx:50:21",
+											"data-uid": "src/components/AppSidebar.tsx:53:21",
 											"data-prohibitions": "[editContent]"
 										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											"data-uid": "src/components/AppSidebar.tsx:51:21",
+											"data-uid": "src/components/AppSidebar.tsx:54:21",
 											"data-prohibitions": "[]",
 											children: "Dashboard"
 										})]
@@ -26597,38 +26709,126 @@ function AppSidebar() {
 					})]
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SidebarGroup, {
-					"data-uid": "src/components/AppSidebar.tsx:59:9",
+					"data-uid": "src/components/AppSidebar.tsx:62:9",
 					"data-prohibitions": "[]",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarGroupLabel, {
-						"data-uid": "src/components/AppSidebar.tsx:60:11",
+						"data-uid": "src/components/AppSidebar.tsx:63:11",
+						"data-prohibitions": "[]",
+						className: "text-sidebar-foreground/60",
+						children: "Frente de Caixa"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarGroupContent, {
+						"data-uid": "src/components/AppSidebar.tsx:66:11",
+						"data-prohibitions": "[]",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SidebarMenu, {
+							"data-uid": "src/components/AppSidebar.tsx:67:13",
+							"data-prohibitions": "[]",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuItem, {
+									"data-uid": "src/components/AppSidebar.tsx:68:15",
+									"data-prohibitions": "[]",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuButton, {
+										"data-uid": "src/components/AppSidebar.tsx:69:17",
+										"data-prohibitions": "[]",
+										asChild: true,
+										isActive: isActive("/pdv/movimentacao"),
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Link, {
+											"data-uid": "src/components/AppSidebar.tsx:70:19",
+											"data-prohibitions": "[]",
+											to: "/pdv/movimentacao",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowLeftRight, {
+												"data-uid": "src/components/AppSidebar.tsx:71:21",
+												"data-prohibitions": "[editContent]"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												"data-uid": "src/components/AppSidebar.tsx:72:21",
+												"data-prohibitions": "[]",
+												children: "Movimentação"
+											})]
+										})
+									})
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuItem, {
+									"data-uid": "src/components/AppSidebar.tsx:76:15",
+									"data-prohibitions": "[]",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuButton, {
+										"data-uid": "src/components/AppSidebar.tsx:77:17",
+										"data-prohibitions": "[]",
+										asChild: true,
+										isActive: isActive("/pdv/vendas-vendedor"),
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Link, {
+											"data-uid": "src/components/AppSidebar.tsx:78:19",
+											"data-prohibitions": "[]",
+											to: "/pdv/vendas-vendedor",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(UserCheck, {
+												"data-uid": "src/components/AppSidebar.tsx:79:21",
+												"data-prohibitions": "[editContent]"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												"data-uid": "src/components/AppSidebar.tsx:80:21",
+												"data-prohibitions": "[]",
+												children: "Vendas por vendedor"
+											})]
+										})
+									})
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuItem, {
+									"data-uid": "src/components/AppSidebar.tsx:84:15",
+									"data-prohibitions": "[]",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuButton, {
+										"data-uid": "src/components/AppSidebar.tsx:85:17",
+										"data-prohibitions": "[]",
+										asChild: true,
+										isActive: isActive("/pdv/notas-fiscais"),
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Link, {
+											"data-uid": "src/components/AppSidebar.tsx:86:19",
+											"data-prohibitions": "[]",
+											to: "/pdv/notas-fiscais",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ReceiptText, {
+												"data-uid": "src/components/AppSidebar.tsx:87:21",
+												"data-prohibitions": "[editContent]"
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+												"data-uid": "src/components/AppSidebar.tsx:88:21",
+												"data-prohibitions": "[]",
+												children: "Notas fiscais"
+											})]
+										})
+									})
+								})
+							]
+						})
+					})]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SidebarGroup, {
+					"data-uid": "src/components/AppSidebar.tsx:96:9",
+					"data-prohibitions": "[]",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarGroupLabel, {
+						"data-uid": "src/components/AppSidebar.tsx:97:11",
 						"data-prohibitions": "[]",
 						className: "text-sidebar-foreground/60",
 						children: "Financeiro"
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarGroupContent, {
-						"data-uid": "src/components/AppSidebar.tsx:61:11",
+						"data-uid": "src/components/AppSidebar.tsx:98:11",
 						"data-prohibitions": "[]",
 						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SidebarMenu, {
-							"data-uid": "src/components/AppSidebar.tsx:62:13",
+							"data-uid": "src/components/AppSidebar.tsx:99:13",
 							"data-prohibitions": "[]",
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuItem, {
-									"data-uid": "src/components/AppSidebar.tsx:63:15",
+									"data-uid": "src/components/AppSidebar.tsx:100:15",
 									"data-prohibitions": "[]",
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuButton, {
-										"data-uid": "src/components/AppSidebar.tsx:64:17",
+										"data-uid": "src/components/AppSidebar.tsx:101:17",
 										"data-prohibitions": "[]",
 										asChild: true,
 										isActive: isActive("/financeiro/pagar"),
 										children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Link, {
-											"data-uid": "src/components/AppSidebar.tsx:65:19",
+											"data-uid": "src/components/AppSidebar.tsx:102:19",
 											"data-prohibitions": "[]",
 											to: "/financeiro/pagar",
 											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowDownToLine, {
-												"data-uid": "src/components/AppSidebar.tsx:66:21",
+												"data-uid": "src/components/AppSidebar.tsx:103:21",
 												"data-prohibitions": "[editContent]",
 												className: "text-rose-400"
 											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												"data-uid": "src/components/AppSidebar.tsx:67:21",
+												"data-uid": "src/components/AppSidebar.tsx:104:21",
 												"data-prohibitions": "[]",
 												children: "Contas a Pagar"
 											})]
@@ -26636,23 +26836,23 @@ function AppSidebar() {
 									})
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuItem, {
-									"data-uid": "src/components/AppSidebar.tsx:71:15",
+									"data-uid": "src/components/AppSidebar.tsx:108:15",
 									"data-prohibitions": "[]",
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuButton, {
-										"data-uid": "src/components/AppSidebar.tsx:72:17",
+										"data-uid": "src/components/AppSidebar.tsx:109:17",
 										"data-prohibitions": "[]",
 										asChild: true,
 										isActive: isActive("/financeiro/receber"),
 										children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Link, {
-											"data-uid": "src/components/AppSidebar.tsx:73:19",
+											"data-uid": "src/components/AppSidebar.tsx:110:19",
 											"data-prohibitions": "[]",
 											to: "/financeiro/receber",
 											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowUpToLine, {
-												"data-uid": "src/components/AppSidebar.tsx:74:21",
+												"data-uid": "src/components/AppSidebar.tsx:111:21",
 												"data-prohibitions": "[editContent]",
 												className: "text-emerald-400"
 											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												"data-uid": "src/components/AppSidebar.tsx:75:21",
+												"data-uid": "src/components/AppSidebar.tsx:112:21",
 												"data-prohibitions": "[]",
 												children: "Contas a Receber"
 											})]
@@ -26660,22 +26860,22 @@ function AppSidebar() {
 									})
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuItem, {
-									"data-uid": "src/components/AppSidebar.tsx:79:15",
+									"data-uid": "src/components/AppSidebar.tsx:116:15",
 									"data-prohibitions": "[]",
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuButton, {
-										"data-uid": "src/components/AppSidebar.tsx:80:17",
+										"data-uid": "src/components/AppSidebar.tsx:117:17",
 										"data-prohibitions": "[]",
 										asChild: true,
 										isActive: isActive("/financeiro/fluxo"),
 										children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Link, {
-											"data-uid": "src/components/AppSidebar.tsx:81:19",
+											"data-uid": "src/components/AppSidebar.tsx:118:19",
 											"data-prohibitions": "[]",
 											to: "/financeiro/fluxo",
 											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChartLine, {
-												"data-uid": "src/components/AppSidebar.tsx:82:21",
+												"data-uid": "src/components/AppSidebar.tsx:119:21",
 												"data-prohibitions": "[editContent]"
 											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												"data-uid": "src/components/AppSidebar.tsx:83:21",
+												"data-uid": "src/components/AppSidebar.tsx:120:21",
 												"data-prohibitions": "[]",
 												children: "Fluxo de Caixa"
 											})]
@@ -26687,37 +26887,37 @@ function AppSidebar() {
 					})]
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SidebarGroup, {
-					"data-uid": "src/components/AppSidebar.tsx:91:9",
+					"data-uid": "src/components/AppSidebar.tsx:128:9",
 					"data-prohibitions": "[]",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarGroupLabel, {
-						"data-uid": "src/components/AppSidebar.tsx:92:11",
+						"data-uid": "src/components/AppSidebar.tsx:129:11",
 						"data-prohibitions": "[]",
 						className: "text-sidebar-foreground/60",
 						children: "Vendas & Notas"
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarGroupContent, {
-						"data-uid": "src/components/AppSidebar.tsx:95:11",
+						"data-uid": "src/components/AppSidebar.tsx:132:11",
 						"data-prohibitions": "[]",
 						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SidebarMenu, {
-							"data-uid": "src/components/AppSidebar.tsx:96:13",
+							"data-uid": "src/components/AppSidebar.tsx:133:13",
 							"data-prohibitions": "[]",
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuItem, {
-									"data-uid": "src/components/AppSidebar.tsx:97:15",
+									"data-uid": "src/components/AppSidebar.tsx:134:15",
 									"data-prohibitions": "[]",
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuButton, {
-										"data-uid": "src/components/AppSidebar.tsx:98:17",
+										"data-uid": "src/components/AppSidebar.tsx:135:17",
 										"data-prohibitions": "[]",
 										asChild: true,
 										isActive: isActive("/notas/nfe"),
 										children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Link, {
-											"data-uid": "src/components/AppSidebar.tsx:99:19",
+											"data-uid": "src/components/AppSidebar.tsx:136:19",
 											"data-prohibitions": "[]",
 											to: "/notas/nfe",
 											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FileText, {
-												"data-uid": "src/components/AppSidebar.tsx:100:21",
+												"data-uid": "src/components/AppSidebar.tsx:137:21",
 												"data-prohibitions": "[editContent]"
 											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												"data-uid": "src/components/AppSidebar.tsx:101:21",
+												"data-uid": "src/components/AppSidebar.tsx:138:21",
 												"data-prohibitions": "[]",
 												children: "Emitir NFe"
 											})]
@@ -26725,22 +26925,22 @@ function AppSidebar() {
 									})
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuItem, {
-									"data-uid": "src/components/AppSidebar.tsx:105:15",
+									"data-uid": "src/components/AppSidebar.tsx:142:15",
 									"data-prohibitions": "[]",
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuButton, {
-										"data-uid": "src/components/AppSidebar.tsx:106:17",
+										"data-uid": "src/components/AppSidebar.tsx:143:17",
 										"data-prohibitions": "[]",
 										asChild: true,
 										isActive: isActive("/notas/nfse"),
 										children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Link, {
-											"data-uid": "src/components/AppSidebar.tsx:107:19",
+											"data-uid": "src/components/AppSidebar.tsx:144:19",
 											"data-prohibitions": "[]",
 											to: "/notas/nfse",
 											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Receipt, {
-												"data-uid": "src/components/AppSidebar.tsx:108:21",
+												"data-uid": "src/components/AppSidebar.tsx:145:21",
 												"data-prohibitions": "[editContent]"
 											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												"data-uid": "src/components/AppSidebar.tsx:109:21",
+												"data-uid": "src/components/AppSidebar.tsx:146:21",
 												"data-prohibitions": "[]",
 												children: "Emitir NFSe"
 											})]
@@ -26748,22 +26948,22 @@ function AppSidebar() {
 									})
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuItem, {
-									"data-uid": "src/components/AppSidebar.tsx:113:15",
+									"data-uid": "src/components/AppSidebar.tsx:150:15",
 									"data-prohibitions": "[]",
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuButton, {
-										"data-uid": "src/components/AppSidebar.tsx:114:17",
+										"data-uid": "src/components/AppSidebar.tsx:151:17",
 										"data-prohibitions": "[]",
 										asChild: true,
 										isActive: isActive("/notas/historico"),
 										children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Link, {
-											"data-uid": "src/components/AppSidebar.tsx:115:19",
+											"data-uid": "src/components/AppSidebar.tsx:152:19",
 											"data-prohibitions": "[]",
 											to: "/notas/historico",
 											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(History, {
-												"data-uid": "src/components/AppSidebar.tsx:116:21",
+												"data-uid": "src/components/AppSidebar.tsx:153:21",
 												"data-prohibitions": "[editContent]"
 											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												"data-uid": "src/components/AppSidebar.tsx:117:21",
+												"data-uid": "src/components/AppSidebar.tsx:154:21",
 												"data-prohibitions": "[]",
 												children: "Histórico de Notas"
 											})]
@@ -26775,58 +26975,58 @@ function AppSidebar() {
 					})]
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SidebarGroup, {
-					"data-uid": "src/components/AppSidebar.tsx:125:9",
+					"data-uid": "src/components/AppSidebar.tsx:162:9",
 					"data-prohibitions": "[]",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarGroupLabel, {
-						"data-uid": "src/components/AppSidebar.tsx:126:11",
+						"data-uid": "src/components/AppSidebar.tsx:163:11",
 						"data-prohibitions": "[]",
 						className: "text-sidebar-foreground/60",
 						children: "Cadastros"
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarGroupContent, {
-						"data-uid": "src/components/AppSidebar.tsx:127:11",
+						"data-uid": "src/components/AppSidebar.tsx:164:11",
 						"data-prohibitions": "[]",
 						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(SidebarMenu, {
-							"data-uid": "src/components/AppSidebar.tsx:128:13",
+							"data-uid": "src/components/AppSidebar.tsx:165:13",
 							"data-prohibitions": "[]",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuItem, {
-								"data-uid": "src/components/AppSidebar.tsx:129:15",
+								"data-uid": "src/components/AppSidebar.tsx:166:15",
 								"data-prohibitions": "[]",
 								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuButton, {
-									"data-uid": "src/components/AppSidebar.tsx:130:17",
+									"data-uid": "src/components/AppSidebar.tsx:167:17",
 									"data-prohibitions": "[]",
 									asChild: true,
 									isActive: isActive("/cadastros/clientes"),
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Link, {
-										"data-uid": "src/components/AppSidebar.tsx:131:19",
+										"data-uid": "src/components/AppSidebar.tsx:168:19",
 										"data-prohibitions": "[]",
 										to: "/cadastros/clientes",
 										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Users, {
-											"data-uid": "src/components/AppSidebar.tsx:132:21",
+											"data-uid": "src/components/AppSidebar.tsx:169:21",
 											"data-prohibitions": "[editContent]"
 										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											"data-uid": "src/components/AppSidebar.tsx:133:21",
+											"data-uid": "src/components/AppSidebar.tsx:170:21",
 											"data-prohibitions": "[]",
 											children: "Clientes"
 										})]
 									})
 								})
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuItem, {
-								"data-uid": "src/components/AppSidebar.tsx:137:15",
+								"data-uid": "src/components/AppSidebar.tsx:174:15",
 								"data-prohibitions": "[]",
 								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarMenuButton, {
-									"data-uid": "src/components/AppSidebar.tsx:138:17",
+									"data-uid": "src/components/AppSidebar.tsx:175:17",
 									"data-prohibitions": "[]",
 									asChild: true,
 									isActive: isActive("/cadastros/produtos"),
 									children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Link, {
-										"data-uid": "src/components/AppSidebar.tsx:139:19",
+										"data-uid": "src/components/AppSidebar.tsx:176:19",
 										"data-prohibitions": "[]",
 										to: "/cadastros/produtos",
 										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Box, {
-											"data-uid": "src/components/AppSidebar.tsx:140:21",
+											"data-uid": "src/components/AppSidebar.tsx:177:21",
 											"data-prohibitions": "[editContent]"
 										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-											"data-uid": "src/components/AppSidebar.tsx:141:21",
+											"data-uid": "src/components/AppSidebar.tsx:178:21",
 											"data-prohibitions": "[]",
 											children: "Produtos"
 										})]
@@ -26856,7 +27056,7 @@ var EVENT_OPTIONS = {
 };
 var GROUP_NAME$3 = "RovingFocusGroup";
 var [Collection$2, useCollection$2, createCollectionScope$2] = createCollection(GROUP_NAME$3);
-var [createRovingFocusGroupContext, createRovingFocusGroupScope] = createContextScope(GROUP_NAME$3, [createCollectionScope$2]);
+var [createRovingFocusGroupContext, createRovingFocusGroupScope] = createContextScope$1(GROUP_NAME$3, [createCollectionScope$2]);
 var [RovingFocusProvider, useRovingFocusContext] = createRovingFocusGroupContext(GROUP_NAME$3);
 var RovingFocusGroup = import_react.forwardRef((props, forwardedRef) => {
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Collection$2.Provider, {
@@ -27029,7 +27229,7 @@ function focusFirst$1(candidates, preventScroll = false) {
 function wrapArray$2(array, startIndex) {
 	return array.map((_, index) => array[(startIndex + index) % array.length]);
 }
-var Root$1 = RovingFocusGroup;
+var Root$3 = RovingFocusGroup;
 var Item$1 = RovingFocusGroupItem;
 //#endregion
 //#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+react-menu@2.1.16_@types+react-dom@19.2.3_@types+react@19.2.14__@types+react@_73ff7391b7be14d4dbff03af4dbac090/node_modules/@radix-ui/react-menu/dist/index.mjs
@@ -27055,7 +27255,7 @@ var SUB_CLOSE_KEYS = {
 };
 var MENU_NAME = "Menu";
 var [Collection$1, useCollection$1, createCollectionScope$1] = createCollection(MENU_NAME);
-var [createMenuContext, createMenuScope] = createContextScope(MENU_NAME, [
+var [createMenuContext, createMenuScope] = createContextScope$1(MENU_NAME, [
 	createCollectionScope$1,
 	createPopperScope,
 	createRovingFocusGroupScope
@@ -27273,7 +27473,7 @@ var MenuContentImpl = import_react.forwardRef((props, forwardedRef) => {
 					onFocusOutside,
 					onInteractOutside,
 					onDismiss,
-					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Root$1, {
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Root$3, {
 						asChild: true,
 						...rovingFocusGroupScope,
 						dir: rootContext.dir,
@@ -27792,7 +27992,7 @@ var SubContent = MenuSubContent;
 //#endregion
 //#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+react-dropdown-menu@2.1.16_@types+react-dom@19.2.3_@types+react@19.2.14__@typ_73af8346b6b2e99f5d79f55f5dac0b34/node_modules/@radix-ui/react-dropdown-menu/dist/index.mjs
 var DROPDOWN_MENU_NAME = "DropdownMenu";
-var [createDropdownMenuContext, createDropdownMenuScope] = createContextScope(DROPDOWN_MENU_NAME, [createMenuScope]);
+var [createDropdownMenuContext, createDropdownMenuScope] = createContextScope$1(DROPDOWN_MENU_NAME, [createMenuScope]);
 var useMenuScope = createMenuScope();
 var [DropdownMenuProvider, useDropdownMenuContext] = createDropdownMenuContext(DROPDOWN_MENU_NAME);
 var DropdownMenu$1 = (props) => {
@@ -28255,133 +28455,137 @@ var routeNames = {
 	"/notas/nfse": "Emitir NFSe",
 	"/notas/historico": "Histórico de Notas",
 	"/cadastros/clientes": "Clientes",
-	"/cadastros/produtos": "Produtos"
+	"/cadastros/produtos": "Produtos",
+	"/pdv": "Frente de Caixa (PDV)",
+	"/pdv/movimentacao": "Movimentação de Caixa",
+	"/pdv/vendas-vendedor": "Vendas por Vendedor",
+	"/pdv/notas-fiscais": "Notas Fiscais (PDV)"
 };
 function AppHeader() {
 	const currentPathName = routeNames[useLocation().pathname] || "Página";
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("header", {
-		"data-uid": "src/components/AppHeader.tsx:39:5",
+		"data-uid": "src/components/AppHeader.tsx:42:5",
 		"data-prohibitions": "[editContent]",
-		className: "sticky top-0 z-30 flex h-16 shrink-0 items-center gap-4 border-b bg-background px-4 shadow-sm md:px-6",
+		className: "sticky top-0 z-30 flex h-16 shrink-0 items-center gap-4 border-b border-[#e6e6e6] bg-background px-4 shadow-sm md:px-6",
 		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SidebarTrigger, {
-			"data-uid": "src/components/AppHeader.tsx:40:7",
+			"data-uid": "src/components/AppHeader.tsx:43:7",
 			"data-prohibitions": "[editContent]",
 			className: "shrink-0"
 		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			"data-uid": "src/components/AppHeader.tsx:42:7",
+			"data-uid": "src/components/AppHeader.tsx:45:7",
 			"data-prohibitions": "[editContent]",
 			className: "flex flex-1 items-center gap-4 md:gap-8",
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Breadcrumb, {
-				"data-uid": "src/components/AppHeader.tsx:43:9",
+				"data-uid": "src/components/AppHeader.tsx:46:9",
 				"data-prohibitions": "[editContent]",
 				className: "hidden md:flex",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BreadcrumbList, {
-					"data-uid": "src/components/AppHeader.tsx:44:11",
+					"data-uid": "src/components/AppHeader.tsx:47:11",
 					"data-prohibitions": "[editContent]",
 					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BreadcrumbItem, {
-						"data-uid": "src/components/AppHeader.tsx:45:13",
+						"data-uid": "src/components/AppHeader.tsx:48:13",
 						"data-prohibitions": "[editContent]",
 						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BreadcrumbPage, {
-							"data-uid": "src/components/AppHeader.tsx:46:15",
+							"data-uid": "src/components/AppHeader.tsx:49:15",
 							"data-prohibitions": "[editContent]",
-							className: "font-semibold text-lg",
+							className: "font-semibold text-lg text-[#024756]",
 							children: currentPathName
 						})
 					})
 				})
 			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				"data-uid": "src/components/AppHeader.tsx:51:9",
+				"data-uid": "src/components/AppHeader.tsx:56:9",
 				"data-prohibitions": "[]",
 				className: "ml-auto flex items-center space-x-4",
 				children: [
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
-						"data-uid": "src/components/AppHeader.tsx:52:11",
+						"data-uid": "src/components/AppHeader.tsx:57:11",
 						"data-prohibitions": "[]",
 						className: "hidden lg:block relative",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Search, {
-							"data-uid": "src/components/AppHeader.tsx:53:13",
+							"data-uid": "src/components/AppHeader.tsx:58:13",
 							"data-prohibitions": "[editContent]",
 							className: "absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
-							"data-uid": "src/components/AppHeader.tsx:54:13",
+							"data-uid": "src/components/AppHeader.tsx:59:13",
 							"data-prohibitions": "[editContent]",
 							type: "search",
 							placeholder: "Buscar em todo sistema...",
-							className: "w-full bg-background pl-8 sm:w-[300px] md:w-[200px] lg:w-[300px] rounded-full focus-visible:ring-accent"
+							className: "w-full bg-background pl-8 sm:w-[300px] md:w-[200px] lg:w-[300px] rounded-full border-[#e6e6e6] focus-visible:ring-[#024756]"
 						})]
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
-						"data-uid": "src/components/AppHeader.tsx:61:11",
+						"data-uid": "src/components/AppHeader.tsx:66:11",
 						"data-prohibitions": "[]",
 						variant: "ghost",
 						size: "icon",
-						className: "relative",
+						className: "relative text-[#024756]",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Bell, {
-							"data-uid": "src/components/AppHeader.tsx:62:13",
+							"data-uid": "src/components/AppHeader.tsx:67:13",
 							"data-prohibitions": "[editContent]",
 							className: "h-5 w-5"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-							"data-uid": "src/components/AppHeader.tsx:63:13",
+							"data-uid": "src/components/AppHeader.tsx:68:13",
 							"data-prohibitions": "[]",
 							className: "absolute top-2 right-2.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-background"
 						})]
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(DropdownMenu, {
-						"data-uid": "src/components/AppHeader.tsx:66:11",
+						"data-uid": "src/components/AppHeader.tsx:71:11",
 						"data-prohibitions": "[]",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(DropdownMenuTrigger, {
-							"data-uid": "src/components/AppHeader.tsx:67:13",
+							"data-uid": "src/components/AppHeader.tsx:72:13",
 							"data-prohibitions": "[]",
 							asChild: true,
 							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
-								"data-uid": "src/components/AppHeader.tsx:68:15",
+								"data-uid": "src/components/AppHeader.tsx:73:15",
 								"data-prohibitions": "[]",
 								variant: "secondary",
 								size: "icon",
-								className: "rounded-full",
+								className: "rounded-full bg-[#e6e6e6]/50 text-[#024756] hover:bg-[#e6e6e6]",
 								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(User, {
-									"data-uid": "src/components/AppHeader.tsx:69:17",
+									"data-uid": "src/components/AppHeader.tsx:78:17",
 									"data-prohibitions": "[editContent]",
 									className: "h-5 w-5"
 								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-									"data-uid": "src/components/AppHeader.tsx:70:17",
+									"data-uid": "src/components/AppHeader.tsx:79:17",
 									"data-prohibitions": "[]",
 									className: "sr-only",
 									children: "Toggle user menu"
 								})]
 							})
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(DropdownMenuContent, {
-							"data-uid": "src/components/AppHeader.tsx:73:13",
+							"data-uid": "src/components/AppHeader.tsx:82:13",
 							"data-prohibitions": "[]",
 							align: "end",
 							children: [
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(DropdownMenuLabel, {
-									"data-uid": "src/components/AppHeader.tsx:74:15",
+									"data-uid": "src/components/AppHeader.tsx:83:15",
 									"data-prohibitions": "[]",
 									children: "Minha Conta"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(DropdownMenuSeparator, {
-									"data-uid": "src/components/AppHeader.tsx:75:15",
+									"data-uid": "src/components/AppHeader.tsx:84:15",
 									"data-prohibitions": "[editContent]"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(DropdownMenuItem, {
-									"data-uid": "src/components/AppHeader.tsx:76:15",
+									"data-uid": "src/components/AppHeader.tsx:85:15",
 									"data-prohibitions": "[]",
 									children: "Configurações"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(DropdownMenuItem, {
-									"data-uid": "src/components/AppHeader.tsx:77:15",
+									"data-uid": "src/components/AppHeader.tsx:86:15",
 									"data-prohibitions": "[]",
 									children: "Suporte"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(DropdownMenuSeparator, {
-									"data-uid": "src/components/AppHeader.tsx:78:15",
+									"data-uid": "src/components/AppHeader.tsx:87:15",
 									"data-prohibitions": "[editContent]"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(DropdownMenuItem, {
-									"data-uid": "src/components/AppHeader.tsx:79:15",
+									"data-uid": "src/components/AppHeader.tsx:88:15",
 									"data-prohibitions": "[]",
-									className: "text-destructive",
+									className: "text-rose-500",
 									children: "Sair do sistema"
 								})
 							]
@@ -53754,73 +53958,73 @@ function SalesChart() {
 //#endregion
 //#region src/pages/Index.tsx
 var FinancialStatusCard = ({ title, type, overdue, today }) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Card, {
-	"data-uid": "src/pages/Index.tsx:18:3",
+	"data-uid": "src/pages/Index.tsx:19:3",
 	"data-prohibitions": "[editContent]",
 	className: "flex flex-col border-[#e6e6e6] shadow-sm overflow-hidden",
 	children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CardHeader, {
-		"data-uid": "src/pages/Index.tsx:19:5",
+		"data-uid": "src/pages/Index.tsx:20:5",
 		"data-prohibitions": "[editContent]",
 		className: "pb-3 border-b border-[#e6e6e6] bg-[#fdfdfd]",
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(CardTitle, {
-			"data-uid": "src/pages/Index.tsx:20:7",
+			"data-uid": "src/pages/Index.tsx:21:7",
 			"data-prohibitions": "[editContent]",
 			className: "text-lg font-semibold text-[#024756] flex items-center justify-between",
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				"data-uid": "src/pages/Index.tsx:21:9",
+				"data-uid": "src/pages/Index.tsx:22:9",
 				"data-prohibitions": "[editContent]",
 				className: "flex items-center gap-2",
 				children: [type === "receber" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleArrowUp, {
-					"data-uid": "src/pages/Index.tsx:23:13",
+					"data-uid": "src/pages/Index.tsx:24:13",
 					"data-prohibitions": "[editContent]",
 					className: "text-emerald-500 w-5 h-5"
 				}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleArrowDown, {
-					"data-uid": "src/pages/Index.tsx:25:13",
+					"data-uid": "src/pages/Index.tsx:26:13",
 					"data-prohibitions": "[editContent]",
 					className: "text-rose-500 w-5 h-5"
 				}), title]
 			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
-				"data-uid": "src/pages/Index.tsx:29:9",
+				"data-uid": "src/pages/Index.tsx:30:9",
 				"data-prohibitions": "[]",
 				variant: "ghost",
 				size: "icon",
 				className: "h-8 w-8 text-muted-foreground hover:text-[#024756]",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowRight, {
-					"data-uid": "src/pages/Index.tsx:34:11",
+					"data-uid": "src/pages/Index.tsx:35:11",
 					"data-prohibitions": "[editContent]",
 					className: "w-4 h-4"
 				})
 			})]
 		})
 	}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(CardContent, {
-		"data-uid": "src/pages/Index.tsx:38:5",
+		"data-uid": "src/pages/Index.tsx:39:5",
 		"data-prohibitions": "[editContent]",
 		className: "pt-5 flex-1 flex flex-col justify-center gap-5",
 		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			"data-uid": "src/pages/Index.tsx:39:7",
+			"data-uid": "src/pages/Index.tsx:40:7",
 			"data-prohibitions": "[editContent]",
 			className: "flex justify-between items-center group cursor-pointer",
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-				"data-uid": "src/pages/Index.tsx:40:9",
+				"data-uid": "src/pages/Index.tsx:41:9",
 				"data-prohibitions": "[]",
 				className: "text-muted-foreground font-medium group-hover:text-[#024756] transition-colors",
 				children: "Vencidos"
 			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-				"data-uid": "src/pages/Index.tsx:43:9",
+				"data-uid": "src/pages/Index.tsx:44:9",
 				"data-prohibitions": "[editContent]",
 				className: "text-rose-600 font-bold text-lg",
 				children: ["R$ ", overdue]
 			})]
 		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			"data-uid": "src/pages/Index.tsx:45:7",
+			"data-uid": "src/pages/Index.tsx:46:7",
 			"data-prohibitions": "[editContent]",
 			className: "flex justify-between items-center group cursor-pointer",
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-				"data-uid": "src/pages/Index.tsx:46:9",
+				"data-uid": "src/pages/Index.tsx:47:9",
 				"data-prohibitions": "[]",
 				className: "text-muted-foreground font-medium group-hover:text-[#024756] transition-colors",
 				children: "Vencem hoje"
 			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-				"data-uid": "src/pages/Index.tsx:49:9",
+				"data-uid": "src/pages/Index.tsx:50:9",
 				"data-prohibitions": "[editContent]",
 				className: "text-foreground font-bold text-lg",
 				children: ["R$ ", today]
@@ -53829,121 +54033,121 @@ var FinancialStatusCard = ({ title, type, overdue, today }) => /* @__PURE__ */ (
 	})]
 });
 var BankAccountsCard = () => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Card, {
-	"data-uid": "src/pages/Index.tsx:56:3",
+	"data-uid": "src/pages/Index.tsx:57:3",
 	"data-prohibitions": "[]",
 	className: "flex flex-col h-full border-[#e6e6e6] shadow-sm overflow-hidden",
 	children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CardHeader, {
-		"data-uid": "src/pages/Index.tsx:57:5",
+		"data-uid": "src/pages/Index.tsx:58:5",
 		"data-prohibitions": "[]",
 		className: "pb-3 border-b border-[#e6e6e6] bg-[#fdfdfd]",
 		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(CardTitle, {
-			"data-uid": "src/pages/Index.tsx:58:7",
+			"data-uid": "src/pages/Index.tsx:59:7",
 			"data-prohibitions": "[]",
 			className: "text-lg font-semibold text-[#024756] flex items-center justify-between",
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				"data-uid": "src/pages/Index.tsx:59:9",
+				"data-uid": "src/pages/Index.tsx:60:9",
 				"data-prohibitions": "[]",
 				className: "flex items-center gap-2",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wallet, {
-					"data-uid": "src/pages/Index.tsx:60:11",
+					"data-uid": "src/pages/Index.tsx:61:11",
 					"data-prohibitions": "[editContent]",
 					className: "w-5 h-5 text-[#024756]"
 				}), "Contas"]
 			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
-				"data-uid": "src/pages/Index.tsx:63:9",
+				"data-uid": "src/pages/Index.tsx:64:9",
 				"data-prohibitions": "[]",
 				variant: "ghost",
 				size: "icon",
 				className: "h-8 w-8 text-muted-foreground hover:text-[#024756]",
 				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ArrowRight, {
-					"data-uid": "src/pages/Index.tsx:68:11",
+					"data-uid": "src/pages/Index.tsx:69:11",
 					"data-prohibitions": "[editContent]",
 					className: "w-4 h-4"
 				})
 			})]
 		})
 	}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(CardContent, {
-		"data-uid": "src/pages/Index.tsx:72:5",
+		"data-uid": "src/pages/Index.tsx:73:5",
 		"data-prohibitions": "[]",
 		className: "pt-5 flex-1 flex flex-col",
 		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			"data-uid": "src/pages/Index.tsx:73:7",
+			"data-uid": "src/pages/Index.tsx:74:7",
 			"data-prohibitions": "[]",
 			className: "space-y-4 flex-1",
 			children: [
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					"data-uid": "src/pages/Index.tsx:74:9",
+					"data-uid": "src/pages/Index.tsx:75:9",
 					"data-prohibitions": "[]",
 					className: "flex justify-between items-center",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						"data-uid": "src/pages/Index.tsx:75:11",
+						"data-uid": "src/pages/Index.tsx:76:11",
 						"data-prohibitions": "[]",
 						className: "flex items-center gap-3",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-							"data-uid": "src/pages/Index.tsx:76:13",
+							"data-uid": "src/pages/Index.tsx:77:13",
 							"data-prohibitions": "[]",
 							className: "w-8 h-8 rounded-full bg-[#fceea7] flex items-center justify-center text-xs font-bold text-[#937107]",
 							children: "BB"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-							"data-uid": "src/pages/Index.tsx:79:13",
+							"data-uid": "src/pages/Index.tsx:80:13",
 							"data-prohibitions": "[]",
 							className: "font-medium text-sm text-muted-foreground",
 							children: "Banco do Brasil"
 						})]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-						"data-uid": "src/pages/Index.tsx:81:11",
+						"data-uid": "src/pages/Index.tsx:82:11",
 						"data-prohibitions": "[]",
 						className: "font-semibold text-foreground",
 						children: "R$ 45.200,00"
 					})]
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					"data-uid": "src/pages/Index.tsx:83:9",
+					"data-uid": "src/pages/Index.tsx:84:9",
 					"data-prohibitions": "[]",
 					className: "flex justify-between items-center",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						"data-uid": "src/pages/Index.tsx:84:11",
+						"data-uid": "src/pages/Index.tsx:85:11",
 						"data-prohibitions": "[]",
 						className: "flex items-center gap-3",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-							"data-uid": "src/pages/Index.tsx:85:13",
+							"data-uid": "src/pages/Index.tsx:86:13",
 							"data-prohibitions": "[]",
 							className: "w-8 h-8 rounded-full bg-[#fed7aa] flex items-center justify-center text-xs font-bold text-[#c2410c]",
 							children: "IT"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-							"data-uid": "src/pages/Index.tsx:88:13",
+							"data-uid": "src/pages/Index.tsx:89:13",
 							"data-prohibitions": "[]",
 							className: "font-medium text-sm text-muted-foreground",
 							children: "Itaú"
 						})]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-						"data-uid": "src/pages/Index.tsx:90:11",
+						"data-uid": "src/pages/Index.tsx:91:11",
 						"data-prohibitions": "[]",
 						className: "font-semibold text-foreground",
 						children: "R$ 62.150,00"
 					})]
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					"data-uid": "src/pages/Index.tsx:92:9",
+					"data-uid": "src/pages/Index.tsx:93:9",
 					"data-prohibitions": "[]",
 					className: "flex justify-between items-center",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						"data-uid": "src/pages/Index.tsx:93:11",
+						"data-uid": "src/pages/Index.tsx:94:11",
 						"data-prohibitions": "[]",
 						className: "flex items-center gap-3",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-							"data-uid": "src/pages/Index.tsx:94:13",
+							"data-uid": "src/pages/Index.tsx:95:13",
 							"data-prohibitions": "[]",
 							className: "w-8 h-8 rounded-full bg-[#e9d5ff] flex items-center justify-center text-xs font-bold text-[#6b21a8]",
 							children: "NU"
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-							"data-uid": "src/pages/Index.tsx:97:13",
+							"data-uid": "src/pages/Index.tsx:98:13",
 							"data-prohibitions": "[]",
 							className: "font-medium text-sm text-muted-foreground",
 							children: "Nubank PJ"
 						})]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-						"data-uid": "src/pages/Index.tsx:99:11",
+						"data-uid": "src/pages/Index.tsx:100:11",
 						"data-prohibitions": "[]",
 						className: "font-semibold text-foreground",
 						children: "R$ 17.150,00"
@@ -53951,16 +54155,16 @@ var BankAccountsCard = () => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Card, 
 				})
 			]
 		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			"data-uid": "src/pages/Index.tsx:102:7",
+			"data-uid": "src/pages/Index.tsx:103:7",
 			"data-prohibitions": "[]",
 			className: "mt-5 pt-4 border-t border-[#e6e6e6] flex justify-between items-center bg-[#fdfdfd] -mx-6 px-6 -mb-6 pb-6 rounded-b-lg",
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-				"data-uid": "src/pages/Index.tsx:103:9",
+				"data-uid": "src/pages/Index.tsx:104:9",
 				"data-prohibitions": "[]",
 				className: "font-medium text-muted-foreground",
 				children: "Saldo Total"
 			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-				"data-uid": "src/pages/Index.tsx:104:9",
+				"data-uid": "src/pages/Index.tsx:105:9",
 				"data-prohibitions": "[]",
 				className: "font-bold text-xl text-[#024756]",
 				children: "R$ 124.500,00"
@@ -53970,61 +54174,80 @@ var BankAccountsCard = () => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Card, 
 });
 function Index() {
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-		"data-uid": "src/pages/Index.tsx:112:5",
+		"data-uid": "src/pages/Index.tsx:113:5",
 		"data-prohibitions": "[]",
 		className: "space-y-6 animate-fade-in-up",
 		children: [
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				"data-uid": "src/pages/Index.tsx:113:7",
+				"data-uid": "src/pages/Index.tsx:114:7",
 				"data-prohibitions": "[]",
-				className: "flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-6 rounded-xl border border-[#e6e6e6] shadow-sm",
+				className: "flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 bg-white p-6 rounded-xl border border-[#e6e6e6] shadow-sm",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					"data-uid": "src/pages/Index.tsx:114:9",
+					"data-uid": "src/pages/Index.tsx:115:9",
 					"data-prohibitions": "[]",
 					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
-						"data-uid": "src/pages/Index.tsx:115:11",
+						"data-uid": "src/pages/Index.tsx:116:11",
 						"data-prohibitions": "[]",
 						className: "text-2xl font-bold text-[#024756] tracking-tight",
 						children: "Visão Geral"
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-						"data-uid": "src/pages/Index.tsx:116:11",
+						"data-uid": "src/pages/Index.tsx:117:11",
 						"data-prohibitions": "[]",
 						className: "text-muted-foreground text-sm mt-1",
 						children: "Acompanhe a saúde financeira da sua empresa hoje."
 					})]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-					"data-uid": "src/pages/Index.tsx:120:9",
+					"data-uid": "src/pages/Index.tsx:121:9",
 					"data-prohibitions": "[]",
-					className: "flex items-center gap-3 w-full sm:w-auto",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
-						"data-uid": "src/pages/Index.tsx:121:11",
-						"data-prohibitions": "[]",
-						variant: "outline",
-						className: "flex-1 sm:flex-none border-[#024756] text-[#024756] hover:bg-[#024756]/5 transition-all",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, {
-							"data-uid": "src/pages/Index.tsx:125:13",
-							"data-prohibitions": "[editContent]",
-							className: "w-4 h-4 mr-2"
-						}), "Nova Despesa"]
-					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
-						"data-uid": "src/pages/Index.tsx:128:11",
-						"data-prohibitions": "[]",
-						className: "flex-1 sm:flex-none bg-[#024756] text-white hover:bg-[#024756]/90 shadow-sm transition-all",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, {
-							"data-uid": "src/pages/Index.tsx:129:13",
-							"data-prohibitions": "[editContent]",
-							className: "w-4 h-4 mr-2"
-						}), "Nova Venda"]
-					})]
+					className: "flex flex-wrap items-center gap-3 w-full xl:w-auto",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
+							"data-uid": "src/pages/Index.tsx:122:11",
+							"data-prohibitions": "[]",
+							variant: "outline",
+							className: "flex-1 sm:flex-none border-[#024756] text-[#024756] hover:bg-[#024756]/5 transition-all",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, {
+								"data-uid": "src/pages/Index.tsx:126:13",
+								"data-prohibitions": "[editContent]",
+								className: "w-4 h-4 mr-2"
+							}), "Nova Despesa"]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
+							"data-uid": "src/pages/Index.tsx:129:11",
+							"data-prohibitions": "[]",
+							className: "flex-1 sm:flex-none bg-accent text-white hover:bg-accent/90 shadow-sm transition-all",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, {
+								"data-uid": "src/pages/Index.tsx:130:13",
+								"data-prohibitions": "[editContent]",
+								className: "w-4 h-4 mr-2"
+							}), "Nova Venda"]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
+							"data-uid": "src/pages/Index.tsx:133:11",
+							"data-prohibitions": "[]",
+							asChild: true,
+							className: "flex-1 sm:flex-none bg-[#024756] text-white hover:bg-[#024756]/90 shadow-sm transition-all",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Link, {
+								"data-uid": "src/pages/Index.tsx:137:13",
+								"data-prohibitions": "[]",
+								to: "/pdv",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Store, {
+									"data-uid": "src/pages/Index.tsx:138:15",
+									"data-prohibitions": "[editContent]",
+									className: "w-4 h-4 mr-2"
+								}), "Abrir PDV"]
+							})
+						})
+					]
 				})]
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				"data-uid": "src/pages/Index.tsx:135:7",
+				"data-uid": "src/pages/Index.tsx:145:7",
 				"data-prohibitions": "[]",
 				className: "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6",
 				children: [
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FinancialStatusCard, {
-						"data-uid": "src/pages/Index.tsx:136:9",
+						"data-uid": "src/pages/Index.tsx:146:9",
 						"data-prohibitions": "[editContent]",
 						title: "A Receber",
 						type: "receber",
@@ -54032,7 +54255,7 @@ function Index() {
 						today: "1.200,00"
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)(FinancialStatusCard, {
-						"data-uid": "src/pages/Index.tsx:137:9",
+						"data-uid": "src/pages/Index.tsx:147:9",
 						"data-prohibitions": "[editContent]",
 						title: "A Pagar",
 						type: "pagar",
@@ -54040,20 +54263,20 @@ function Index() {
 						today: "3.450,00"
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BankAccountsCard, {
-						"data-uid": "src/pages/Index.tsx:138:9",
+						"data-uid": "src/pages/Index.tsx:148:9",
 						"data-prohibitions": "[editContent]"
 					})
 				]
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				"data-uid": "src/pages/Index.tsx:141:7",
+				"data-uid": "src/pages/Index.tsx:151:7",
 				"data-prohibitions": "[]",
 				className: "grid grid-cols-1 lg:grid-cols-2 gap-6",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CashFlowChart, {
-					"data-uid": "src/pages/Index.tsx:142:9",
+					"data-uid": "src/pages/Index.tsx:152:9",
 					"data-prohibitions": "[editContent]"
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SalesChart, {
-					"data-uid": "src/pages/Index.tsx:143:9",
+					"data-uid": "src/pages/Index.tsx:153:9",
 					"data-prohibitions": "[editContent]"
 				})]
 			})
@@ -54165,18 +54388,18 @@ var Label$2 = import_react.forwardRef((props, forwardedRef) => {
 	});
 });
 Label$2.displayName = NAME;
-var Root = Label$2;
+var Root$2 = Label$2;
 //#endregion
 //#region src/components/ui/label.tsx
 var labelVariants = cva("text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70");
-var Label$1 = import_react.forwardRef(({ className, ...props }, ref) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Root, {
+var Label$1 = import_react.forwardRef(({ className, ...props }, ref) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Root$2, {
 	"data-uid": "src/components/ui/label.tsx:16:3",
 	"data-prohibitions": "[editContent]",
 	ref,
 	className: cn$1(labelVariants(), className),
 	...props
 }));
-Label$1.displayName = Root.displayName;
+Label$1.displayName = Root$2.displayName;
 //#endregion
 //#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+number@1.1.1/node_modules/@radix-ui/number/dist/index.mjs
 function clamp(value, [min, max]) {
@@ -54208,7 +54431,7 @@ var OPEN_KEYS = [
 var SELECTION_KEYS = [" ", "Enter"];
 var SELECT_NAME = "Select";
 var [Collection, useCollection, createCollectionScope] = createCollection(SELECT_NAME);
-var [createSelectContext, createSelectScope] = createContextScope(SELECT_NAME, [createCollectionScope, createPopperScope]);
+var [createSelectContext, createSelectScope] = createContextScope$1(SELECT_NAME, [createCollectionScope, createPopperScope]);
 var usePopperScope = createPopperScope();
 var [SelectProvider, useSelectContext] = createSelectContext(SELECT_NAME);
 var [SelectNativeOptionsProvider, useSelectNativeOptionsContext] = createSelectContext(SELECT_NAME);
@@ -54755,11 +54978,11 @@ var SelectPopperPosition = import_react.forwardRef((props, forwardedRef) => {
 });
 SelectPopperPosition.displayName = POPPER_POSITION_NAME;
 var [SelectViewportProvider, useSelectViewportContext] = createSelectContext(CONTENT_NAME, {});
-var VIEWPORT_NAME = "SelectViewport";
+var VIEWPORT_NAME$1 = "SelectViewport";
 var SelectViewport = import_react.forwardRef((props, forwardedRef) => {
 	const { __scopeSelect, nonce, ...viewportProps } = props;
-	const contentContext = useSelectContentContext(VIEWPORT_NAME, __scopeSelect);
-	const viewportContext = useSelectViewportContext(VIEWPORT_NAME, __scopeSelect);
+	const contentContext = useSelectContentContext(VIEWPORT_NAME$1, __scopeSelect);
+	const viewportContext = useSelectViewportContext(VIEWPORT_NAME$1, __scopeSelect);
 	const composedRefs = useComposedRefs(forwardedRef, contentContext.onViewportChange);
 	const prevScrollTopRef = import_react.useRef(0);
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("style", {
@@ -54805,7 +55028,7 @@ var SelectViewport = import_react.forwardRef((props, forwardedRef) => {
 		})
 	})] });
 });
-SelectViewport.displayName = VIEWPORT_NAME;
+SelectViewport.displayName = VIEWPORT_NAME$1;
 var GROUP_NAME = "SelectGroup";
 var [SelectGroupContextProvider, useSelectGroupContext] = createSelectContext(GROUP_NAME);
 var SelectGroup$1 = import_react.forwardRef((props, forwardedRef) => {
@@ -55140,7 +55363,7 @@ var Value = SelectValue$1;
 var Icon = SelectIcon;
 var Portal = SelectPortal;
 var Content2 = SelectContent$1;
-var Viewport = SelectViewport;
+var Viewport$1 = SelectViewport;
 var Label = SelectLabel$1;
 var Item = SelectItem$1;
 var ItemText = SelectItemText;
@@ -55211,7 +55434,7 @@ var SelectContent = import_react.forwardRef(({ className, children, position = "
 				"data-uid": "src/components/ui/select.tsx:78:7",
 				"data-prohibitions": "[editContent]"
 			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Viewport, {
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Viewport$1, {
 				"data-uid": "src/components/ui/select.tsx:79:7",
 				"data-prohibitions": "[editContent]",
 				className: cn$1("p-1", position === "popper" && "h-[var(--radix-select-trigger-height)] w-full min-w-[var(--radix-select-trigger-width)]"),
@@ -56852,7 +57075,7 @@ function EmitirNFSe() {
 }
 //#endregion
 //#region src/pages/notas/HistoricoNotas.tsx
-var MOCK_NOTAS = [
+var MOCK_NOTAS$1 = [
 	{
 		numero: "000145",
 		tipo: "NFe",
@@ -56987,7 +57210,7 @@ function HistoricoNotas() {
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableBody, {
 						"data-uid": "src/pages/notas/HistoricoNotas.tsx:82:13",
 						"data-prohibitions": "[editContent]",
-						children: MOCK_NOTAS.map((nota, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableRow, {
+						children: MOCK_NOTAS$1.map((nota, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableRow, {
 							"data-uid": "src/pages/notas/HistoricoNotas.tsx:84:17",
 							"data-prohibitions": "[editContent]",
 							children: [
@@ -57491,6 +57714,1873 @@ function Produtos() {
 	});
 }
 //#endregion
+//#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+react-scroll-area@1.2.10_@types+react-dom@19.2.3_@types+react@19.2.14__@types_155614c2fe5222bb9b221068b09efefc/node_modules/@radix-ui/react-scroll-area/dist/index.mjs
+function useStateMachine(initialState, machine) {
+	return import_react.useReducer((state, event) => {
+		return machine[state][event] ?? state;
+	}, initialState);
+}
+var SCROLL_AREA_NAME = "ScrollArea";
+var [createScrollAreaContext, createScrollAreaScope] = createContextScope$1(SCROLL_AREA_NAME);
+var [ScrollAreaProvider, useScrollAreaContext] = createScrollAreaContext(SCROLL_AREA_NAME);
+var ScrollArea$1 = import_react.forwardRef((props, forwardedRef) => {
+	const { __scopeScrollArea, type = "hover", dir, scrollHideDelay = 600, ...scrollAreaProps } = props;
+	const [scrollArea, setScrollArea] = import_react.useState(null);
+	const [viewport, setViewport] = import_react.useState(null);
+	const [content, setContent] = import_react.useState(null);
+	const [scrollbarX, setScrollbarX] = import_react.useState(null);
+	const [scrollbarY, setScrollbarY] = import_react.useState(null);
+	const [cornerWidth, setCornerWidth] = import_react.useState(0);
+	const [cornerHeight, setCornerHeight] = import_react.useState(0);
+	const [scrollbarXEnabled, setScrollbarXEnabled] = import_react.useState(false);
+	const [scrollbarYEnabled, setScrollbarYEnabled] = import_react.useState(false);
+	const composedRefs = useComposedRefs(forwardedRef, (node) => setScrollArea(node));
+	const direction = useDirection(dir);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollAreaProvider, {
+		scope: __scopeScrollArea,
+		type,
+		dir: direction,
+		scrollHideDelay,
+		scrollArea,
+		viewport,
+		onViewportChange: setViewport,
+		content,
+		onContentChange: setContent,
+		scrollbarX,
+		onScrollbarXChange: setScrollbarX,
+		scrollbarXEnabled,
+		onScrollbarXEnabledChange: setScrollbarXEnabled,
+		scrollbarY,
+		onScrollbarYChange: setScrollbarY,
+		scrollbarYEnabled,
+		onScrollbarYEnabledChange: setScrollbarYEnabled,
+		onCornerWidthChange: setCornerWidth,
+		onCornerHeightChange: setCornerHeight,
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Primitive$1.div, {
+			dir: direction,
+			...scrollAreaProps,
+			ref: composedRefs,
+			style: {
+				position: "relative",
+				["--radix-scroll-area-corner-width"]: cornerWidth + "px",
+				["--radix-scroll-area-corner-height"]: cornerHeight + "px",
+				...props.style
+			}
+		})
+	});
+});
+ScrollArea$1.displayName = SCROLL_AREA_NAME;
+var VIEWPORT_NAME = "ScrollAreaViewport";
+var ScrollAreaViewport = import_react.forwardRef((props, forwardedRef) => {
+	const { __scopeScrollArea, children, nonce, ...viewportProps } = props;
+	const context = useScrollAreaContext(VIEWPORT_NAME, __scopeScrollArea);
+	const composedRefs = useComposedRefs(forwardedRef, import_react.useRef(null), context.onViewportChange);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("style", {
+		dangerouslySetInnerHTML: { __html: `[data-radix-scroll-area-viewport]{scrollbar-width:none;-ms-overflow-style:none;-webkit-overflow-scrolling:touch;}[data-radix-scroll-area-viewport]::-webkit-scrollbar{display:none}` },
+		nonce
+	}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Primitive$1.div, {
+		"data-radix-scroll-area-viewport": "",
+		...viewportProps,
+		ref: composedRefs,
+		style: {
+			overflowX: context.scrollbarXEnabled ? "scroll" : "hidden",
+			overflowY: context.scrollbarYEnabled ? "scroll" : "hidden",
+			...props.style
+		},
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+			ref: context.onContentChange,
+			style: {
+				minWidth: "100%",
+				display: "table"
+			},
+			children
+		})
+	})] });
+});
+ScrollAreaViewport.displayName = VIEWPORT_NAME;
+var SCROLLBAR_NAME = "ScrollAreaScrollbar";
+var ScrollAreaScrollbar = import_react.forwardRef((props, forwardedRef) => {
+	const { forceMount, ...scrollbarProps } = props;
+	const context = useScrollAreaContext(SCROLLBAR_NAME, props.__scopeScrollArea);
+	const { onScrollbarXEnabledChange, onScrollbarYEnabledChange } = context;
+	const isHorizontal = props.orientation === "horizontal";
+	import_react.useEffect(() => {
+		isHorizontal ? onScrollbarXEnabledChange(true) : onScrollbarYEnabledChange(true);
+		return () => {
+			isHorizontal ? onScrollbarXEnabledChange(false) : onScrollbarYEnabledChange(false);
+		};
+	}, [
+		isHorizontal,
+		onScrollbarXEnabledChange,
+		onScrollbarYEnabledChange
+	]);
+	return context.type === "hover" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollAreaScrollbarHover, {
+		...scrollbarProps,
+		ref: forwardedRef,
+		forceMount
+	}) : context.type === "scroll" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollAreaScrollbarScroll, {
+		...scrollbarProps,
+		ref: forwardedRef,
+		forceMount
+	}) : context.type === "auto" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollAreaScrollbarAuto, {
+		...scrollbarProps,
+		ref: forwardedRef,
+		forceMount
+	}) : context.type === "always" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollAreaScrollbarVisible, {
+		...scrollbarProps,
+		ref: forwardedRef
+	}) : null;
+});
+ScrollAreaScrollbar.displayName = SCROLLBAR_NAME;
+var ScrollAreaScrollbarHover = import_react.forwardRef((props, forwardedRef) => {
+	const { forceMount, ...scrollbarProps } = props;
+	const context = useScrollAreaContext(SCROLLBAR_NAME, props.__scopeScrollArea);
+	const [visible, setVisible] = import_react.useState(false);
+	import_react.useEffect(() => {
+		const scrollArea = context.scrollArea;
+		let hideTimer = 0;
+		if (scrollArea) {
+			const handlePointerEnter = () => {
+				window.clearTimeout(hideTimer);
+				setVisible(true);
+			};
+			const handlePointerLeave = () => {
+				hideTimer = window.setTimeout(() => setVisible(false), context.scrollHideDelay);
+			};
+			scrollArea.addEventListener("pointerenter", handlePointerEnter);
+			scrollArea.addEventListener("pointerleave", handlePointerLeave);
+			return () => {
+				window.clearTimeout(hideTimer);
+				scrollArea.removeEventListener("pointerenter", handlePointerEnter);
+				scrollArea.removeEventListener("pointerleave", handlePointerLeave);
+			};
+		}
+	}, [context.scrollArea, context.scrollHideDelay]);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Presence, {
+		present: forceMount || visible,
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollAreaScrollbarAuto, {
+			"data-state": visible ? "visible" : "hidden",
+			...scrollbarProps,
+			ref: forwardedRef
+		})
+	});
+});
+var ScrollAreaScrollbarScroll = import_react.forwardRef((props, forwardedRef) => {
+	const { forceMount, ...scrollbarProps } = props;
+	const context = useScrollAreaContext(SCROLLBAR_NAME, props.__scopeScrollArea);
+	const isHorizontal = props.orientation === "horizontal";
+	const debounceScrollEnd = useDebounceCallback(() => send("SCROLL_END"), 100);
+	const [state, send] = useStateMachine("hidden", {
+		hidden: { SCROLL: "scrolling" },
+		scrolling: {
+			SCROLL_END: "idle",
+			POINTER_ENTER: "interacting"
+		},
+		interacting: {
+			SCROLL: "interacting",
+			POINTER_LEAVE: "idle"
+		},
+		idle: {
+			HIDE: "hidden",
+			SCROLL: "scrolling",
+			POINTER_ENTER: "interacting"
+		}
+	});
+	import_react.useEffect(() => {
+		if (state === "idle") {
+			const hideTimer = window.setTimeout(() => send("HIDE"), context.scrollHideDelay);
+			return () => window.clearTimeout(hideTimer);
+		}
+	}, [
+		state,
+		context.scrollHideDelay,
+		send
+	]);
+	import_react.useEffect(() => {
+		const viewport = context.viewport;
+		const scrollDirection = isHorizontal ? "scrollLeft" : "scrollTop";
+		if (viewport) {
+			let prevScrollPos = viewport[scrollDirection];
+			const handleScroll = () => {
+				const scrollPos = viewport[scrollDirection];
+				if (prevScrollPos !== scrollPos) {
+					send("SCROLL");
+					debounceScrollEnd();
+				}
+				prevScrollPos = scrollPos;
+			};
+			viewport.addEventListener("scroll", handleScroll);
+			return () => viewport.removeEventListener("scroll", handleScroll);
+		}
+	}, [
+		context.viewport,
+		isHorizontal,
+		send,
+		debounceScrollEnd
+	]);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Presence, {
+		present: forceMount || state !== "hidden",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollAreaScrollbarVisible, {
+			"data-state": state === "hidden" ? "hidden" : "visible",
+			...scrollbarProps,
+			ref: forwardedRef,
+			onPointerEnter: composeEventHandlers(props.onPointerEnter, () => send("POINTER_ENTER")),
+			onPointerLeave: composeEventHandlers(props.onPointerLeave, () => send("POINTER_LEAVE"))
+		})
+	});
+});
+var ScrollAreaScrollbarAuto = import_react.forwardRef((props, forwardedRef) => {
+	const context = useScrollAreaContext(SCROLLBAR_NAME, props.__scopeScrollArea);
+	const { forceMount, ...scrollbarProps } = props;
+	const [visible, setVisible] = import_react.useState(false);
+	const isHorizontal = props.orientation === "horizontal";
+	const handleResize = useDebounceCallback(() => {
+		if (context.viewport) {
+			const isOverflowX = context.viewport.offsetWidth < context.viewport.scrollWidth;
+			const isOverflowY = context.viewport.offsetHeight < context.viewport.scrollHeight;
+			setVisible(isHorizontal ? isOverflowX : isOverflowY);
+		}
+	}, 10);
+	useResizeObserver(context.viewport, handleResize);
+	useResizeObserver(context.content, handleResize);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Presence, {
+		present: forceMount || visible,
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollAreaScrollbarVisible, {
+			"data-state": visible ? "visible" : "hidden",
+			...scrollbarProps,
+			ref: forwardedRef
+		})
+	});
+});
+var ScrollAreaScrollbarVisible = import_react.forwardRef((props, forwardedRef) => {
+	const { orientation = "vertical", ...scrollbarProps } = props;
+	const context = useScrollAreaContext(SCROLLBAR_NAME, props.__scopeScrollArea);
+	const thumbRef = import_react.useRef(null);
+	const pointerOffsetRef = import_react.useRef(0);
+	const [sizes, setSizes] = import_react.useState({
+		content: 0,
+		viewport: 0,
+		scrollbar: {
+			size: 0,
+			paddingStart: 0,
+			paddingEnd: 0
+		}
+	});
+	const thumbRatio = getThumbRatio(sizes.viewport, sizes.content);
+	const commonProps = {
+		...scrollbarProps,
+		sizes,
+		onSizesChange: setSizes,
+		hasThumb: Boolean(thumbRatio > 0 && thumbRatio < 1),
+		onThumbChange: (thumb) => thumbRef.current = thumb,
+		onThumbPointerUp: () => pointerOffsetRef.current = 0,
+		onThumbPointerDown: (pointerPos) => pointerOffsetRef.current = pointerPos
+	};
+	function getScrollPosition(pointerPos, dir) {
+		return getScrollPositionFromPointer(pointerPos, pointerOffsetRef.current, sizes, dir);
+	}
+	if (orientation === "horizontal") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollAreaScrollbarX, {
+		...commonProps,
+		ref: forwardedRef,
+		onThumbPositionChange: () => {
+			if (context.viewport && thumbRef.current) {
+				const scrollPos = context.viewport.scrollLeft;
+				const offset = getThumbOffsetFromScroll(scrollPos, sizes, context.dir);
+				thumbRef.current.style.transform = `translate3d(${offset}px, 0, 0)`;
+			}
+		},
+		onWheelScroll: (scrollPos) => {
+			if (context.viewport) context.viewport.scrollLeft = scrollPos;
+		},
+		onDragScroll: (pointerPos) => {
+			if (context.viewport) context.viewport.scrollLeft = getScrollPosition(pointerPos, context.dir);
+		}
+	});
+	if (orientation === "vertical") return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollAreaScrollbarY, {
+		...commonProps,
+		ref: forwardedRef,
+		onThumbPositionChange: () => {
+			if (context.viewport && thumbRef.current) {
+				const scrollPos = context.viewport.scrollTop;
+				const offset = getThumbOffsetFromScroll(scrollPos, sizes);
+				thumbRef.current.style.transform = `translate3d(0, ${offset}px, 0)`;
+			}
+		},
+		onWheelScroll: (scrollPos) => {
+			if (context.viewport) context.viewport.scrollTop = scrollPos;
+		},
+		onDragScroll: (pointerPos) => {
+			if (context.viewport) context.viewport.scrollTop = getScrollPosition(pointerPos);
+		}
+	});
+	return null;
+});
+var ScrollAreaScrollbarX = import_react.forwardRef((props, forwardedRef) => {
+	const { sizes, onSizesChange, ...scrollbarProps } = props;
+	const context = useScrollAreaContext(SCROLLBAR_NAME, props.__scopeScrollArea);
+	const [computedStyle, setComputedStyle] = import_react.useState();
+	const ref = import_react.useRef(null);
+	const composeRefs = useComposedRefs(forwardedRef, ref, context.onScrollbarXChange);
+	import_react.useEffect(() => {
+		if (ref.current) setComputedStyle(getComputedStyle(ref.current));
+	}, [ref]);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollAreaScrollbarImpl, {
+		"data-orientation": "horizontal",
+		...scrollbarProps,
+		ref: composeRefs,
+		sizes,
+		style: {
+			bottom: 0,
+			left: context.dir === "rtl" ? "var(--radix-scroll-area-corner-width)" : 0,
+			right: context.dir === "ltr" ? "var(--radix-scroll-area-corner-width)" : 0,
+			["--radix-scroll-area-thumb-width"]: getThumbSize(sizes) + "px",
+			...props.style
+		},
+		onThumbPointerDown: (pointerPos) => props.onThumbPointerDown(pointerPos.x),
+		onDragScroll: (pointerPos) => props.onDragScroll(pointerPos.x),
+		onWheelScroll: (event, maxScrollPos) => {
+			if (context.viewport) {
+				const scrollPos = context.viewport.scrollLeft + event.deltaX;
+				props.onWheelScroll(scrollPos);
+				if (isScrollingWithinScrollbarBounds(scrollPos, maxScrollPos)) event.preventDefault();
+			}
+		},
+		onResize: () => {
+			if (ref.current && context.viewport && computedStyle) onSizesChange({
+				content: context.viewport.scrollWidth,
+				viewport: context.viewport.offsetWidth,
+				scrollbar: {
+					size: ref.current.clientWidth,
+					paddingStart: toInt(computedStyle.paddingLeft),
+					paddingEnd: toInt(computedStyle.paddingRight)
+				}
+			});
+		}
+	});
+});
+var ScrollAreaScrollbarY = import_react.forwardRef((props, forwardedRef) => {
+	const { sizes, onSizesChange, ...scrollbarProps } = props;
+	const context = useScrollAreaContext(SCROLLBAR_NAME, props.__scopeScrollArea);
+	const [computedStyle, setComputedStyle] = import_react.useState();
+	const ref = import_react.useRef(null);
+	const composeRefs = useComposedRefs(forwardedRef, ref, context.onScrollbarYChange);
+	import_react.useEffect(() => {
+		if (ref.current) setComputedStyle(getComputedStyle(ref.current));
+	}, [ref]);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollAreaScrollbarImpl, {
+		"data-orientation": "vertical",
+		...scrollbarProps,
+		ref: composeRefs,
+		sizes,
+		style: {
+			top: 0,
+			right: context.dir === "ltr" ? 0 : void 0,
+			left: context.dir === "rtl" ? 0 : void 0,
+			bottom: "var(--radix-scroll-area-corner-height)",
+			["--radix-scroll-area-thumb-height"]: getThumbSize(sizes) + "px",
+			...props.style
+		},
+		onThumbPointerDown: (pointerPos) => props.onThumbPointerDown(pointerPos.y),
+		onDragScroll: (pointerPos) => props.onDragScroll(pointerPos.y),
+		onWheelScroll: (event, maxScrollPos) => {
+			if (context.viewport) {
+				const scrollPos = context.viewport.scrollTop + event.deltaY;
+				props.onWheelScroll(scrollPos);
+				if (isScrollingWithinScrollbarBounds(scrollPos, maxScrollPos)) event.preventDefault();
+			}
+		},
+		onResize: () => {
+			if (ref.current && context.viewport && computedStyle) onSizesChange({
+				content: context.viewport.scrollHeight,
+				viewport: context.viewport.offsetHeight,
+				scrollbar: {
+					size: ref.current.clientHeight,
+					paddingStart: toInt(computedStyle.paddingTop),
+					paddingEnd: toInt(computedStyle.paddingBottom)
+				}
+			});
+		}
+	});
+});
+var [ScrollbarProvider, useScrollbarContext] = createScrollAreaContext(SCROLLBAR_NAME);
+var ScrollAreaScrollbarImpl = import_react.forwardRef((props, forwardedRef) => {
+	const { __scopeScrollArea, sizes, hasThumb, onThumbChange, onThumbPointerUp, onThumbPointerDown, onThumbPositionChange, onDragScroll, onWheelScroll, onResize, ...scrollbarProps } = props;
+	const context = useScrollAreaContext(SCROLLBAR_NAME, __scopeScrollArea);
+	const [scrollbar, setScrollbar] = import_react.useState(null);
+	const composeRefs = useComposedRefs(forwardedRef, (node) => setScrollbar(node));
+	const rectRef = import_react.useRef(null);
+	const prevWebkitUserSelectRef = import_react.useRef("");
+	const viewport = context.viewport;
+	const maxScrollPos = sizes.content - sizes.viewport;
+	const handleWheelScroll = useCallbackRef$1(onWheelScroll);
+	const handleThumbPositionChange = useCallbackRef$1(onThumbPositionChange);
+	const handleResize = useDebounceCallback(onResize, 10);
+	function handleDragScroll(event) {
+		if (rectRef.current) onDragScroll({
+			x: event.clientX - rectRef.current.left,
+			y: event.clientY - rectRef.current.top
+		});
+	}
+	import_react.useEffect(() => {
+		const handleWheel = (event) => {
+			const element = event.target;
+			if (scrollbar?.contains(element)) handleWheelScroll(event, maxScrollPos);
+		};
+		document.addEventListener("wheel", handleWheel, { passive: false });
+		return () => document.removeEventListener("wheel", handleWheel, { passive: false });
+	}, [
+		viewport,
+		scrollbar,
+		maxScrollPos,
+		handleWheelScroll
+	]);
+	import_react.useEffect(handleThumbPositionChange, [sizes, handleThumbPositionChange]);
+	useResizeObserver(scrollbar, handleResize);
+	useResizeObserver(context.content, handleResize);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollbarProvider, {
+		scope: __scopeScrollArea,
+		scrollbar,
+		hasThumb,
+		onThumbChange: useCallbackRef$1(onThumbChange),
+		onThumbPointerUp: useCallbackRef$1(onThumbPointerUp),
+		onThumbPositionChange: handleThumbPositionChange,
+		onThumbPointerDown: useCallbackRef$1(onThumbPointerDown),
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Primitive$1.div, {
+			...scrollbarProps,
+			ref: composeRefs,
+			style: {
+				position: "absolute",
+				...scrollbarProps.style
+			},
+			onPointerDown: composeEventHandlers(props.onPointerDown, (event) => {
+				if (event.button === 0) {
+					event.target.setPointerCapture(event.pointerId);
+					rectRef.current = scrollbar.getBoundingClientRect();
+					prevWebkitUserSelectRef.current = document.body.style.webkitUserSelect;
+					document.body.style.webkitUserSelect = "none";
+					if (context.viewport) context.viewport.style.scrollBehavior = "auto";
+					handleDragScroll(event);
+				}
+			}),
+			onPointerMove: composeEventHandlers(props.onPointerMove, handleDragScroll),
+			onPointerUp: composeEventHandlers(props.onPointerUp, (event) => {
+				const element = event.target;
+				if (element.hasPointerCapture(event.pointerId)) element.releasePointerCapture(event.pointerId);
+				document.body.style.webkitUserSelect = prevWebkitUserSelectRef.current;
+				if (context.viewport) context.viewport.style.scrollBehavior = "";
+				rectRef.current = null;
+			})
+		})
+	});
+});
+var THUMB_NAME = "ScrollAreaThumb";
+var ScrollAreaThumb = import_react.forwardRef((props, forwardedRef) => {
+	const { forceMount, ...thumbProps } = props;
+	const scrollbarContext = useScrollbarContext(THUMB_NAME, props.__scopeScrollArea);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Presence, {
+		present: forceMount || scrollbarContext.hasThumb,
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollAreaThumbImpl, {
+			ref: forwardedRef,
+			...thumbProps
+		})
+	});
+});
+var ScrollAreaThumbImpl = import_react.forwardRef((props, forwardedRef) => {
+	const { __scopeScrollArea, style, ...thumbProps } = props;
+	const scrollAreaContext = useScrollAreaContext(THUMB_NAME, __scopeScrollArea);
+	const scrollbarContext = useScrollbarContext(THUMB_NAME, __scopeScrollArea);
+	const { onThumbPositionChange } = scrollbarContext;
+	const composedRef = useComposedRefs(forwardedRef, (node) => scrollbarContext.onThumbChange(node));
+	const removeUnlinkedScrollListenerRef = import_react.useRef(void 0);
+	const debounceScrollEnd = useDebounceCallback(() => {
+		if (removeUnlinkedScrollListenerRef.current) {
+			removeUnlinkedScrollListenerRef.current();
+			removeUnlinkedScrollListenerRef.current = void 0;
+		}
+	}, 100);
+	import_react.useEffect(() => {
+		const viewport = scrollAreaContext.viewport;
+		if (viewport) {
+			const handleScroll = () => {
+				debounceScrollEnd();
+				if (!removeUnlinkedScrollListenerRef.current) {
+					removeUnlinkedScrollListenerRef.current = addUnlinkedScrollListener(viewport, onThumbPositionChange);
+					onThumbPositionChange();
+				}
+			};
+			onThumbPositionChange();
+			viewport.addEventListener("scroll", handleScroll);
+			return () => viewport.removeEventListener("scroll", handleScroll);
+		}
+	}, [
+		scrollAreaContext.viewport,
+		debounceScrollEnd,
+		onThumbPositionChange
+	]);
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Primitive$1.div, {
+		"data-state": scrollbarContext.hasThumb ? "visible" : "hidden",
+		...thumbProps,
+		ref: composedRef,
+		style: {
+			width: "var(--radix-scroll-area-thumb-width)",
+			height: "var(--radix-scroll-area-thumb-height)",
+			...style
+		},
+		onPointerDownCapture: composeEventHandlers(props.onPointerDownCapture, (event) => {
+			const thumbRect = event.target.getBoundingClientRect();
+			const x = event.clientX - thumbRect.left;
+			const y = event.clientY - thumbRect.top;
+			scrollbarContext.onThumbPointerDown({
+				x,
+				y
+			});
+		}),
+		onPointerUp: composeEventHandlers(props.onPointerUp, scrollbarContext.onThumbPointerUp)
+	});
+});
+ScrollAreaThumb.displayName = THUMB_NAME;
+var CORNER_NAME = "ScrollAreaCorner";
+var ScrollAreaCorner = import_react.forwardRef((props, forwardedRef) => {
+	const context = useScrollAreaContext(CORNER_NAME, props.__scopeScrollArea);
+	const hasBothScrollbarsVisible = Boolean(context.scrollbarX && context.scrollbarY);
+	return context.type !== "scroll" && hasBothScrollbarsVisible ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollAreaCornerImpl, {
+		...props,
+		ref: forwardedRef
+	}) : null;
+});
+ScrollAreaCorner.displayName = CORNER_NAME;
+var ScrollAreaCornerImpl = import_react.forwardRef((props, forwardedRef) => {
+	const { __scopeScrollArea, ...cornerProps } = props;
+	const context = useScrollAreaContext(CORNER_NAME, __scopeScrollArea);
+	const [width, setWidth] = import_react.useState(0);
+	const [height, setHeight] = import_react.useState(0);
+	const hasSize = Boolean(width && height);
+	useResizeObserver(context.scrollbarX, () => {
+		const height2 = context.scrollbarX?.offsetHeight || 0;
+		context.onCornerHeightChange(height2);
+		setHeight(height2);
+	});
+	useResizeObserver(context.scrollbarY, () => {
+		const width2 = context.scrollbarY?.offsetWidth || 0;
+		context.onCornerWidthChange(width2);
+		setWidth(width2);
+	});
+	return hasSize ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Primitive$1.div, {
+		...cornerProps,
+		ref: forwardedRef,
+		style: {
+			width,
+			height,
+			position: "absolute",
+			right: context.dir === "ltr" ? 0 : void 0,
+			left: context.dir === "rtl" ? 0 : void 0,
+			bottom: 0,
+			...props.style
+		}
+	}) : null;
+});
+function toInt(value) {
+	return value ? parseInt(value, 10) : 0;
+}
+function getThumbRatio(viewportSize, contentSize) {
+	const ratio = viewportSize / contentSize;
+	return isNaN(ratio) ? 0 : ratio;
+}
+function getThumbSize(sizes) {
+	const ratio = getThumbRatio(sizes.viewport, sizes.content);
+	const scrollbarPadding = sizes.scrollbar.paddingStart + sizes.scrollbar.paddingEnd;
+	const thumbSize = (sizes.scrollbar.size - scrollbarPadding) * ratio;
+	return Math.max(thumbSize, 18);
+}
+function getScrollPositionFromPointer(pointerPos, pointerOffset, sizes, dir = "ltr") {
+	const thumbSizePx = getThumbSize(sizes);
+	const thumbCenter = thumbSizePx / 2;
+	const offset = pointerOffset || thumbCenter;
+	const thumbOffsetFromEnd = thumbSizePx - offset;
+	const minPointerPos = sizes.scrollbar.paddingStart + offset;
+	const maxPointerPos = sizes.scrollbar.size - sizes.scrollbar.paddingEnd - thumbOffsetFromEnd;
+	const maxScrollPos = sizes.content - sizes.viewport;
+	const scrollRange = dir === "ltr" ? [0, maxScrollPos] : [maxScrollPos * -1, 0];
+	return linearScale([minPointerPos, maxPointerPos], scrollRange)(pointerPos);
+}
+function getThumbOffsetFromScroll(scrollPos, sizes, dir = "ltr") {
+	const thumbSizePx = getThumbSize(sizes);
+	const scrollbarPadding = sizes.scrollbar.paddingStart + sizes.scrollbar.paddingEnd;
+	const scrollbar = sizes.scrollbar.size - scrollbarPadding;
+	const maxScrollPos = sizes.content - sizes.viewport;
+	const maxThumbPos = scrollbar - thumbSizePx;
+	const scrollWithoutMomentum = clamp(scrollPos, dir === "ltr" ? [0, maxScrollPos] : [maxScrollPos * -1, 0]);
+	return linearScale([0, maxScrollPos], [0, maxThumbPos])(scrollWithoutMomentum);
+}
+function linearScale(input, output) {
+	return (value) => {
+		if (input[0] === input[1] || output[0] === output[1]) return output[0];
+		const ratio = (output[1] - output[0]) / (input[1] - input[0]);
+		return output[0] + ratio * (value - input[0]);
+	};
+}
+function isScrollingWithinScrollbarBounds(scrollPos, maxScrollPos) {
+	return scrollPos > 0 && scrollPos < maxScrollPos;
+}
+var addUnlinkedScrollListener = (node, handler = () => {}) => {
+	let prevPosition = {
+		left: node.scrollLeft,
+		top: node.scrollTop
+	};
+	let rAF = 0;
+	(function loop() {
+		const position = {
+			left: node.scrollLeft,
+			top: node.scrollTop
+		};
+		const isHorizontalScroll = prevPosition.left !== position.left;
+		const isVerticalScroll = prevPosition.top !== position.top;
+		if (isHorizontalScroll || isVerticalScroll) handler();
+		prevPosition = position;
+		rAF = window.requestAnimationFrame(loop);
+	})();
+	return () => window.cancelAnimationFrame(rAF);
+};
+function useDebounceCallback(callback, delay) {
+	const handleCallback = useCallbackRef$1(callback);
+	const debounceTimerRef = import_react.useRef(0);
+	import_react.useEffect(() => () => window.clearTimeout(debounceTimerRef.current), []);
+	return import_react.useCallback(() => {
+		window.clearTimeout(debounceTimerRef.current);
+		debounceTimerRef.current = window.setTimeout(handleCallback, delay);
+	}, [handleCallback, delay]);
+}
+function useResizeObserver(element, onResize) {
+	const handleResize = useCallbackRef$1(onResize);
+	useLayoutEffect2(() => {
+		let rAF = 0;
+		if (element) {
+			const resizeObserver = new ResizeObserver(() => {
+				cancelAnimationFrame(rAF);
+				rAF = window.requestAnimationFrame(handleResize);
+			});
+			resizeObserver.observe(element);
+			return () => {
+				window.cancelAnimationFrame(rAF);
+				resizeObserver.unobserve(element);
+			};
+		}
+	}, [element, handleResize]);
+}
+var Root$1 = ScrollArea$1;
+var Viewport = ScrollAreaViewport;
+var Corner = ScrollAreaCorner;
+//#endregion
+//#region src/components/ui/scroll-area.tsx
+var ScrollArea = import_react.forwardRef(({ className, children, ...props }, ref) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Root$1, {
+	"data-uid": "src/components/ui/scroll-area.tsx:11:3",
+	"data-prohibitions": "[editContent]",
+	ref,
+	className: cn$1("relative overflow-hidden", className),
+	...props,
+	children: [
+		/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Viewport, {
+			"data-uid": "src/components/ui/scroll-area.tsx:16:5",
+			"data-prohibitions": "[editContent]",
+			className: "h-full w-full rounded-[inherit]",
+			children
+		}),
+		/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollBar, {
+			"data-uid": "src/components/ui/scroll-area.tsx:19:5",
+			"data-prohibitions": "[editContent]"
+		}),
+		/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Corner, {
+			"data-uid": "src/components/ui/scroll-area.tsx:20:5",
+			"data-prohibitions": "[editContent]"
+		})
+	]
+}));
+ScrollArea.displayName = Root$1.displayName;
+var ScrollBar = import_react.forwardRef(({ className, orientation = "vertical", ...props }, ref) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollAreaScrollbar, {
+	"data-uid": "src/components/ui/scroll-area.tsx:29:3",
+	"data-prohibitions": "[editContent]",
+	ref,
+	orientation,
+	className: cn$1("flex touch-none select-none transition-colors", orientation === "vertical" && "h-full w-2.5 border-l border-l-transparent p-[1px]", orientation === "horizontal" && "h-2.5 flex-col border-t border-t-transparent p-[1px]", className),
+	...props,
+	children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollAreaThumb, {
+		"data-uid": "src/components/ui/scroll-area.tsx:40:5",
+		"data-prohibitions": "[editContent]",
+		className: "relative flex-1 rounded-full bg-border"
+	})
+}));
+ScrollBar.displayName = ScrollAreaScrollbar.displayName;
+//#endregion
+//#region src/pages/pdv/PDV.tsx
+var MOCK_PRODUCTS = [
+	{
+		id: 1,
+		name: "Produto Exemplo A",
+		price: 45.9
+	},
+	{
+		id: 2,
+		name: "Produto Exemplo B",
+		price: 12.5
+	},
+	{
+		id: 3,
+		name: "Serviço Rápido",
+		price: 99
+	},
+	{
+		id: 4,
+		name: "Acessório Básico",
+		price: 25
+	}
+];
+function PDV() {
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		"data-uid": "src/pages/pdv/PDV.tsx:17:5",
+		"data-prohibitions": "[editContent]",
+		className: "space-y-6 h-[calc(100vh-8rem)] flex flex-col",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			"data-uid": "src/pages/pdv/PDV.tsx:18:7",
+			"data-prohibitions": "[]",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
+				"data-uid": "src/pages/pdv/PDV.tsx:19:9",
+				"data-prohibitions": "[]",
+				className: "text-2xl font-bold tracking-tight text-[#024756]",
+				children: "Frente de Caixa (PDV)"
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+				"data-uid": "src/pages/pdv/PDV.tsx:20:9",
+				"data-prohibitions": "[]",
+				className: "text-muted-foreground",
+				children: "Terminal de vendas rápido e emissão de NFC-e."
+			})]
+		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			"data-uid": "src/pages/pdv/PDV.tsx:23:7",
+			"data-prohibitions": "[editContent]",
+			className: "flex-1 grid grid-cols-1 lg:grid-cols-3 gap-6 overflow-hidden",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Card, {
+				"data-uid": "src/pages/pdv/PDV.tsx:24:9",
+				"data-prohibitions": "[editContent]",
+				className: "lg:col-span-2 flex flex-col border-[#e6e6e6] overflow-hidden",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CardHeader, {
+					"data-uid": "src/pages/pdv/PDV.tsx:25:11",
+					"data-prohibitions": "[]",
+					className: "bg-[#fdfdfd] border-b border-[#e6e6e6] py-4",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						"data-uid": "src/pages/pdv/PDV.tsx:26:13",
+						"data-prohibitions": "[]",
+						className: "relative",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Search, {
+							"data-uid": "src/pages/pdv/PDV.tsx:27:15",
+							"data-prohibitions": "[editContent]",
+							className: "absolute left-3 top-3 h-4 w-4 text-muted-foreground"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+							"data-uid": "src/pages/pdv/PDV.tsx:28:15",
+							"data-prohibitions": "[editContent]",
+							placeholder: "Buscar produto por nome ou código de barras...",
+							className: "pl-9 h-10 border-[#e6e6e6]"
+						})]
+					})
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CardContent, {
+					"data-uid": "src/pages/pdv/PDV.tsx:34:11",
+					"data-prohibitions": "[editContent]",
+					className: "p-4 flex-1 overflow-auto bg-[#e6e6e6]/30",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						"data-uid": "src/pages/pdv/PDV.tsx:35:13",
+						"data-prohibitions": "[editContent]",
+						className: "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4",
+						children: MOCK_PRODUCTS.map((prod) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Card, {
+							"data-uid": "src/pages/pdv/PDV.tsx:37:17",
+							"data-prohibitions": "[editContent]",
+							className: "cursor-pointer hover:border-[#024756] hover:shadow-md transition-all border-[#e6e6e6]",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(CardContent, {
+								"data-uid": "src/pages/pdv/PDV.tsx:41:19",
+								"data-prohibitions": "[editContent]",
+								className: "p-4 flex flex-col items-center justify-center text-center h-32",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+									"data-uid": "src/pages/pdv/PDV.tsx:42:21",
+									"data-prohibitions": "[editContent]",
+									className: "font-medium text-sm mb-2 line-clamp-2",
+									children: prod.name
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+									"data-uid": "src/pages/pdv/PDV.tsx:43:21",
+									"data-prohibitions": "[editContent]",
+									className: "text-[#024756] font-bold",
+									children: ["R$ ", prod.price.toLocaleString("pt-BR", { minimumFractionDigits: 2 })]
+								})]
+							})
+						}, prod.id))
+					})
+				})]
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Card, {
+				"data-uid": "src/pages/pdv/PDV.tsx:53:9",
+				"data-prohibitions": "[]",
+				className: "flex flex-col border-[#e6e6e6]",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CardHeader, {
+					"data-uid": "src/pages/pdv/PDV.tsx:54:11",
+					"data-prohibitions": "[]",
+					className: "bg-[#024756] text-white py-4 rounded-t-lg",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(CardTitle, {
+						"data-uid": "src/pages/pdv/PDV.tsx:55:13",
+						"data-prohibitions": "[]",
+						className: "text-lg flex items-center gap-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShoppingCart, {
+							"data-uid": "src/pages/pdv/PDV.tsx:56:15",
+							"data-prohibitions": "[editContent]",
+							className: "w-5 h-5"
+						}), "Cupom de Venda"]
+					})
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(CardContent, {
+					"data-uid": "src/pages/pdv/PDV.tsx:60:11",
+					"data-prohibitions": "[]",
+					className: "p-0 flex-1 flex flex-col",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ScrollArea, {
+						"data-uid": "src/pages/pdv/PDV.tsx:61:13",
+						"data-prohibitions": "[]",
+						className: "flex-1 p-4",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							"data-uid": "src/pages/pdv/PDV.tsx:62:15",
+							"data-prohibitions": "[]",
+							className: "space-y-4",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									"data-uid": "src/pages/pdv/PDV.tsx:63:17",
+									"data-prohibitions": "[]",
+									className: "flex justify-between items-start",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										"data-uid": "src/pages/pdv/PDV.tsx:64:19",
+										"data-prohibitions": "[]",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											"data-uid": "src/pages/pdv/PDV.tsx:65:21",
+											"data-prohibitions": "[]",
+											className: "font-medium text-sm",
+											children: "1x Produto Exemplo A"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											"data-uid": "src/pages/pdv/PDV.tsx:66:21",
+											"data-prohibitions": "[]",
+											className: "text-xs text-muted-foreground",
+											children: "R$ 45,90 un"
+										})]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										"data-uid": "src/pages/pdv/PDV.tsx:68:19",
+										"data-prohibitions": "[]",
+										className: "font-semibold",
+										children: "R$ 45,90"
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Separator$2, {
+									"data-uid": "src/pages/pdv/PDV.tsx:70:17",
+									"data-prohibitions": "[editContent]",
+									className: "bg-[#e6e6e6]"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									"data-uid": "src/pages/pdv/PDV.tsx:71:17",
+									"data-prohibitions": "[]",
+									className: "flex justify-between items-start",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										"data-uid": "src/pages/pdv/PDV.tsx:72:19",
+										"data-prohibitions": "[]",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											"data-uid": "src/pages/pdv/PDV.tsx:73:21",
+											"data-prohibitions": "[]",
+											className: "font-medium text-sm",
+											children: "2x Acessório Básico"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											"data-uid": "src/pages/pdv/PDV.tsx:74:21",
+											"data-prohibitions": "[]",
+											className: "text-xs text-muted-foreground",
+											children: "R$ 25,00 un"
+										})]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										"data-uid": "src/pages/pdv/PDV.tsx:76:19",
+										"data-prohibitions": "[]",
+										className: "font-semibold",
+										children: "R$ 50,00"
+									})]
+								})
+							]
+						})
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						"data-uid": "src/pages/pdv/PDV.tsx:80:13",
+						"data-prohibitions": "[]",
+						className: "p-4 bg-[#fdfdfd] border-t border-[#e6e6e6] space-y-4",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							"data-uid": "src/pages/pdv/PDV.tsx:81:15",
+							"data-prohibitions": "[]",
+							className: "flex justify-between items-center text-lg",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								"data-uid": "src/pages/pdv/PDV.tsx:82:17",
+								"data-prohibitions": "[]",
+								className: "font-semibold text-muted-foreground",
+								children: "Total"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								"data-uid": "src/pages/pdv/PDV.tsx:83:17",
+								"data-prohibitions": "[]",
+								className: "font-bold text-2xl text-[#024756]",
+								children: "R$ 95,90"
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
+							"data-uid": "src/pages/pdv/PDV.tsx:85:15",
+							"data-prohibitions": "[]",
+							className: "w-full h-12 text-lg bg-[#024756] hover:bg-[#024756]/90",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CreditCard, {
+								"data-uid": "src/pages/pdv/PDV.tsx:86:17",
+								"data-prohibitions": "[editContent]",
+								className: "mr-2 h-5 w-5"
+							}), "Finalizar Venda"]
+						})]
+					})]
+				})]
+			})]
+		})]
+	});
+}
+//#endregion
+//#region src/pages/pdv/Movimentacao.tsx
+var MOCK_MOVIMENTACAO = [
+	{
+		id: 1,
+		data: "18/03/2026 08:30",
+		tipo: "Abertura",
+		descricao: "Abertura de Caixa (Operador: João)",
+		valor: 150,
+		natureza: "entrada"
+	},
+	{
+		id: 2,
+		data: "18/03/2026 09:15",
+		tipo: "Venda",
+		descricao: "Venda #00124 (Dinheiro)",
+		valor: 45.9,
+		natureza: "entrada"
+	},
+	{
+		id: 3,
+		data: "18/03/2026 11:00",
+		tipo: "Sangria",
+		descricao: "Retirada para pagamento fornecedor",
+		valor: 50,
+		natureza: "saida"
+	},
+	{
+		id: 4,
+		data: "18/03/2026 14:20",
+		tipo: "Venda",
+		descricao: "Venda #00125 (PIX)",
+		valor: 120.5,
+		natureza: "entrada"
+	}
+];
+function Movimentacao() {
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		"data-uid": "src/pages/pdv/Movimentacao.tsx:51:5",
+		"data-prohibitions": "[editContent]",
+		className: "space-y-6",
+		children: [
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				"data-uid": "src/pages/pdv/Movimentacao.tsx:52:7",
+				"data-prohibitions": "[]",
+				className: "flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					"data-uid": "src/pages/pdv/Movimentacao.tsx:53:9",
+					"data-prohibitions": "[]",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
+						"data-uid": "src/pages/pdv/Movimentacao.tsx:54:11",
+						"data-prohibitions": "[]",
+						className: "text-2xl font-bold tracking-tight text-[#024756]",
+						children: "Movimentação de Caixa"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						"data-uid": "src/pages/pdv/Movimentacao.tsx:57:11",
+						"data-prohibitions": "[]",
+						className: "text-muted-foreground",
+						children: "Acompanhe entradas, saídas, sangrias e suprimentos."
+					})]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					"data-uid": "src/pages/pdv/Movimentacao.tsx:61:9",
+					"data-prohibitions": "[]",
+					className: "flex gap-2",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
+						"data-uid": "src/pages/pdv/Movimentacao.tsx:62:11",
+						"data-prohibitions": "[]",
+						variant: "outline",
+						className: "border-[#024756] text-[#024756]",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Calendar, {
+							"data-uid": "src/pages/pdv/Movimentacao.tsx:63:13",
+							"data-prohibitions": "[editContent]",
+							className: "mr-2 h-4 w-4"
+						}), " Hoje"]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
+						"data-uid": "src/pages/pdv/Movimentacao.tsx:65:11",
+						"data-prohibitions": "[]",
+						className: "bg-[#024756] text-white hover:bg-[#024756]/90",
+						children: "Nova Movimentação"
+					})]
+				})]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				"data-uid": "src/pages/pdv/Movimentacao.tsx:71:7",
+				"data-prohibitions": "[]",
+				className: "grid grid-cols-1 md:grid-cols-3 gap-4",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Card, {
+						"data-uid": "src/pages/pdv/Movimentacao.tsx:72:9",
+						"data-prohibitions": "[]",
+						className: "border-[#e6e6e6]",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(CardContent, {
+							"data-uid": "src/pages/pdv/Movimentacao.tsx:73:11",
+							"data-prohibitions": "[]",
+							className: "p-6",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								"data-uid": "src/pages/pdv/Movimentacao.tsx:74:13",
+								"data-prohibitions": "[]",
+								className: "text-sm font-medium text-muted-foreground mb-1",
+								children: "Saldo Inicial"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								"data-uid": "src/pages/pdv/Movimentacao.tsx:75:13",
+								"data-prohibitions": "[]",
+								className: "text-2xl font-bold text-[#024756]",
+								children: "R$ 150,00"
+							})]
+						})
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Card, {
+						"data-uid": "src/pages/pdv/Movimentacao.tsx:78:9",
+						"data-prohibitions": "[]",
+						className: "border-[#e6e6e6]",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(CardContent, {
+							"data-uid": "src/pages/pdv/Movimentacao.tsx:79:11",
+							"data-prohibitions": "[]",
+							className: "p-6",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								"data-uid": "src/pages/pdv/Movimentacao.tsx:80:13",
+								"data-prohibitions": "[]",
+								className: "text-sm font-medium text-muted-foreground mb-1",
+								children: "Total Entradas"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								"data-uid": "src/pages/pdv/Movimentacao.tsx:81:13",
+								"data-prohibitions": "[]",
+								className: "text-2xl font-bold text-emerald-600",
+								children: "R$ 166,40"
+							})]
+						})
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Card, {
+						"data-uid": "src/pages/pdv/Movimentacao.tsx:84:9",
+						"data-prohibitions": "[]",
+						className: "border-[#e6e6e6]",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(CardContent, {
+							"data-uid": "src/pages/pdv/Movimentacao.tsx:85:11",
+							"data-prohibitions": "[]",
+							className: "p-6",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								"data-uid": "src/pages/pdv/Movimentacao.tsx:86:13",
+								"data-prohibitions": "[]",
+								className: "text-sm font-medium text-muted-foreground mb-1",
+								children: "Saldo Atual"
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								"data-uid": "src/pages/pdv/Movimentacao.tsx:87:13",
+								"data-prohibitions": "[]",
+								className: "text-2xl font-bold text-[#024756]",
+								children: "R$ 266,40"
+							})]
+						})
+					})
+				]
+			}),
+			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Card, {
+				"data-uid": "src/pages/pdv/Movimentacao.tsx:92:7",
+				"data-prohibitions": "[editContent]",
+				className: "border-[#e6e6e6]",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CardContent, {
+					"data-uid": "src/pages/pdv/Movimentacao.tsx:93:9",
+					"data-prohibitions": "[editContent]",
+					className: "p-0",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Table, {
+						"data-uid": "src/pages/pdv/Movimentacao.tsx:94:11",
+						"data-prohibitions": "[editContent]",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHeader, {
+							"data-uid": "src/pages/pdv/Movimentacao.tsx:95:13",
+							"data-prohibitions": "[]",
+							className: "bg-[#fdfdfd]",
+							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableRow, {
+								"data-uid": "src/pages/pdv/Movimentacao.tsx:96:15",
+								"data-prohibitions": "[]",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
+										"data-uid": "src/pages/pdv/Movimentacao.tsx:97:17",
+										"data-prohibitions": "[]",
+										children: "Data / Hora"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
+										"data-uid": "src/pages/pdv/Movimentacao.tsx:98:17",
+										"data-prohibitions": "[]",
+										children: "Tipo"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
+										"data-uid": "src/pages/pdv/Movimentacao.tsx:99:17",
+										"data-prohibitions": "[]",
+										children: "Descrição"
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
+										"data-uid": "src/pages/pdv/Movimentacao.tsx:100:17",
+										"data-prohibitions": "[]",
+										className: "text-right",
+										children: "Valor"
+									})
+								]
+							})
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableBody, {
+							"data-uid": "src/pages/pdv/Movimentacao.tsx:103:13",
+							"data-prohibitions": "[editContent]",
+							children: MOCK_MOVIMENTACAO.map((mov) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableRow, {
+								"data-uid": "src/pages/pdv/Movimentacao.tsx:105:17",
+								"data-prohibitions": "[editContent]",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
+										"data-uid": "src/pages/pdv/Movimentacao.tsx:106:19",
+										"data-prohibitions": "[editContent]",
+										className: "text-muted-foreground whitespace-nowrap",
+										children: mov.data
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
+										"data-uid": "src/pages/pdv/Movimentacao.tsx:109:19",
+										"data-prohibitions": "[editContent]",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Badge, {
+											"data-uid": "src/pages/pdv/Movimentacao.tsx:110:21",
+											"data-prohibitions": "[editContent]",
+											variant: "outline",
+											className: "font-normal",
+											children: mov.tipo
+										})
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
+										"data-uid": "src/pages/pdv/Movimentacao.tsx:114:19",
+										"data-prohibitions": "[editContent]",
+										className: "font-medium",
+										children: mov.descricao
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
+										"data-uid": "src/pages/pdv/Movimentacao.tsx:115:19",
+										"data-prohibitions": "[editContent]",
+										className: "text-right flex justify-end items-center gap-2 font-medium",
+										children: mov.natureza === "entrada" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleArrowUp, {
+											"data-uid": "src/pages/pdv/Movimentacao.tsx:118:25",
+											"data-prohibitions": "[editContent]",
+											className: "w-4 h-4 text-emerald-500"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											"data-uid": "src/pages/pdv/Movimentacao.tsx:119:25",
+											"data-prohibitions": "[editContent]",
+											className: "text-emerald-600",
+											children: ["R$ ", mov.valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })]
+										})] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleArrowDown, {
+											"data-uid": "src/pages/pdv/Movimentacao.tsx:125:25",
+											"data-prohibitions": "[editContent]",
+											className: "w-4 h-4 text-rose-500"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											"data-uid": "src/pages/pdv/Movimentacao.tsx:126:25",
+											"data-prohibitions": "[editContent]",
+											className: "text-rose-600",
+											children: ["- R$ ", mov.valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })]
+										})] })
+									})
+								]
+							}, mov.id))
+						})]
+					})
+				})
+			})
+		]
+	});
+}
+//#endregion
+//#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+react-context@1.1.3_@types+react@19.2.14_react@19.2.4/node_modules/@radix-ui/react-context/dist/index.mjs
+function createContextScope(scopeName, createContextScopeDeps = []) {
+	let defaultContexts = [];
+	function createContext3(rootComponentName, defaultContext) {
+		const BaseContext = import_react.createContext(defaultContext);
+		BaseContext.displayName = rootComponentName + "Context";
+		const index = defaultContexts.length;
+		defaultContexts = [...defaultContexts, defaultContext];
+		const Provider = (props) => {
+			const { scope, children, ...context } = props;
+			const Context = scope?.[scopeName]?.[index] || BaseContext;
+			const value = import_react.useMemo(() => context, Object.values(context));
+			return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Context.Provider, {
+				value,
+				children
+			});
+		};
+		Provider.displayName = rootComponentName + "Provider";
+		function useContext2(consumerName, scope) {
+			const Context = scope?.[scopeName]?.[index] || BaseContext;
+			const context = import_react.useContext(Context);
+			if (context) return context;
+			if (defaultContext !== void 0) return defaultContext;
+			throw new Error(`\`${consumerName}\` must be used within \`${rootComponentName}\``);
+		}
+		return [Provider, useContext2];
+	}
+	const createScope = () => {
+		const scopeContexts = defaultContexts.map((defaultContext) => {
+			return import_react.createContext(defaultContext);
+		});
+		return function useScope(scope) {
+			const contexts = scope?.[scopeName] || scopeContexts;
+			return import_react.useMemo(() => ({ [`__scope${scopeName}`]: {
+				...scope,
+				[scopeName]: contexts
+			} }), [scope, contexts]);
+		};
+	};
+	createScope.scopeName = scopeName;
+	return [createContext3, composeContextScopes(createScope, ...createContextScopeDeps)];
+}
+function composeContextScopes(...scopes) {
+	const baseScope = scopes[0];
+	if (scopes.length === 1) return baseScope;
+	const createScope = () => {
+		const scopeHooks = scopes.map((createScope2) => ({
+			useScope: createScope2(),
+			scopeName: createScope2.scopeName
+		}));
+		return function useComposedScopes(overrideScopes) {
+			const nextScopes = scopeHooks.reduce((nextScopes2, { useScope, scopeName }) => {
+				const currentScope = useScope(overrideScopes)[`__scope${scopeName}`];
+				return {
+					...nextScopes2,
+					...currentScope
+				};
+			}, {});
+			return import_react.useMemo(() => ({ [`__scope${baseScope.scopeName}`]: nextScopes }), [nextScopes]);
+		};
+	};
+	createScope.scopeName = baseScope.scopeName;
+	return createScope;
+}
+//#endregion
+//#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/use-sync-external-store@1.6.0_react@19.2.4/node_modules/use-sync-external-store/cjs/use-sync-external-store-shim.development.js
+/**
+* @license React
+* use-sync-external-store-shim.development.js
+*
+* Copyright (c) Meta Platforms, Inc. and affiliates.
+*
+* This source code is licensed under the MIT license found in the
+* LICENSE file in the root directory of this source tree.
+*/
+var require_use_sync_external_store_shim_development = /* @__PURE__ */ __commonJSMin(((exports) => {
+	(function() {
+		function is(x, y) {
+			return x === y && (0 !== x || 1 / x === 1 / y) || x !== x && y !== y;
+		}
+		function useSyncExternalStore$2(subscribe, getSnapshot) {
+			didWarnOld18Alpha || void 0 === React.startTransition || (didWarnOld18Alpha = !0, console.error("You are using an outdated, pre-release alpha of React 18 that does not support useSyncExternalStore. The use-sync-external-store shim will not work correctly. Upgrade to a newer pre-release."));
+			var value = getSnapshot();
+			if (!didWarnUncachedGetSnapshot) {
+				var cachedValue = getSnapshot();
+				objectIs(value, cachedValue) || (console.error("The result of getSnapshot should be cached to avoid an infinite loop"), didWarnUncachedGetSnapshot = !0);
+			}
+			cachedValue = useState({ inst: {
+				value,
+				getSnapshot
+			} });
+			var inst = cachedValue[0].inst, forceUpdate = cachedValue[1];
+			useLayoutEffect(function() {
+				inst.value = value;
+				inst.getSnapshot = getSnapshot;
+				checkIfSnapshotChanged(inst) && forceUpdate({ inst });
+			}, [
+				subscribe,
+				value,
+				getSnapshot
+			]);
+			useEffect(function() {
+				checkIfSnapshotChanged(inst) && forceUpdate({ inst });
+				return subscribe(function() {
+					checkIfSnapshotChanged(inst) && forceUpdate({ inst });
+				});
+			}, [subscribe]);
+			useDebugValue(value);
+			return value;
+		}
+		function checkIfSnapshotChanged(inst) {
+			var latestGetSnapshot = inst.getSnapshot;
+			inst = inst.value;
+			try {
+				var nextValue = latestGetSnapshot();
+				return !objectIs(inst, nextValue);
+			} catch (error) {
+				return !0;
+			}
+		}
+		function useSyncExternalStore$1(subscribe, getSnapshot) {
+			return getSnapshot();
+		}
+		"undefined" !== typeof __REACT_DEVTOOLS_GLOBAL_HOOK__ && "function" === typeof __REACT_DEVTOOLS_GLOBAL_HOOK__.registerInternalModuleStart && __REACT_DEVTOOLS_GLOBAL_HOOK__.registerInternalModuleStart(Error());
+		var React = require_react(), objectIs = "function" === typeof Object.is ? Object.is : is, useState = React.useState, useEffect = React.useEffect, useLayoutEffect = React.useLayoutEffect, useDebugValue = React.useDebugValue, didWarnOld18Alpha = !1, didWarnUncachedGetSnapshot = !1, shim = "undefined" === typeof window || "undefined" === typeof window.document || "undefined" === typeof window.document.createElement ? useSyncExternalStore$1 : useSyncExternalStore$2;
+		exports.useSyncExternalStore = void 0 !== React.useSyncExternalStore ? React.useSyncExternalStore : shim;
+		"undefined" !== typeof __REACT_DEVTOOLS_GLOBAL_HOOK__ && "function" === typeof __REACT_DEVTOOLS_GLOBAL_HOOK__.registerInternalModuleStop && __REACT_DEVTOOLS_GLOBAL_HOOK__.registerInternalModuleStop(Error());
+	})();
+}));
+//#endregion
+//#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+react-use-is-hydrated@0.1.0_@types+react@19.2.14_react@19.2.4/node_modules/@radix-ui/react-use-is-hydrated/dist/index.mjs
+var import_shim = (/* @__PURE__ */ __commonJSMin(((exports, module) => {
+	module.exports = require_use_sync_external_store_shim_development();
+})))();
+function useIsHydrated() {
+	return (0, import_shim.useSyncExternalStore)(subscribe, () => true, () => false);
+}
+function subscribe() {
+	return () => {};
+}
+//#endregion
+//#region ../../cache/modules/erp-financeiro-completo-0d7ff/node_modules/.pnpm/@radix-ui+react-avatar@1.1.11_@types+react-dom@19.2.3_@types+react@19.2.14__@types+reac_5e99ccf265cbb36ef8e7150da8f5489e/node_modules/@radix-ui/react-avatar/dist/index.mjs
+var AVATAR_NAME = "Avatar";
+var [createAvatarContext, createAvatarScope] = createContextScope(AVATAR_NAME);
+var [AvatarProvider, useAvatarContext] = createAvatarContext(AVATAR_NAME);
+var Avatar$1 = import_react.forwardRef((props, forwardedRef) => {
+	const { __scopeAvatar, ...avatarProps } = props;
+	const [imageLoadingStatus, setImageLoadingStatus] = import_react.useState("idle");
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AvatarProvider, {
+		scope: __scopeAvatar,
+		imageLoadingStatus,
+		onImageLoadingStatusChange: setImageLoadingStatus,
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Primitive.span, {
+			...avatarProps,
+			ref: forwardedRef
+		})
+	});
+});
+Avatar$1.displayName = AVATAR_NAME;
+var IMAGE_NAME = "AvatarImage";
+var AvatarImage$1 = import_react.forwardRef((props, forwardedRef) => {
+	const { __scopeAvatar, src, onLoadingStatusChange = () => {}, ...imageProps } = props;
+	const context = useAvatarContext(IMAGE_NAME, __scopeAvatar);
+	const imageLoadingStatus = useImageLoadingStatus(src, imageProps);
+	const handleLoadingStatusChange = useCallbackRef$1((status) => {
+		onLoadingStatusChange(status);
+		context.onImageLoadingStatusChange(status);
+	});
+	useLayoutEffect2(() => {
+		if (imageLoadingStatus !== "idle") handleLoadingStatusChange(imageLoadingStatus);
+	}, [imageLoadingStatus, handleLoadingStatusChange]);
+	return imageLoadingStatus === "loaded" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Primitive.img, {
+		...imageProps,
+		ref: forwardedRef,
+		src
+	}) : null;
+});
+AvatarImage$1.displayName = IMAGE_NAME;
+var FALLBACK_NAME = "AvatarFallback";
+var AvatarFallback$1 = import_react.forwardRef((props, forwardedRef) => {
+	const { __scopeAvatar, delayMs, ...fallbackProps } = props;
+	const context = useAvatarContext(FALLBACK_NAME, __scopeAvatar);
+	const [canRender, setCanRender] = import_react.useState(delayMs === void 0);
+	import_react.useEffect(() => {
+		if (delayMs !== void 0) {
+			const timerId = window.setTimeout(() => setCanRender(true), delayMs);
+			return () => window.clearTimeout(timerId);
+		}
+	}, [delayMs]);
+	return canRender && context.imageLoadingStatus !== "loaded" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Primitive.span, {
+		...fallbackProps,
+		ref: forwardedRef
+	}) : null;
+});
+AvatarFallback$1.displayName = FALLBACK_NAME;
+function resolveLoadingStatus(image, src) {
+	if (!image) return "idle";
+	if (!src) return "error";
+	if (image.src !== src) image.src = src;
+	return image.complete && image.naturalWidth > 0 ? "loaded" : "loading";
+}
+function useImageLoadingStatus(src, { referrerPolicy, crossOrigin }) {
+	const isHydrated = useIsHydrated();
+	const imageRef = import_react.useRef(null);
+	const image = (() => {
+		if (!isHydrated) return null;
+		if (!imageRef.current) imageRef.current = new window.Image();
+		return imageRef.current;
+	})();
+	const [loadingStatus, setLoadingStatus] = import_react.useState(() => resolveLoadingStatus(image, src));
+	useLayoutEffect2(() => {
+		setLoadingStatus(resolveLoadingStatus(image, src));
+	}, [image, src]);
+	useLayoutEffect2(() => {
+		const updateStatus = (status) => () => {
+			setLoadingStatus(status);
+		};
+		if (!image) return;
+		const handleLoad = updateStatus("loaded");
+		const handleError = updateStatus("error");
+		image.addEventListener("load", handleLoad);
+		image.addEventListener("error", handleError);
+		if (referrerPolicy) image.referrerPolicy = referrerPolicy;
+		if (typeof crossOrigin === "string") image.crossOrigin = crossOrigin;
+		return () => {
+			image.removeEventListener("load", handleLoad);
+			image.removeEventListener("error", handleError);
+		};
+	}, [
+		image,
+		crossOrigin,
+		referrerPolicy
+	]);
+	return loadingStatus;
+}
+var Root = Avatar$1;
+var Image = AvatarImage$1;
+var Fallback = AvatarFallback$1;
+//#endregion
+//#region src/components/ui/avatar.tsx
+var Avatar = import_react.forwardRef(({ className, ...props }, ref) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Root, {
+	"data-uid": "src/components/ui/avatar.tsx:11:3",
+	"data-prohibitions": "[editContent]",
+	ref,
+	className: cn$1("relative flex h-10 w-10 shrink-0 overflow-hidden rounded-full", className),
+	...props
+}));
+Avatar.displayName = Root.displayName;
+var AvatarImage = import_react.forwardRef(({ className, ...props }, ref) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Image, {
+	"data-uid": "src/components/ui/avatar.tsx:23:3",
+	"data-prohibitions": "[editContent]",
+	ref,
+	className: cn$1("aspect-square h-full w-full", className),
+	...props
+}));
+AvatarImage.displayName = Image.displayName;
+var AvatarFallback = import_react.forwardRef(({ className, ...props }, ref) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Fallback, {
+	"data-uid": "src/components/ui/avatar.tsx:35:3",
+	"data-prohibitions": "[editContent]",
+	ref,
+	className: cn$1("flex h-full w-full items-center justify-center rounded-full bg-muted", className),
+	...props
+}));
+AvatarFallback.displayName = Fallback.displayName;
+//#endregion
+//#region src/pages/pdv/VendasVendedor.tsx
+var MOCK_VENDAS = [
+	{
+		id: 1,
+		nome: "João Silva",
+		qtd: 45,
+		total: 4520.5,
+		comissao: 226.02,
+		status: "Ativo"
+	},
+	{
+		id: 2,
+		nome: "Maria Santos",
+		qtd: 38,
+		total: 3890,
+		comissao: 194.5,
+		status: "Ativo"
+	},
+	{
+		id: 3,
+		nome: "Pedro Costa",
+		qtd: 12,
+		total: 1150,
+		comissao: 57.5,
+		status: "Férias"
+	}
+];
+function VendasVendedor() {
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		"data-uid": "src/pages/pdv/VendasVendedor.tsx:23:5",
+		"data-prohibitions": "[editContent]",
+		className: "space-y-6",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			"data-uid": "src/pages/pdv/VendasVendedor.tsx:24:7",
+			"data-prohibitions": "[]",
+			className: "flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				"data-uid": "src/pages/pdv/VendasVendedor.tsx:25:9",
+				"data-prohibitions": "[]",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
+					"data-uid": "src/pages/pdv/VendasVendedor.tsx:26:11",
+					"data-prohibitions": "[]",
+					className: "text-2xl font-bold tracking-tight text-[#024756]",
+					children: "Vendas por Vendedor"
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+					"data-uid": "src/pages/pdv/VendasVendedor.tsx:27:11",
+					"data-prohibitions": "[]",
+					className: "text-muted-foreground",
+					children: "Acompanhe o desempenho da equipe e comissões do período."
+				})]
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Button, {
+				"data-uid": "src/pages/pdv/VendasVendedor.tsx:31:9",
+				"data-prohibitions": "[]",
+				className: "bg-[#024756] text-white hover:bg-[#024756]/90",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ChartNoAxesColumnIncreasing, {
+					"data-uid": "src/pages/pdv/VendasVendedor.tsx:32:11",
+					"data-prohibitions": "[editContent]",
+					className: "mr-2 h-4 w-4"
+				}), " Relatório Completo"]
+			})]
+		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Card, {
+			"data-uid": "src/pages/pdv/VendasVendedor.tsx:36:7",
+			"data-prohibitions": "[editContent]",
+			className: "border-[#e6e6e6]",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CardHeader, {
+				"data-uid": "src/pages/pdv/VendasVendedor.tsx:37:9",
+				"data-prohibitions": "[]",
+				className: "bg-[#fdfdfd] border-b border-[#e6e6e6] py-4",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					"data-uid": "src/pages/pdv/VendasVendedor.tsx:38:11",
+					"data-prohibitions": "[]",
+					className: "relative max-w-sm",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Search, {
+						"data-uid": "src/pages/pdv/VendasVendedor.tsx:39:13",
+						"data-prohibitions": "[editContent]",
+						className: "absolute left-3 top-3 h-4 w-4 text-muted-foreground"
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+						"data-uid": "src/pages/pdv/VendasVendedor.tsx:40:13",
+						"data-prohibitions": "[editContent]",
+						placeholder: "Buscar vendedor...",
+						className: "pl-9 border-[#e6e6e6]"
+					})]
+				})
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CardContent, {
+				"data-uid": "src/pages/pdv/VendasVendedor.tsx:43:9",
+				"data-prohibitions": "[editContent]",
+				className: "p-0",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Table, {
+					"data-uid": "src/pages/pdv/VendasVendedor.tsx:44:11",
+					"data-prohibitions": "[editContent]",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHeader, {
+						"data-uid": "src/pages/pdv/VendasVendedor.tsx:45:13",
+						"data-prohibitions": "[]",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableRow, {
+							"data-uid": "src/pages/pdv/VendasVendedor.tsx:46:15",
+							"data-prohibitions": "[]",
+							className: "hover:bg-transparent",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
+									"data-uid": "src/pages/pdv/VendasVendedor.tsx:47:17",
+									"data-prohibitions": "[]",
+									children: "Vendedor"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
+									"data-uid": "src/pages/pdv/VendasVendedor.tsx:48:17",
+									"data-prohibitions": "[]",
+									className: "text-center",
+									children: "Qtd. Vendas"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
+									"data-uid": "src/pages/pdv/VendasVendedor.tsx:49:17",
+									"data-prohibitions": "[]",
+									className: "text-right",
+									children: "Total Vendido"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
+									"data-uid": "src/pages/pdv/VendasVendedor.tsx:50:17",
+									"data-prohibitions": "[]",
+									className: "text-right",
+									children: "Comissão Estimada"
+								})
+							]
+						})
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableBody, {
+						"data-uid": "src/pages/pdv/VendasVendedor.tsx:53:13",
+						"data-prohibitions": "[editContent]",
+						children: MOCK_VENDAS.map((vendedor) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableRow, {
+							"data-uid": "src/pages/pdv/VendasVendedor.tsx:55:17",
+							"data-prohibitions": "[editContent]",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
+									"data-uid": "src/pages/pdv/VendasVendedor.tsx:56:19",
+									"data-prohibitions": "[editContent]",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										"data-uid": "src/pages/pdv/VendasVendedor.tsx:57:21",
+										"data-prohibitions": "[editContent]",
+										className: "flex items-center gap-3",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Avatar, {
+											"data-uid": "src/pages/pdv/VendasVendedor.tsx:58:23",
+											"data-prohibitions": "[editContent]",
+											className: "h-8 w-8",
+											children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(AvatarFallback, {
+												"data-uid": "src/pages/pdv/VendasVendedor.tsx:59:25",
+												"data-prohibitions": "[editContent]",
+												className: "bg-[#e6e6e6] text-[#024756] text-xs font-semibold",
+												children: vendedor.nome.split(" ").map((n) => n[0]).join("")
+											})
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											"data-uid": "src/pages/pdv/VendasVendedor.tsx:66:23",
+											"data-prohibitions": "[editContent]",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+												"data-uid": "src/pages/pdv/VendasVendedor.tsx:67:25",
+												"data-prohibitions": "[editContent]",
+												className: "font-medium text-[#024756]",
+												children: vendedor.nome
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+												"data-uid": "src/pages/pdv/VendasVendedor.tsx:68:25",
+												"data-prohibitions": "[editContent]",
+												className: "text-xs text-muted-foreground",
+												children: vendedor.status
+											})]
+										})]
+									})
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
+									"data-uid": "src/pages/pdv/VendasVendedor.tsx:72:19",
+									"data-prohibitions": "[editContent]",
+									className: "text-center font-medium",
+									children: vendedor.qtd
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableCell, {
+									"data-uid": "src/pages/pdv/VendasVendedor.tsx:73:19",
+									"data-prohibitions": "[editContent]",
+									className: "text-right font-semibold text-[#024756]",
+									children: ["R$ ", vendedor.total.toLocaleString("pt-BR", { minimumFractionDigits: 2 })]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableCell, {
+									"data-uid": "src/pages/pdv/VendasVendedor.tsx:76:19",
+									"data-prohibitions": "[editContent]",
+									className: "text-right text-emerald-600 font-medium",
+									children: ["R$ ", vendedor.comissao.toLocaleString("pt-BR", { minimumFractionDigits: 2 })]
+								})
+							]
+						}, vendedor.id))
+					})]
+				})
+			})]
+		})]
+	});
+}
+//#endregion
+//#region src/pages/pdv/NotasFiscais.tsx
+var MOCK_NOTAS = [
+	{
+		numero: "001542",
+		serie: "1",
+		data: "18/03/2026 14:20",
+		cliente: "Consumidor Final",
+		valor: 120.5,
+		status: "Autorizada"
+	},
+	{
+		numero: "001541",
+		serie: "1",
+		data: "18/03/2026 13:10",
+		cliente: "Empresa Local LTDA",
+		valor: 850,
+		status: "Autorizada"
+	},
+	{
+		numero: "001540",
+		serie: "1",
+		data: "18/03/2026 11:45",
+		cliente: "Consumidor Final",
+		valor: 45.9,
+		status: "Cancelada"
+	}
+];
+function NotasFiscaisPDV() {
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		"data-uid": "src/pages/pdv/NotasFiscais.tsx:44:5",
+		"data-prohibitions": "[editContent]",
+		className: "space-y-6",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			"data-uid": "src/pages/pdv/NotasFiscais.tsx:45:7",
+			"data-prohibitions": "[]",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
+				"data-uid": "src/pages/pdv/NotasFiscais.tsx:46:9",
+				"data-prohibitions": "[]",
+				className: "text-2xl font-bold tracking-tight text-[#024756]",
+				children: "Notas Fiscais (NFC-e)"
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+				"data-uid": "src/pages/pdv/NotasFiscais.tsx:47:9",
+				"data-prohibitions": "[]",
+				className: "text-muted-foreground",
+				children: "Histórico de cupons fiscais emitidos no PDV."
+			})]
+		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Card, {
+			"data-uid": "src/pages/pdv/NotasFiscais.tsx:50:7",
+			"data-prohibitions": "[editContent]",
+			className: "border-[#e6e6e6]",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(CardHeader, {
+				"data-uid": "src/pages/pdv/NotasFiscais.tsx:51:9",
+				"data-prohibitions": "[]",
+				className: "bg-[#fdfdfd] border-b border-[#e6e6e6] py-4",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					"data-uid": "src/pages/pdv/NotasFiscais.tsx:52:11",
+					"data-prohibitions": "[]",
+					className: "flex flex-col sm:flex-row gap-4",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						"data-uid": "src/pages/pdv/NotasFiscais.tsx:53:13",
+						"data-prohibitions": "[]",
+						className: "relative flex-1 max-w-sm",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Search, {
+							"data-uid": "src/pages/pdv/NotasFiscais.tsx:54:15",
+							"data-prohibitions": "[editContent]",
+							className: "absolute left-3 top-3 h-4 w-4 text-muted-foreground"
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Input, {
+							"data-uid": "src/pages/pdv/NotasFiscais.tsx:55:15",
+							"data-prohibitions": "[editContent]",
+							placeholder: "Buscar por número ou cliente...",
+							className: "pl-9 border-[#e6e6e6]"
+						})]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("select", {
+						"data-uid": "src/pages/pdv/NotasFiscais.tsx:60:13",
+						"data-prohibitions": "[]",
+						className: "h-10 px-3 py-2 rounded-md border border-[#e6e6e6] bg-white text-sm",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+								"data-uid": "src/pages/pdv/NotasFiscais.tsx:61:15",
+								"data-prohibitions": "[]",
+								children: "Hoje"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+								"data-uid": "src/pages/pdv/NotasFiscais.tsx:62:15",
+								"data-prohibitions": "[]",
+								children: "Últimos 7 dias"
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", {
+								"data-uid": "src/pages/pdv/NotasFiscais.tsx:63:15",
+								"data-prohibitions": "[]",
+								children: "Este mês"
+							})
+						]
+					})]
+				})
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CardContent, {
+				"data-uid": "src/pages/pdv/NotasFiscais.tsx:67:9",
+				"data-prohibitions": "[editContent]",
+				className: "p-0",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Table, {
+					"data-uid": "src/pages/pdv/NotasFiscais.tsx:68:11",
+					"data-prohibitions": "[editContent]",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHeader, {
+						"data-uid": "src/pages/pdv/NotasFiscais.tsx:69:13",
+						"data-prohibitions": "[]",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableRow, {
+							"data-uid": "src/pages/pdv/NotasFiscais.tsx:70:15",
+							"data-prohibitions": "[]",
+							className: "hover:bg-transparent",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
+									"data-uid": "src/pages/pdv/NotasFiscais.tsx:71:17",
+									"data-prohibitions": "[]",
+									children: "Número/Série"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
+									"data-uid": "src/pages/pdv/NotasFiscais.tsx:72:17",
+									"data-prohibitions": "[]",
+									children: "Data Emissão"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
+									"data-uid": "src/pages/pdv/NotasFiscais.tsx:73:17",
+									"data-prohibitions": "[]",
+									children: "Cliente"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
+									"data-uid": "src/pages/pdv/NotasFiscais.tsx:74:17",
+									"data-prohibitions": "[]",
+									className: "text-right",
+									children: "Valor"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
+									"data-uid": "src/pages/pdv/NotasFiscais.tsx:75:17",
+									"data-prohibitions": "[]",
+									children: "Status"
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableHead, {
+									"data-uid": "src/pages/pdv/NotasFiscais.tsx:76:17",
+									"data-prohibitions": "[]",
+									className: "text-right",
+									children: "Ações"
+								})
+							]
+						})
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableBody, {
+						"data-uid": "src/pages/pdv/NotasFiscais.tsx:79:13",
+						"data-prohibitions": "[editContent]",
+						children: MOCK_NOTAS.map((nota, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableRow, {
+							"data-uid": "src/pages/pdv/NotasFiscais.tsx:81:17",
+							"data-prohibitions": "[editContent]",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableCell, {
+									"data-uid": "src/pages/pdv/NotasFiscais.tsx:82:19",
+									"data-prohibitions": "[editContent]",
+									className: "font-mono font-medium text-[#024756]",
+									children: [
+										nota.numero,
+										" / ",
+										nota.serie
+									]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
+									"data-uid": "src/pages/pdv/NotasFiscais.tsx:85:19",
+									"data-prohibitions": "[editContent]",
+									className: "text-muted-foreground",
+									children: nota.data
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
+									"data-uid": "src/pages/pdv/NotasFiscais.tsx:86:19",
+									"data-prohibitions": "[editContent]",
+									children: nota.cliente
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableCell, {
+									"data-uid": "src/pages/pdv/NotasFiscais.tsx:87:19",
+									"data-prohibitions": "[editContent]",
+									className: "text-right font-medium",
+									children: ["R$ ", nota.valor.toLocaleString("pt-BR", { minimumFractionDigits: 2 })]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)(TableCell, {
+									"data-uid": "src/pages/pdv/NotasFiscais.tsx:90:19",
+									"data-prohibitions": "[editContent]",
+									children: nota.status === "Autorizada" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Badge, {
+										"data-uid": "src/pages/pdv/NotasFiscais.tsx:92:23",
+										"data-prohibitions": "[]",
+										className: "bg-emerald-100 text-emerald-800 hover:bg-emerald-100 border-emerald-200",
+										children: "Autorizada"
+									}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Badge, {
+										"data-uid": "src/pages/pdv/NotasFiscais.tsx:96:23",
+										"data-prohibitions": "[]",
+										variant: "destructive",
+										className: "bg-rose-100 text-rose-800 hover:bg-rose-100 border-rose-200",
+										children: "Cancelada"
+									})
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TableCell, {
+									"data-uid": "src/pages/pdv/NotasFiscais.tsx:104:19",
+									"data-prohibitions": "[]",
+									className: "text-right space-x-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
+										"data-uid": "src/pages/pdv/NotasFiscais.tsx:105:21",
+										"data-prohibitions": "[]",
+										variant: "ghost",
+										size: "icon",
+										title: "Baixar XML",
+										className: "text-[#024756]",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Download, {
+											"data-uid": "src/pages/pdv/NotasFiscais.tsx:111:23",
+											"data-prohibitions": "[editContent]",
+											className: "h-4 w-4"
+										})
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Button, {
+										"data-uid": "src/pages/pdv/NotasFiscais.tsx:113:21",
+										"data-prohibitions": "[]",
+										variant: "ghost",
+										size: "icon",
+										title: "Imprimir Cupom",
+										className: "text-[#024756]",
+										children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Printer, {
+											"data-uid": "src/pages/pdv/NotasFiscais.tsx:119:23",
+											"data-prohibitions": "[editContent]",
+											className: "h-4 w-4"
+										})
+									})]
+								})
+							]
+						}, i))
+					})]
+				})
+			})]
+		})]
+	});
+}
+//#endregion
 //#region src/pages/NotFound.tsx
 var NotFound = () => {
 	const location = useLocation();
@@ -57532,119 +59622,155 @@ var NotFound = () => {
 //#endregion
 //#region src/App.tsx
 var App = () => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BrowserRouter, {
-	"data-uid": "src/App.tsx:18:3",
+	"data-uid": "src/App.tsx:22:3",
 	"data-prohibitions": "[]",
 	children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(TooltipProvider, {
-		"data-uid": "src/App.tsx:19:5",
+		"data-uid": "src/App.tsx:23:5",
 		"data-prohibitions": "[]",
 		children: [
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Toaster$2, {
-				"data-uid": "src/App.tsx:20:7",
+				"data-uid": "src/App.tsx:24:7",
 				"data-prohibitions": "[editContent]"
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Toaster, {
-				"data-uid": "src/App.tsx:21:7",
+				"data-uid": "src/App.tsx:25:7",
 				"data-prohibitions": "[editContent]"
 			}),
 			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Routes, {
-				"data-uid": "src/App.tsx:22:7",
+				"data-uid": "src/App.tsx:26:7",
 				"data-prohibitions": "[]",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Route, {
-					"data-uid": "src/App.tsx:23:9",
+					"data-uid": "src/App.tsx:27:9",
 					"data-prohibitions": "[]",
 					element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Layout, {
-						"data-uid": "src/App.tsx:23:25",
+						"data-uid": "src/App.tsx:27:25",
 						"data-prohibitions": "[editContent]"
 					}),
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
-							"data-uid": "src/App.tsx:24:11",
+							"data-uid": "src/App.tsx:28:11",
 							"data-prohibitions": "[editContent]",
 							path: "/",
 							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Index, {
-								"data-uid": "src/App.tsx:24:36",
-								"data-prohibitions": "[editContent]"
-							})
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
-							"data-uid": "src/App.tsx:25:11",
-							"data-prohibitions": "[editContent]",
-							path: "/financeiro/pagar",
-							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ContasPagar, {
-								"data-uid": "src/App.tsx:25:52",
-								"data-prohibitions": "[editContent]"
-							})
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
-							"data-uid": "src/App.tsx:26:11",
-							"data-prohibitions": "[editContent]",
-							path: "/financeiro/receber",
-							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ContasReceber, {
-								"data-uid": "src/App.tsx:26:54",
-								"data-prohibitions": "[editContent]"
-							})
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
-							"data-uid": "src/App.tsx:27:11",
-							"data-prohibitions": "[editContent]",
-							path: "/financeiro/fluxo",
-							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(FluxoCaixa, {
-								"data-uid": "src/App.tsx:27:52",
-								"data-prohibitions": "[editContent]"
-							})
-						}),
-						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
-							"data-uid": "src/App.tsx:28:11",
-							"data-prohibitions": "[editContent]",
-							path: "/notas/nfe",
-							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(EmitirNFe, {
-								"data-uid": "src/App.tsx:28:45",
+								"data-uid": "src/App.tsx:28:36",
 								"data-prohibitions": "[editContent]"
 							})
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
 							"data-uid": "src/App.tsx:29:11",
 							"data-prohibitions": "[editContent]",
-							path: "/notas/nfse",
-							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(EmitirNFSe, {
-								"data-uid": "src/App.tsx:29:46",
+							path: "/financeiro/pagar",
+							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ContasPagar, {
+								"data-uid": "src/App.tsx:29:52",
 								"data-prohibitions": "[editContent]"
 							})
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
 							"data-uid": "src/App.tsx:30:11",
 							"data-prohibitions": "[editContent]",
-							path: "/notas/historico",
-							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HistoricoNotas, {
-								"data-uid": "src/App.tsx:30:51",
+							path: "/financeiro/receber",
+							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ContasReceber, {
+								"data-uid": "src/App.tsx:30:54",
 								"data-prohibitions": "[editContent]"
 							})
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
 							"data-uid": "src/App.tsx:31:11",
 							"data-prohibitions": "[editContent]",
-							path: "/cadastros/clientes",
-							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Clientes, {
-								"data-uid": "src/App.tsx:31:54",
+							path: "/financeiro/fluxo",
+							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(FluxoCaixa, {
+								"data-uid": "src/App.tsx:31:52",
 								"data-prohibitions": "[editContent]"
 							})
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
 							"data-uid": "src/App.tsx:32:11",
 							"data-prohibitions": "[editContent]",
+							path: "/notas/nfe",
+							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(EmitirNFe, {
+								"data-uid": "src/App.tsx:32:45",
+								"data-prohibitions": "[editContent]"
+							})
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
+							"data-uid": "src/App.tsx:33:11",
+							"data-prohibitions": "[editContent]",
+							path: "/notas/nfse",
+							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(EmitirNFSe, {
+								"data-uid": "src/App.tsx:33:46",
+								"data-prohibitions": "[editContent]"
+							})
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
+							"data-uid": "src/App.tsx:34:11",
+							"data-prohibitions": "[editContent]",
+							path: "/notas/historico",
+							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(HistoricoNotas, {
+								"data-uid": "src/App.tsx:34:51",
+								"data-prohibitions": "[editContent]"
+							})
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
+							"data-uid": "src/App.tsx:35:11",
+							"data-prohibitions": "[editContent]",
+							path: "/cadastros/clientes",
+							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Clientes, {
+								"data-uid": "src/App.tsx:35:54",
+								"data-prohibitions": "[editContent]"
+							})
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
+							"data-uid": "src/App.tsx:36:11",
+							"data-prohibitions": "[editContent]",
 							path: "/cadastros/produtos",
 							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Produtos, {
-								"data-uid": "src/App.tsx:32:54",
+								"data-uid": "src/App.tsx:36:54",
+								"data-prohibitions": "[editContent]"
+							})
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
+							"data-uid": "src/App.tsx:37:11",
+							"data-prohibitions": "[editContent]",
+							path: "/pdv",
+							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(PDV, {
+								"data-uid": "src/App.tsx:37:39",
+								"data-prohibitions": "[editContent]"
+							})
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
+							"data-uid": "src/App.tsx:38:11",
+							"data-prohibitions": "[editContent]",
+							path: "/pdv/movimentacao",
+							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Movimentacao, {
+								"data-uid": "src/App.tsx:38:52",
+								"data-prohibitions": "[editContent]"
+							})
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
+							"data-uid": "src/App.tsx:39:11",
+							"data-prohibitions": "[editContent]",
+							path: "/pdv/vendas-vendedor",
+							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(VendasVendedor, {
+								"data-uid": "src/App.tsx:39:55",
+								"data-prohibitions": "[editContent]"
+							})
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
+							"data-uid": "src/App.tsx:40:11",
+							"data-prohibitions": "[editContent]",
+							path: "/pdv/notas-fiscais",
+							element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(NotasFiscaisPDV, {
+								"data-uid": "src/App.tsx:40:53",
 								"data-prohibitions": "[editContent]"
 							})
 						})
 					]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Route, {
-					"data-uid": "src/App.tsx:34:9",
+					"data-uid": "src/App.tsx:42:9",
 					"data-prohibitions": "[editContent]",
 					path: "*",
 					element: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(NotFound, {
-						"data-uid": "src/App.tsx:34:34",
+						"data-uid": "src/App.tsx:42:34",
 						"data-prohibitions": "[editContent]"
 					})
 				})]
@@ -57660,4 +59786,4 @@ var App = () => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BrowserRouter, {
 }));
 //#endregion
 
-//# sourceMappingURL=index-3NvfpUFw.js.map
+//# sourceMappingURL=index-Duqo0Mvq.js.map

@@ -12,6 +12,10 @@ import EmitirNFSe from './pages/notas/EmitirNFSe'
 import HistoricoNotas from './pages/notas/HistoricoNotas'
 import Clientes from './pages/cadastros/Clientes'
 import Produtos from './pages/cadastros/Produtos'
+import PDV from './pages/pdv/PDV'
+import Movimentacao from './pages/pdv/Movimentacao'
+import VendasVendedor from './pages/pdv/VendasVendedor'
+import NotasFiscaisPDV from './pages/pdv/NotasFiscais'
 import NotFound from './pages/NotFound'
 
 const App = () => (
@@ -30,6 +34,10 @@ const App = () => (
           <Route path="/notas/historico" element={<HistoricoNotas />} />
           <Route path="/cadastros/clientes" element={<Clientes />} />
           <Route path="/cadastros/produtos" element={<Produtos />} />
+          <Route path="/pdv" element={<PDV />} />
+          <Route path="/pdv/movimentacao" element={<Movimentacao />} />
+          <Route path="/pdv/vendas-vendedor" element={<VendasVendedor />} />
+          <Route path="/pdv/notas-fiscais" element={<NotasFiscaisPDV />} />
         </Route>
         <Route path="*" element={<NotFound />} />
       </Routes>

@@ -1,4 +1,5 @@
-import { Plus, ArrowUpCircle, ArrowDownCircle, Wallet, ArrowRight } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Plus, ArrowUpCircle, ArrowDownCircle, Wallet, ArrowRight, Store } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { CashFlowChart } from '@/components/dashboard/CashFlowChart'
@@ -110,14 +111,14 @@ const BankAccountsCard = () => (
 export default function Index() {
   return (
     <div className="space-y-6 animate-fade-in-up">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-6 rounded-xl border border-[#e6e6e6] shadow-sm">
+      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 bg-white p-6 rounded-xl border border-[#e6e6e6] shadow-sm">
         <div>
           <h1 className="text-2xl font-bold text-[#024756] tracking-tight">Visão Geral</h1>
           <p className="text-muted-foreground text-sm mt-1">
             Acompanhe a saúde financeira da sua empresa hoje.
           </p>
         </div>
-        <div className="flex items-center gap-3 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-3 w-full xl:w-auto">
           <Button
             variant="outline"
             className="flex-1 sm:flex-none border-[#024756] text-[#024756] hover:bg-[#024756]/5 transition-all"
@@ -125,9 +126,18 @@ export default function Index() {
             <Plus className="w-4 h-4 mr-2" />
             Nova Despesa
           </Button>
-          <Button className="flex-1 sm:flex-none bg-[#024756] text-white hover:bg-[#024756]/90 shadow-sm transition-all">
+          <Button className="flex-1 sm:flex-none bg-accent text-white hover:bg-accent/90 shadow-sm transition-all">
             <Plus className="w-4 h-4 mr-2" />
             Nova Venda
+          </Button>
+          <Button
+            asChild
+            className="flex-1 sm:flex-none bg-[#024756] text-white hover:bg-[#024756]/90 shadow-sm transition-all"
+          >
+            <Link to="/pdv">
+              <Store className="w-4 h-4 mr-2" />
+              Abrir PDV
+            </Link>
           </Button>
         </div>
       </div>

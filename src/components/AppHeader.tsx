@@ -16,7 +16,6 @@ import {
   BreadcrumbItem,
   BreadcrumbList,
   BreadcrumbPage,
-  BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb'
 
 const routeNames: Record<string, string> = {
@@ -29,6 +28,10 @@ const routeNames: Record<string, string> = {
   '/notas/historico': 'Histórico de Notas',
   '/cadastros/clientes': 'Clientes',
   '/cadastros/produtos': 'Produtos',
+  '/pdv': 'Frente de Caixa (PDV)',
+  '/pdv/movimentacao': 'Movimentação de Caixa',
+  '/pdv/vendas-vendedor': 'Vendas por Vendedor',
+  '/pdv/notas-fiscais': 'Notas Fiscais (PDV)',
 }
 
 export function AppHeader() {
@@ -36,14 +39,16 @@ export function AppHeader() {
   const currentPathName = routeNames[location.pathname] || 'Página'
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-4 border-b bg-background px-4 shadow-sm md:px-6">
+    <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-4 border-b border-[#e6e6e6] bg-background px-4 shadow-sm md:px-6">
       <SidebarTrigger className="shrink-0" />
 
       <div className="flex flex-1 items-center gap-4 md:gap-8">
         <Breadcrumb className="hidden md:flex">
           <BreadcrumbList>
             <BreadcrumbItem>
-              <BreadcrumbPage className="font-semibold text-lg">{currentPathName}</BreadcrumbPage>
+              <BreadcrumbPage className="font-semibold text-lg text-[#024756]">
+                {currentPathName}
+              </BreadcrumbPage>
             </BreadcrumbItem>
           </BreadcrumbList>
         </Breadcrumb>
@@ -54,18 +59,22 @@ export function AppHeader() {
             <Input
               type="search"
               placeholder="Buscar em todo sistema..."
-              className="w-full bg-background pl-8 sm:w-[300px] md:w-[200px] lg:w-[300px] rounded-full focus-visible:ring-accent"
+              className="w-full bg-background pl-8 sm:w-[300px] md:w-[200px] lg:w-[300px] rounded-full border-[#e6e6e6] focus-visible:ring-[#024756]"
             />
           </form>
 
-          <Button variant="ghost" size="icon" className="relative">
+          <Button variant="ghost" size="icon" className="relative text-[#024756]">
             <Bell className="h-5 w-5" />
             <span className="absolute top-2 right-2.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-background"></span>
           </Button>
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="secondary" size="icon" className="rounded-full">
+              <Button
+                variant="secondary"
+                size="icon"
+                className="rounded-full bg-[#e6e6e6]/50 text-[#024756] hover:bg-[#e6e6e6]"
+              >
                 <User className="h-5 w-5" />
                 <span className="sr-only">Toggle user menu</span>
               </Button>
@@ -76,7 +85,7 @@ export function AppHeader() {
               <DropdownMenuItem>Configurações</DropdownMenuItem>
               <DropdownMenuItem>Suporte</DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem className="text-destructive">Sair do sistema</DropdownMenuItem>
+              <DropdownMenuItem className="text-rose-500">Sair do sistema</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

@@ -860,6 +860,10 @@ body{
   margin-bottom: 0.25rem;
 }
 
+.mb-2{
+  margin-bottom: 0.5rem;
+}
+
 .mb-4{
   margin-bottom: 1rem;
 }
@@ -925,6 +929,13 @@ body{
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;
+}
+
+.line-clamp-2{
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .block{
@@ -1048,6 +1059,10 @@ body{
 
 .h-\[300px\]{
   height: 300px;
+}
+
+.h-\[calc\(100vh-8rem\)\]{
+  height: calc(100vh - 8rem);
 }
 
 .h-\[var\(--radix-navigation-menu-viewport-height\)\]{
@@ -1458,6 +1473,10 @@ body{
   align-items: stretch;
 }
 
+.justify-end{
+  justify-content: flex-end;
+}
+
 .justify-center{
   justify-content: center;
 }
@@ -1498,6 +1517,12 @@ body{
   --tw-space-x-reverse: 0;
   margin-right: calc(0.25rem * var(--tw-space-x-reverse));
   margin-left: calc(0.25rem * calc(1 - var(--tw-space-x-reverse)));
+}
+
+.space-x-2 > :not([hidden]) ~ :not([hidden]){
+  --tw-space-x-reverse: 0;
+  margin-right: calc(0.5rem * var(--tw-space-x-reverse));
+  margin-left: calc(0.5rem * calc(1 - var(--tw-space-x-reverse)));
 }
 
 .space-x-4 > :not([hidden]) ~ :not([hidden]){
@@ -1739,6 +1764,19 @@ body{
   background-color: rgb(2 71 86 / var(--tw-bg-opacity, 1));
 }
 
+.bg-\[\#e6e6e6\]{
+  --tw-bg-opacity: 1;
+  background-color: rgb(230 230 230 / var(--tw-bg-opacity, 1));
+}
+
+.bg-\[\#e6e6e6\]\/30{
+  background-color: rgb(230 230 230 / 0.3);
+}
+
+.bg-\[\#e6e6e6\]\/50{
+  background-color: rgb(230 230 230 / 0.5);
+}
+
 .bg-\[\#e9d5ff\]{
   --tw-bg-opacity: 1;
   background-color: rgb(233 213 255 / var(--tw-bg-opacity, 1));
@@ -1804,6 +1842,11 @@ body{
   background-color: hsl(var(--destructive));
 }
 
+.bg-emerald-100{
+  --tw-bg-opacity: 1;
+  background-color: rgb(209 250 229 / var(--tw-bg-opacity, 1));
+}
+
 .bg-emerald-50{
   --tw-bg-opacity: 1;
   background-color: rgb(236 253 245 / var(--tw-bg-opacity, 1));
@@ -1846,6 +1889,11 @@ body{
 
 .bg-primary{
   background-color: hsl(var(--primary));
+}
+
+.bg-rose-100{
+  --tw-bg-opacity: 1;
+  background-color: rgb(255 228 230 / var(--tw-bg-opacity, 1));
 }
 
 .bg-rose-50\/30{
@@ -2028,6 +2076,10 @@ body{
 
 .pl-8{
   padding-left: 2rem;
+}
+
+.pl-9{
+  padding-left: 2.25rem;
 }
 
 .pr-1{
@@ -2226,6 +2278,11 @@ body{
   color: rgb(5 150 105 / var(--tw-text-opacity, 1));
 }
 
+.text-emerald-800{
+  --tw-text-opacity: 1;
+  color: rgb(6 95 70 / var(--tw-text-opacity, 1));
+}
+
 .text-foreground{
   color: hsl(var(--foreground));
 }
@@ -2268,6 +2325,11 @@ body{
 .text-rose-600{
   --tw-text-opacity: 1;
   color: rgb(225 29 72 / var(--tw-text-opacity, 1));
+}
+
+.text-rose-800{
+  --tw-text-opacity: 1;
+  color: rgb(159 18 57 / var(--tw-text-opacity, 1));
 }
 
 .text-secondary-foreground{
@@ -2633,12 +2695,22 @@ body{
   border-bottom-right-radius: calc(var(--radius) - 2px);
 }
 
+.hover\:border-\[\#024756\]:hover{
+  --tw-border-opacity: 1;
+  border-color: rgb(2 71 86 / var(--tw-border-opacity, 1));
+}
+
 .hover\:bg-\[\#024756\]\/5:hover{
   background-color: rgb(2 71 86 / 0.05);
 }
 
 .hover\:bg-\[\#024756\]\/90:hover{
   background-color: rgb(2 71 86 / 0.9);
+}
+
+.hover\:bg-\[\#e6e6e6\]:hover{
+  --tw-bg-opacity: 1;
+  background-color: rgb(230 230 230 / var(--tw-bg-opacity, 1));
 }
 
 .hover\:bg-accent:hover{
@@ -2660,6 +2732,11 @@ body{
 
 .hover\:bg-destructive\/90:hover{
   background-color: hsl(var(--destructive) / 0.9);
+}
+
+.hover\:bg-emerald-100:hover{
+  --tw-bg-opacity: 1;
+  background-color: rgb(209 250 229 / var(--tw-bg-opacity, 1));
 }
 
 .hover\:bg-emerald-600:hover{
@@ -2688,6 +2765,11 @@ body{
   background-color: hsl(var(--primary) / 0.9);
 }
 
+.hover\:bg-rose-100:hover{
+  --tw-bg-opacity: 1;
+  background-color: rgb(255 228 230 / var(--tw-bg-opacity, 1));
+}
+
 .hover\:bg-secondary:hover{
   background-color: hsl(var(--secondary));
 }
@@ -2698,6 +2780,10 @@ body{
 
 .hover\:bg-sidebar-accent:hover{
   background-color: hsl(var(--sidebar-accent));
+}
+
+.hover\:bg-transparent:hover{
+  background-color: transparent;
 }
 
 .hover\:text-\[\#024756\]:hover{
@@ -2799,8 +2885,9 @@ body{
   box-shadow: var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000);
 }
 
-.focus-visible\:ring-accent:focus-visible{
-  --tw-ring-color: hsl(var(--accent));
+.focus-visible\:ring-\[\#024756\]:focus-visible{
+  --tw-ring-opacity: 1;
+  --tw-ring-color: rgb(2 71 86 / var(--tw-ring-opacity, 1));
 }
 
 .focus-visible\:ring-ring:focus-visible{
@@ -3616,10 +3703,6 @@ body{
     width: 300px;
   }
 
-  .sm\:w-auto{
-    width: auto;
-  }
-
   .sm\:max-w-\[425px\]{
     max-width: 425px;
   }
@@ -3630,6 +3713,10 @@ body{
 
   .sm\:flex-none{
     flex: none;
+  }
+
+  .sm\:grid-cols-3{
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .sm\:flex-row{
@@ -3705,6 +3792,10 @@ body{
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  .md\:grid-cols-3{
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
   .md\:grid-cols-4{
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
@@ -3761,6 +3852,10 @@ body{
 
 @media (min-width: 1024px){
 
+  .lg\:col-span-2{
+    grid-column: span 2 / span 2;
+  }
+
   .lg\:block{
     display: block;
   }
@@ -3779,6 +3874,21 @@ body{
 
   .lg\:p-8{
     padding: 2rem;
+  }
+}
+
+@media (min-width: 1280px){
+
+  .xl\:w-auto{
+    width: auto;
+  }
+
+  .xl\:flex-row{
+    flex-direction: row;
+  }
+
+  .xl\:items-center{
+    align-items: center;
   }
 }
 
