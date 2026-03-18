@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Plus, Search, Filter, TrendingUp } from 'lucide-react'
+import { Search, Filter, TrendingUp } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Table,
@@ -10,18 +10,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Input } from '@/components/ui/input'
-import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-  DialogFooter,
-} from '@/components/ui/dialog'
-import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -30,6 +19,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
+import { NovaVendaModal } from '@/components/pdv/NovaVendaModal'
 
 const MOCK_VENDAS = [
   { id: 1, nome: 'João Silva', qtd: 45, total: 4520.5, ticket: 100.45 },
@@ -39,17 +29,34 @@ const MOCK_VENDAS = [
 ]
 
 export default function VendasVendedor() {
-  const [open, setOpen] = useState(false)
+  const [vendas, setVendas] = useState(MOCK_VENDAS)
   const { toast } = useToast()
 
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault()
-    setOpen(false)
+  const handleSaveVenda = (novaVenda: any) => {
+    // In a real app, we'd assign this to the logged-in seller.
+    // Here we'll just add it to 'João Silva' to reflect the update.
+    const updatedVendas = vendas.map((v) => {
+      if (v.id === 1) {
+        return {
+          ...v,
+          qtd: v.qtd + novaVenda.qtd,
+          total: v.total + novaVenda.total,
+          ticket: (v.total + novaVenda.total) / (v.qtd + novaVenda.qtd),
+        }
+      }
+      return v
+    })
+
+    setVendas(updatedVendas)
     toast({
       title: 'Venda Lançada',
-      description: 'O registro de venda foi atribuído ao vendedor com sucesso.',
+      description: 'A venda foi registrada com sucesso.',
+      className: 'bg-emerald-50 border-emerald-200',
     })
   }
+
+  const totalGeral = vendas.reduce((acc, v) => acc + v.total, 0)
+  const totalQtd = vendas.reduce((acc, v) => acc + v.qtd, 0)
 
   return (
     <div className="space-y-6">
@@ -60,65 +67,7 @@ export default function VendasVendedor() {
             Relatório de volume e desempenho da equipe comercial.
           </p>
         </div>
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger asChild>
-            <Button className="bg-accent text-white hover:bg-accent/90">
-              <Plus className="mr-2 h-4 w-4" /> Nova Venda
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="sm:max-w-[425px]">
-            <DialogHeader>
-              <DialogTitle className="text-[#024756]">Lançamento de Venda</DialogTitle>
-              <DialogDescription>Atribua uma venda manual a um vendedor.</DialogDescription>
-            </DialogHeader>
-            <form onSubmit={handleSave} className="space-y-4 mt-4">
-              <div className="space-y-2">
-                <Label>Vendedor</Label>
-                <Select required>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Selecione o vendedor" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="1">João Silva</SelectItem>
-                    <SelectItem value="2">Maria Santos</SelectItem>
-                    <SelectItem value="3">Pedro Costa</SelectItem>
-                    <SelectItem value="4">Ana Oliveira</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label>Cliente</Label>
-                <Input placeholder="Nome ou Documento do Cliente" />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label>Valor Total (R$)</Label>
-                  <Input type="number" step="0.01" placeholder="0,00" required />
-                </div>
-                <div className="space-y-2">
-                  <Label>Status Pagamento</Label>
-                  <Select required defaultValue="confirmado">
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="confirmado">Confirmado</SelectItem>
-                      <SelectItem value="pendente">Pendente</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <DialogFooter className="pt-4">
-                <Button type="button" variant="outline" onClick={() => setOpen(false)}>
-                  Cancelar
-                </Button>
-                <Button type="submit" className="bg-accent text-white">
-                  Salvar Venda
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
+        <NovaVendaModal onSave={handleSaveVenda} />
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -130,8 +79,23 @@ export default function VendasVendedor() {
             <TrendingUp className="w-4 h-4 text-emerald-500" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-[#024756]">159</div>
-            <p className="text-xs text-muted-foreground mt-1">+12% em relação ao mês anterior</p>
+            <div className="text-2xl font-bold text-[#024756]">{totalQtd}</div>
+            <p className="text-xs text-muted-foreground mt-1">Volume acumulado no período</p>
+          </CardContent>
+        </Card>
+
+        <Card className="border-[#e6e6e6]">
+          <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              Receita Total
+            </CardTitle>
+            <TrendingUp className="w-4 h-4 text-emerald-500" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl font-bold text-[#024756]">
+              R$ {totalGeral.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">Soma de todas as vendas</p>
           </CardContent>
         </Card>
       </div>
@@ -169,7 +133,7 @@ export default function VendasVendedor() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {MOCK_VENDAS.map((vendedor) => (
+              {vendas.map((vendedor) => (
                 <TableRow key={vendedor.id}>
                   <TableCell>
                     <div className="flex items-center gap-3">

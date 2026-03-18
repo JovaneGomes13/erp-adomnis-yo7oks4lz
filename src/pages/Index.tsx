@@ -126,15 +126,20 @@ export default function Index() {
             <Plus className="w-4 h-4 mr-2" />
             Nova Despesa
           </Button>
-          <Button className="flex-1 sm:flex-none bg-accent text-white hover:bg-accent/90 shadow-sm transition-all">
-            <Plus className="w-4 h-4 mr-2" />
-            Nova Venda
+          <Button
+            asChild
+            className="flex-1 sm:flex-none bg-accent text-white hover:bg-accent/90 shadow-sm transition-all"
+          >
+            <Link to="/pdv">
+              <Plus className="w-4 h-4 mr-2" />
+              Nova Venda
+            </Link>
           </Button>
           <Button
             asChild
             className="flex-1 sm:flex-none bg-[#024756] text-white hover:bg-[#024756]/90 shadow-sm transition-all"
           >
-            <Link to="/pdv/movimentacao">
+            <Link to="/pdv">
               <Store className="w-4 h-4 mr-2" />
               Abrir PDV
             </Link>

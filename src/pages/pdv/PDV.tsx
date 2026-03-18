@@ -1,9 +1,12 @@
-import { ShoppingCart, Search, Plus, CreditCard } from 'lucide-react'
+import { ShoppingCart, Search, CreditCard } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Separator } from '@/components/ui/separator'
+import { NovaVendaModal } from '@/components/pdv/NovaVendaModal'
+import { NovaMovimentacaoModal } from '@/components/pdv/NovaMovimentacaoModal'
+import { useToast } from '@/hooks/use-toast'
 
 const MOCK_PRODUCTS = [
   { id: 1, name: 'Produto Exemplo A', price: 45.9 },
@@ -13,11 +16,31 @@ const MOCK_PRODUCTS = [
 ]
 
 export default function PDV() {
+  const { toast } = useToast()
+
+  const handleAction = (msg: string) => {
+    toast({
+      title: 'Ação Realizada',
+      description: msg,
+      className: 'bg-emerald-50 border-emerald-200',
+    })
+  }
+
   return (
     <div className="space-y-6 h-[calc(100vh-8rem)] flex flex-col">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Frente de Caixa (PDV)</h1>
-        <p className="text-muted-foreground">Terminal de vendas rápido e emissão de NFC-e.</p>
+      <div className="flex justify-between items-center">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-[#024756]">
+            Frente de Caixa (PDV)
+          </h1>
+          <p className="text-muted-foreground">Terminal de vendas rápido e emissão de NFC-e.</p>
+        </div>
+        <div className="flex gap-2">
+          <NovaMovimentacaoModal
+            onSave={() => handleAction('Movimentação salva pelo atalho do PDV.')}
+          />
+          <NovaVendaModal onSave={() => handleAction('Venda rápida salva pelo atalho do PDV.')} />
+        </div>
       </div>
 
       <div className="flex-1 grid grid-cols-1 lg:grid-cols-3 gap-6 overflow-hidden">
@@ -26,8 +49,9 @@ export default function PDV() {
             <div className="relative">
               <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Buscar produto por nome ou código de barras..."
+                placeholder="Buscar produto por nome ou código de barras (EAN)..."
                 className="pl-9 h-10 border-[#e6e6e6]"
+                autoFocus
               />
             </div>
           </CardHeader>
@@ -36,7 +60,7 @@ export default function PDV() {
               {MOCK_PRODUCTS.map((prod) => (
                 <Card
                   key={prod.id}
-                  className="cursor-pointer hover:border-[#024756] hover:shadow-md transition-all border-[#e6e6e6]"
+                  className="cursor-pointer hover:border-[#024756] hover:shadow-md transition-all border-[#e6e6e6] bg-white"
                 >
                   <CardContent className="p-4 flex flex-col items-center justify-center text-center h-32">
                     <span className="font-medium text-sm mb-2 line-clamp-2">{prod.name}</span>
@@ -82,7 +106,7 @@ export default function PDV() {
                 <span className="font-semibold text-muted-foreground">Total</span>
                 <span className="font-bold text-2xl text-[#024756]">R$ 95,90</span>
               </div>
-              <Button className="w-full h-12 text-lg bg-[#024756] hover:bg-[#024756]/90">
+              <Button className="w-full h-12 text-lg bg-[#024756] hover:bg-[#024756]/90 shadow-sm">
                 <CreditCard className="mr-2 h-5 w-5" />
                 Finalizar Venda
               </Button>

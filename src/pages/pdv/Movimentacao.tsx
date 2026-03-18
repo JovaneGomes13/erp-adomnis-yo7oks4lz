@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowDownCircle, ArrowUpCircle, Plus, Search, Filter } from 'lucide-react'
+import { ArrowDownCircle, ArrowUpCircle, Search, Filter } from 'lucide-react'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import {
   Table,
@@ -10,18 +10,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-  DialogFooter,
-} from '@/components/ui/dialog'
-import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -31,6 +20,7 @@ import {
 } from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
 import { cn } from '@/lib/utils'
+import { NovaMovimentacaoModal } from '@/components/pdv/NovaMovimentacaoModal'
 
 const MOCK_MOVIMENTACAO = [
   {
@@ -86,15 +76,15 @@ const MOCK_MOVIMENTACAO = [
 ]
 
 export default function Movimentacao() {
-  const [open, setOpen] = useState(false)
+  const [movimentos, setMovimentos] = useState(MOCK_MOVIMENTACAO)
   const { toast } = useToast()
 
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault()
-    setOpen(false)
+  const handleSaveMovimentacao = (novoMov: any) => {
+    setMovimentos([novoMov, ...movimentos])
     toast({
       title: 'Movimentação Registrada',
       description: 'Registro adicionado ao fluxo do caixa com sucesso.',
+      className: 'bg-emerald-50 border-emerald-200',
     })
   }
 
@@ -128,64 +118,7 @@ export default function Movimentacao() {
           </h1>
           <p className="text-muted-foreground">Acompanhe entradas e saídas do terminal PDV.</p>
         </div>
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger asChild>
-            <Button className="bg-[#024756] text-white hover:bg-[#024756]/90">
-              <Plus className="mr-2 h-4 w-4" /> Nova Movimentação
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="sm:max-w-[425px]">
-            <DialogHeader>
-              <DialogTitle className="text-[#024756]">Nova Movimentação</DialogTitle>
-              <DialogDescription>Registre uma entrada ou saída manual no caixa.</DialogDescription>
-            </DialogHeader>
-            <form onSubmit={handleSave} className="space-y-4 mt-4">
-              <div className="space-y-2">
-                <Label>Descrição</Label>
-                <Input placeholder="Ex: Reforço de troco" required />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label>Tipo</Label>
-                  <Select required>
-                    <SelectTrigger>
-                      <SelectValue placeholder="Selecione" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="in">Entrada</SelectItem>
-                      <SelectItem value="out">Saída</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label>Valor (R$)</Label>
-                  <Input type="number" step="0.01" placeholder="0,00" required />
-                </div>
-              </div>
-              <div className="space-y-2">
-                <Label>Categoria</Label>
-                <Select required>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Selecione" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="suprimento">Suprimento (Adição)</SelectItem>
-                    <SelectItem value="sangria">Sangria (Retirada)</SelectItem>
-                    <SelectItem value="outros">Outros</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <DialogFooter className="pt-4">
-                <Button type="button" variant="outline" onClick={() => setOpen(false)}>
-                  Cancelar
-                </Button>
-                <Button type="submit" className="bg-[#024756] text-white">
-                  Salvar Registro
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
+        <NovaMovimentacaoModal onSave={handleSaveMovimentacao} />
       </div>
 
       <Card className="border-[#e6e6e6]">
@@ -223,14 +156,14 @@ export default function Movimentacao() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {MOCK_MOVIMENTACAO.map((mov) => (
+              {movimentos.map((mov) => (
                 <TableRow key={mov.id}>
                   <TableCell className="text-muted-foreground whitespace-nowrap">
                     {mov.date}
                   </TableCell>
                   <TableCell className="font-medium">{mov.desc}</TableCell>
                   <TableCell>
-                    <Badge variant="outline" className="font-normal">
+                    <Badge variant="outline" className="font-normal border-[#e6e6e6]">
                       {mov.cat}
                     </Badge>
                   </TableCell>
