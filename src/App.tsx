@@ -1,24 +1,35 @@
-/* Main App Component - Handles routing (using react-router-dom), query client and other providers - use this file to add all routes */
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import { Toaster } from '@/components/ui/toaster'
 import { Toaster as Sonner } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import Index from './pages/Index'
-import NotFound from './pages/NotFound'
 import Layout from './components/Layout'
-
-// ONLY IMPORT AND RENDER WORKING PAGES, NEVER ADD PLACEHOLDER COMPONENTS OR PAGES IN THIS FILE
-// AVOID REMOVING ANY CONTEXT PROVIDERS FROM THIS FILE (e.g. TooltipProvider, Toaster, Sonner)
+import Index from './pages/Index'
+import ContasPagar from './pages/financeiro/ContasPagar'
+import ContasReceber from './pages/financeiro/ContasReceber'
+import FluxoCaixa from './pages/financeiro/FluxoCaixa'
+import EmitirNFe from './pages/notas/EmitirNFe'
+import EmitirNFSe from './pages/notas/EmitirNFSe'
+import HistoricoNotas from './pages/notas/HistoricoNotas'
+import Clientes from './pages/cadastros/Clientes'
+import Produtos from './pages/cadastros/Produtos'
+import NotFound from './pages/NotFound'
 
 const App = () => (
-  <BrowserRouter future={{ v7_startTransition: false, v7_relativeSplatPath: false }}>
+  <BrowserRouter>
     <TooltipProvider>
       <Toaster />
       <Sonner />
       <Routes>
         <Route element={<Layout />}>
           <Route path="/" element={<Index />} />
-          {/* ADD ALL CUSTOM ROUTES MUST BE ADDED HERE */}
+          <Route path="/financeiro/pagar" element={<ContasPagar />} />
+          <Route path="/financeiro/receber" element={<ContasReceber />} />
+          <Route path="/financeiro/fluxo" element={<FluxoCaixa />} />
+          <Route path="/notas/nfe" element={<EmitirNFe />} />
+          <Route path="/notas/nfse" element={<EmitirNFSe />} />
+          <Route path="/notas/historico" element={<HistoricoNotas />} />
+          <Route path="/cadastros/clientes" element={<Clientes />} />
+          <Route path="/cadastros/produtos" element={<Produtos />} />
         </Route>
         <Route path="*" element={<NotFound />} />
       </Routes>

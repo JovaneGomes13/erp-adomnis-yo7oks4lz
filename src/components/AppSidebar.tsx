@@ -1,0 +1,152 @@
+import { Link, useLocation } from 'react-router-dom'
+import {
+  LayoutDashboard,
+  Wallet,
+  ArrowDownToLine,
+  ArrowUpToLine,
+  LineChart,
+  FileText,
+  Receipt,
+  History,
+  Users,
+  Box,
+  Building2,
+  Briefcase,
+} from 'lucide-react'
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+} from '@/components/ui/sidebar'
+import { cn } from '@/lib/utils'
+
+export function AppSidebar() {
+  const location = useLocation()
+
+  const isActive = (path: string) => location.pathname === path
+
+  return (
+    <Sidebar variant="sidebar" className="border-r-0">
+      <SidebarHeader className="p-4 flex flex-row items-center gap-2">
+        <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+          <Wallet className="size-4" />
+        </div>
+        <div className="grid flex-1 text-left text-sm leading-tight">
+          <span className="truncate font-semibold text-sidebar-foreground">ERP Financeiro</span>
+          <span className="truncate text-xs text-sidebar-foreground/70">Pro Edition</span>
+        </div>
+      </SidebarHeader>
+      <SidebarContent>
+        <SidebarGroup>
+          <SidebarGroupLabel>Visão Geral</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/')}>
+                  <Link to="/">
+                    <LayoutDashboard />
+                    <span>Dashboard</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        <SidebarGroup>
+          <SidebarGroupLabel>Financeiro</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/financeiro/pagar')}>
+                  <Link to="/financeiro/pagar">
+                    <ArrowDownToLine className="text-rose-400" />
+                    <span>Contas a Pagar</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/financeiro/receber')}>
+                  <Link to="/financeiro/receber">
+                    <ArrowUpToLine className="text-emerald-400" />
+                    <span>Contas a Receber</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/financeiro/fluxo')}>
+                  <Link to="/financeiro/fluxo">
+                    <LineChart />
+                    <span>Fluxo de Caixa</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        <SidebarGroup>
+          <SidebarGroupLabel>Vendas & Notas</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/notas/nfe')}>
+                  <Link to="/notas/nfe">
+                    <FileText />
+                    <span>Emitir NFe</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/notas/nfse')}>
+                  <Link to="/notas/nfse">
+                    <Receipt />
+                    <span>Emitir NFSe</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/notas/historico')}>
+                  <Link to="/notas/historico">
+                    <History />
+                    <span>Histórico de Notas</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        <SidebarGroup>
+          <SidebarGroupLabel>Cadastros</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/cadastros/clientes')}>
+                  <Link to="/cadastros/clientes">
+                    <Users />
+                    <span>Clientes</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/cadastros/produtos')}>
+                  <Link to="/cadastros/produtos">
+                    <Box />
+                    <span>Produtos</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      </SidebarContent>
+    </Sidebar>
+  )
+}
