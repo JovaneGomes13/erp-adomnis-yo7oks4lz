@@ -19,6 +19,7 @@ import {
   Percent,
   BarChart3,
   Truck,
+  Settings,
 } from 'lucide-react'
 import {
   Sidebar,
@@ -156,6 +157,48 @@ export function AppSidebar() {
         </SidebarGroup>
 
         <SidebarGroup>
+          <SidebarGroupLabel className="text-sidebar-foreground/60">
+            Fiscal & Faturamento
+          </SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/notas/nfe')}>
+                  <Link to="/notas/nfe">
+                    <FileText />
+                    <span>Emitir NFe (Produtos)</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/notas/nfse')}>
+                  <Link to="/notas/nfse">
+                    <Receipt />
+                    <span>Emitir NFSe (Serviços)</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/notas/historico')}>
+                  <Link to="/notas/historico">
+                    <History />
+                    <span>Gestão de Notas</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/notas/configuracoes')}>
+                  <Link to="/notas/configuracoes">
+                    <Settings />
+                    <span>Configurações Fiscais</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        <SidebarGroup>
           <SidebarGroupLabel className="text-sidebar-foreground/60">Relatórios</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
@@ -172,40 +215,6 @@ export function AppSidebar() {
                   <Link to="/relatorios/curva-abc">
                     <BarChart3 />
                     <span>Curva ABC</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        <SidebarGroup>
-          <SidebarGroupLabel className="text-sidebar-foreground/60">
-            Vendas & Notas
-          </SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/notas/nfe')}>
-                  <Link to="/notas/nfe">
-                    <FileText />
-                    <span>Emitir NFe</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/notas/nfse')}>
-                  <Link to="/notas/nfse">
-                    <Receipt />
-                    <span>Emitir NFSe</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/notas/historico')}>
-                  <Link to="/notas/historico">
-                    <History />
-                    <span>Histórico de Notas</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>

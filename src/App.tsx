@@ -14,6 +14,7 @@ import Comissoes from './pages/financeiro/Comissoes'
 import EmitirNFe from './pages/notas/EmitirNFe'
 import EmitirNFSe from './pages/notas/EmitirNFSe'
 import HistoricoNotas from './pages/notas/HistoricoNotas'
+import ConfiguracoesFiscais from './pages/notas/ConfiguracoesFiscais'
 import Clientes from './pages/cadastros/Clientes'
 import Fornecedores from './pages/cadastros/Fornecedores'
 import Produtos from './pages/cadastros/Produtos'
@@ -43,6 +44,7 @@ const App = () => (
           <Route path="/notas/nfe" element={<EmitirNFe />} />
           <Route path="/notas/nfse" element={<EmitirNFSe />} />
           <Route path="/notas/historico" element={<HistoricoNotas />} />
+          <Route path="/notas/configuracoes" element={<ConfiguracoesFiscais />} />
           <Route path="/cadastros/clientes" element={<Clientes />} />
           <Route path="/cadastros/fornecedores" element={<Fornecedores />} />
           <Route path="/cadastros/produtos" element={<Produtos />} />
