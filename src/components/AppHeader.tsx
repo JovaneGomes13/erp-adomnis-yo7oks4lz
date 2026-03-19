@@ -23,6 +23,7 @@ const routeNames: Record<string, string> = {
   '/financeiro/pagar': 'Contas a Pagar',
   '/financeiro/receber': 'Contas a Receber',
   '/financeiro/fluxo': 'Fluxo de Caixa',
+  '/financeiro/dre': 'DRE',
   '/notas/nfe': 'Emitir NFe',
   '/notas/nfse': 'Emitir NFSe',
   '/notas/historico': 'Histórico de Notas',

@@ -127,7 +127,7 @@ export function AppSidebar() {
                 <SidebarMenuButton asChild isActive={isActive('/financeiro/dre')}>
                   <Link to="/financeiro/dre">
                     <FileBarChart />
-                    <span>Dashboard DRE</span>
+                    <span>DRE</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>

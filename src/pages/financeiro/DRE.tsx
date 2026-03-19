@@ -9,7 +9,16 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table'
+import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import useFinancialStore from '@/stores/useFinancialStore'
+
+const PERIODS = [
+  { value: 'mensal', label: 'Mensal' },
+  { value: 'bimestral', label: 'Bimestral' },
+  { value: 'semestral', label: 'Semestral' },
+  { value: 'anual', label: 'Anual' },
+]
 
 const MONTHS = [
   { value: '01', label: 'Janeiro' },
@@ -26,75 +35,178 @@ const MONTHS = [
   { value: '12', label: 'Dezembro' },
 ]
 
+const BIMESTERS = Array.from({ length: 6 }, (_, i) => ({
+  value: `${i + 1}`,
+  label: `${i + 1}º Bimestre`,
+}))
+const SEMESTERS = [
+  { value: '1', label: '1º Semestre' },
+  { value: '2', label: '2º Semestre' },
+]
 const YEARS = ['2026', '2025', '2024']
 
 export default function DRE() {
-  const [month, setMonth] = useState('03')
+  const [periodType, setPeriodType] = useState('mensal')
+  const [periodValue, setPeriodValue] = useState('03')
   const [year, setYear] = useState('2026')
+  const [viewType, setViewType] = useState<'sintetico' | 'analitico'>('sintetico')
 
   const { payables, receivables } = useFinancialStore()
+
+  const handleTypeChange = (v: string) => {
+    setPeriodType(v)
+    if (v === 'mensal') setPeriodValue('03')
+    else if (v === 'bimestral' || v === 'semestral') setPeriodValue('1')
+  }
 
   const dre = useMemo(() => {
     const periodFilter = (dateStr: string) => {
       if (!dateStr) return false
-      return dateStr.startsWith(`${year}-${month}`)
+      const [y, m] = dateStr.split('-')
+      if (y !== year) return false
+      if (periodType === 'anual') return true
+
+      const mNum = parseInt(m, 10)
+      if (periodType === 'mensal') return m === periodValue
+      if (periodType === 'bimestral') return Math.ceil(mNum / 2).toString() === periodValue
+      if (periodType === 'semestral') return Math.ceil(mNum / 6).toString() === periodValue
+      return false
     }
 
     const periodReceivables = receivables.filter((r) => periodFilter(r.dueDate))
     const periodPayables = payables.filter((p) => periodFilter(p.dueDate))
 
-    let vendas = 0
-    let custosVariaveis = 0
-    let despesasFixas = 0
+    let vendas = 0,
+      custosVariaveis = 0,
+      despesasFixas = 0
+    const analitico = { vendas: {} as any, custos: {} as any, despesas: {} as any }
+
+    const addAnalitico = (type: 'vendas' | 'custos' | 'despesas', item: any) => {
+      if (!analitico[type][item.accountId])
+        analitico[type][item.accountId] = { name: item.accountName, value: 0 }
+      analitico[type][item.accountId].value += item.value
+    }
 
     periodReceivables.forEach((r) => {
-      if (r.accountId.startsWith('1.')) vendas += r.value
+      if (r.accountId.startsWith('1.')) {
+        vendas += r.value
+        addAnalitico('vendas', r)
+      }
     })
 
     periodPayables.forEach((p) => {
       if (p.accountId.startsWith('3.') || p.accountId.startsWith('4.')) {
         custosVariaveis += p.value
-      } else {
-        // Assume anything else as fixed expenses for this level of DRE abstraction
+        addAnalitico('custos', p)
+      } else if (!p.accountId.startsWith('5.')) {
+        // Fallback standard DRE expenses mapping
         despesasFixas += p.value
+        addAnalitico('despesas', p)
       }
     })
 
-    const lucroBruto = vendas - custosVariaveis
-    const lucroLiquido = lucroBruto - despesasFixas
+    const sortAnalitico = (obj: any) =>
+      Object.entries(obj)
+        .map(([id, d]: any) => ({ id, ...d }))
+        .sort((a, b) => a.id.localeCompare(b.id))
 
-    return { vendas, custosVariaveis, lucroBruto, despesasFixas, lucroLiquido }
-  }, [payables, receivables, month, year])
+    return {
+      vendas,
+      custosVariaveis,
+      despesasFixas,
+      lucroBruto: vendas - custosVariaveis,
+      lucroLiquido: vendas - custosVariaveis - despesasFixas,
+      analitico: {
+        vendas: sortAnalitico(analitico.vendas),
+        custos: sortAnalitico(analitico.custos),
+        despesas: sortAnalitico(analitico.despesas),
+      },
+    }
+  }, [payables, receivables, periodType, periodValue, year])
+
+  const valueOptions =
+    periodType === 'mensal' ? MONTHS : periodType === 'bimestral' ? BIMESTERS : SEMESTERS
+  const periodLabel =
+    periodType === 'anual'
+      ? `Ano ${year}`
+      : `${valueOptions.find((o) => o.value === periodValue)?.label}/${year}`
+
+  const renderAnalitico = (items: any[], isReceita: boolean) => {
+    if (viewType !== 'analitico' || items.length === 0) return null
+    return items.map((item) => (
+      <TableRow key={item.id} className="bg-slate-50/30 hover:bg-slate-50/50">
+        <TableCell
+          className={cn(
+            'pl-12 py-2 text-sm',
+            isReceita ? 'text-emerald-700/80' : 'text-rose-600/80',
+          )}
+        >
+          <div className="flex items-center gap-2">
+            <div className="w-1.5 h-1.5 rounded-full bg-current opacity-40"></div>
+            {item.id} - {item.name}
+          </div>
+        </TableCell>
+        <TableCell
+          className={cn(
+            'text-right text-sm font-medium py-2',
+            isReceita ? 'text-emerald-700/80' : 'text-rose-600/80',
+          )}
+        >
+          {isReceita ? '' : '- '}R${' '}
+          {item.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+        </TableCell>
+      </TableRow>
+    ))
+  }
 
   return (
     <div className="space-y-6 animate-fade-in-up">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#024756] flex items-center gap-2">
-            <FileBarChart className="w-6 h-6" />
-            Dashboard DRE
+            <FileBarChart className="w-6 h-6" /> DRE
           </h1>
           <p className="text-muted-foreground">
             Demonstrativo de Resultados do Exercício (Gerencial e Contábil).
           </p>
         </div>
-        <div className="flex items-center gap-2 bg-[#fdfdfd] p-1.5 rounded-lg border border-[#e6e6e6]">
+
+        <div className="flex flex-wrap items-center gap-2 bg-[#fdfdfd] p-1.5 rounded-lg border border-[#e6e6e6]">
           <Filter className="w-4 h-4 text-muted-foreground ml-2" />
-          <Select value={month} onValueChange={setMonth}>
-            <SelectTrigger className="w-[130px] border-none shadow-none focus:ring-0">
+          <Select value={periodType} onValueChange={handleTypeChange}>
+            <SelectTrigger className="w-[120px] border-none shadow-none focus:ring-0">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {MONTHS.map((m) => (
-                <SelectItem key={m.value} value={m.value}>
-                  {m.label}
+              {PERIODS.map((p) => (
+                <SelectItem key={p.value} value={p.value}>
+                  {p.label}
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
+
+          {periodType !== 'anual' && (
+            <>
+              <div className="w-px h-6 bg-[#e6e6e6] mx-1"></div>
+              <Select value={periodValue} onValueChange={setPeriodValue}>
+                <SelectTrigger className="w-[150px] border-none shadow-none focus:ring-0">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {valueOptions.map((o) => (
+                    <SelectItem key={o.value} value={o.value}>
+                      {o.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </>
+          )}
+
           <div className="w-px h-6 bg-[#e6e6e6] mx-1"></div>
           <Select value={year} onValueChange={setYear}>
-            <SelectTrigger className="w-[100px] border-none shadow-none focus:ring-0">
+            <SelectTrigger className="w-[90px] border-none shadow-none focus:ring-0">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -105,14 +217,39 @@ export default function DRE() {
               ))}
             </SelectContent>
           </Select>
+
+          <div className="w-px h-6 bg-[#e6e6e6] mx-2"></div>
+          <div className="flex bg-muted/50 p-1 rounded-md">
+            <Button
+              variant={viewType === 'sintetico' ? 'default' : 'ghost'}
+              size="sm"
+              onClick={() => setViewType('sintetico')}
+              className={cn(
+                'h-7 px-3 text-xs',
+                viewType === 'sintetico' && 'bg-background text-foreground shadow-sm',
+              )}
+            >
+              Sintético
+            </Button>
+            <Button
+              variant={viewType === 'analitico' ? 'default' : 'ghost'}
+              size="sm"
+              onClick={() => setViewType('analitico')}
+              className={cn(
+                'h-7 px-3 text-xs',
+                viewType === 'analitico' && 'bg-background text-foreground shadow-sm',
+              )}
+            >
+              Analítico
+            </Button>
+          </div>
         </div>
       </div>
 
       <Card className="border-[#e6e6e6] shadow-sm max-w-4xl">
         <CardHeader className="bg-[#fdfdfd] border-b border-[#e6e6e6]">
           <CardTitle className="text-lg font-semibold text-[#024756]">
-            Estrutura Analítica de Resultados - {MONTHS.find((m) => m.value === month)?.label}/
-            {year}
+            Estrutura de Resultados - {periodLabel}
           </CardTitle>
         </CardHeader>
         <CardContent className="p-0">
@@ -126,6 +263,8 @@ export default function DRE() {
                   R$ {dre.vendas.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                 </TableCell>
               </TableRow>
+              {renderAnalitico(dre.analitico.vendas, true)}
+
               <TableRow className="hover:bg-transparent">
                 <TableCell className="font-medium text-rose-600 pl-8">
                   (-) Custos Variáveis (Impostos, Comissões, Fretes)
@@ -134,6 +273,8 @@ export default function DRE() {
                   - R$ {dre.custosVariaveis.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                 </TableCell>
               </TableRow>
+              {renderAnalitico(dre.analitico.custos, false)}
+
               <TableRow className="bg-[#fdfdfd] hover:bg-[#fdfdfd] border-y-2 border-[#e6e6e6]">
                 <TableCell className="font-bold text-[#024756] py-4 text-base">
                   (=) Lucro Bruto (Margem de Contribuição)
@@ -142,6 +283,7 @@ export default function DRE() {
                   R$ {dre.lucroBruto.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                 </TableCell>
               </TableRow>
+
               <TableRow className="hover:bg-transparent">
                 <TableCell className="font-medium text-rose-600 pl-8">
                   (-) Despesas Fixas (Operacionais, Aluguel, Pessoal)
@@ -150,6 +292,8 @@ export default function DRE() {
                   - R$ {dre.despesasFixas.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                 </TableCell>
               </TableRow>
+              {renderAnalitico(dre.analitico.despesas, false)}
+
               <TableRow className="bg-[#024756] hover:bg-[#024756] text-white">
                 <TableCell className="font-bold text-base py-5">(=) Lucro Líquido</TableCell>
                 <TableCell className="text-right font-bold text-xl">
