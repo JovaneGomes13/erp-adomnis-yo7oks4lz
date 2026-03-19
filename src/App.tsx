@@ -7,6 +7,7 @@ import Index from './pages/Index'
 import ContasPagar from './pages/financeiro/ContasPagar'
 import ContasReceber from './pages/financeiro/ContasReceber'
 import FluxoCaixa from './pages/financeiro/FluxoCaixa'
+import DRE from './pages/financeiro/DRE'
 import EmitirNFe from './pages/notas/EmitirNFe'
 import EmitirNFSe from './pages/notas/EmitirNFSe'
 import HistoricoNotas from './pages/notas/HistoricoNotas'
@@ -30,6 +31,7 @@ const App = () => (
           <Route path="/financeiro/pagar" element={<ContasPagar />} />
           <Route path="/financeiro/receber" element={<ContasReceber />} />
           <Route path="/financeiro/fluxo" element={<FluxoCaixa />} />
+          <Route path="/financeiro/dre" element={<DRE />} />
           <Route path="/notas/nfe" element={<EmitirNFe />} />
           <Route path="/notas/nfse" element={<EmitirNFSe />} />
           <Route path="/notas/historico" element={<HistoricoNotas />} />

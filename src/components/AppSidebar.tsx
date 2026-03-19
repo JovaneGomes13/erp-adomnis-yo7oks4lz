@@ -14,6 +14,7 @@ import {
   UserCheck,
   ReceiptText,
   Package,
+  FileBarChart,
 } from 'lucide-react'
 import {
   Sidebar,
@@ -119,6 +120,14 @@ export function AppSidebar() {
                   <Link to="/financeiro/fluxo">
                     <LineChart />
                     <span>Fluxo de Caixa</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/financeiro/dre')}>
+                  <Link to="/financeiro/dre">
+                    <FileBarChart />
+                    <span>Dashboard DRE</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>

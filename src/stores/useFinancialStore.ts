@@ -161,6 +161,26 @@ const MOCK_PAYABLES: Payable[] = [
     accountName: 'Material de Consumo',
     status: 'Pendente',
   },
+  {
+    id: 'p3',
+    description: 'Comissões de Venda - Fev',
+    fornecedorName: 'Equipe de Vendas',
+    value: 1500.0,
+    dueDate: '2026-03-10',
+    accountId: '3.1',
+    accountName: 'Comissões',
+    status: 'Pago',
+  },
+  {
+    id: 'p4',
+    description: 'Guia DAS (Simples Nacional)',
+    fornecedorName: 'Receita Federal',
+    value: 1200.0,
+    dueDate: '2026-03-20',
+    accountId: '4.1',
+    accountName: 'Simples Nacional',
+    status: 'Pendente',
+  },
 ]
 
 const MOCK_RECEIVABLES: Receivable[] = [
@@ -183,6 +203,17 @@ const MOCK_RECEIVABLES: Receivable[] = [
     receiptDate: '2026-03-12',
     accountId: '1.2',
     accountName: 'Serviços Prestados',
+    status: 'Recebido',
+  },
+  {
+    id: 'r3',
+    description: 'Venda Balcão #00124',
+    clienteName: 'Consumidor Final',
+    value: 5300.0,
+    dueDate: '2026-03-05',
+    receiptDate: '2026-03-05',
+    accountId: '1.1',
+    accountName: 'Vendas de Produtos',
     status: 'Recebido',
   },
 ]

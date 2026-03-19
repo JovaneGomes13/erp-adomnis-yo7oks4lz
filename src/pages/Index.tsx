@@ -1,9 +1,28 @@
 import { Link } from 'react-router-dom'
-import { Plus, ArrowUpCircle, ArrowDownCircle, Wallet, ArrowRight, Store } from 'lucide-react'
+import {
+  Plus,
+  ArrowUpCircle,
+  ArrowDownCircle,
+  Wallet,
+  ArrowRight,
+  Store,
+  AlertTriangle,
+  CheckCircle2,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import { CashFlowChart } from '@/components/dashboard/CashFlowChart'
 import { SalesChart } from '@/components/dashboard/SalesChart'
+import useInventoryStore from '@/stores/useInventoryStore'
 
 const FinancialStatusCard = ({
   title,
@@ -108,6 +127,69 @@ const BankAccountsCard = () => (
   </Card>
 )
 
+const StockAlertsCard = () => {
+  const { products } = useInventoryStore()
+  const lowStockProducts = products.filter((p) => p.currentStock <= p.minStock)
+
+  return (
+    <Card className="flex flex-col h-full border-[#e6e6e6] shadow-sm overflow-hidden">
+      <CardHeader className="pb-3 border-b border-[#e6e6e6] bg-rose-50/30">
+        <CardTitle className="text-lg font-semibold text-rose-700 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-5 h-5" />
+            Alertas de Estoque
+          </div>
+          {lowStockProducts.length > 0 && (
+            <Badge variant="destructive" className="font-bold">
+              {lowStockProducts.length}
+            </Badge>
+          )}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="p-0 flex-1 overflow-auto max-h-[300px]">
+        {lowStockProducts.length > 0 ? (
+          <Table>
+            <TableHeader className="bg-muted/30 sticky top-0">
+              <TableRow>
+                <TableHead className="text-xs font-semibold">Produto</TableHead>
+                <TableHead className="text-right text-xs font-semibold">Atual</TableHead>
+                <TableHead className="text-right text-xs font-semibold">Mínimo</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {lowStockProducts.map((p) => (
+                <TableRow key={p.id}>
+                  <TableCell className="font-medium text-sm py-2">
+                    <span className="line-clamp-1" title={p.name}>
+                      {p.name}
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-right py-2">
+                    <span className="text-rose-600 font-bold px-1.5 py-0.5 bg-rose-50 rounded-md">
+                      {p.currentStock}
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-right text-muted-foreground text-sm py-2">
+                    {p.minStock}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        ) : (
+          <div className="p-8 text-center text-muted-foreground flex flex-col items-center gap-3 h-full justify-center">
+            <CheckCircle2 className="w-10 h-10 text-emerald-500/50" />
+            <div>
+              <p className="font-medium text-emerald-700">Estoque regularizado</p>
+              <p className="text-xs mt-1">Nenhum item operando abaixo do nível mínimo.</p>
+            </div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 export default function Index() {
   return (
     <div className="space-y-6 animate-fade-in-up">
@@ -153,9 +235,14 @@ export default function Index() {
         <BankAccountsCard />
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <CashFlowChart />
-        <SalesChart />
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+        <div className="xl:col-span-2 grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <CashFlowChart />
+          <SalesChart />
+        </div>
+        <div className="xl:col-span-1 h-full">
+          <StockAlertsCard />
+        </div>
       </div>
     </div>
   )
