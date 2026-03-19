@@ -8,6 +8,9 @@ import ContasPagar from './pages/financeiro/ContasPagar'
 import ContasReceber from './pages/financeiro/ContasReceber'
 import FluxoCaixa from './pages/financeiro/FluxoCaixa'
 import DRE from './pages/financeiro/DRE'
+import ContasFinanceiras from './pages/financeiro/ContasFinanceiras'
+import ConciliacaoBancaria from './pages/financeiro/ConciliacaoBancaria'
+import Comissoes from './pages/financeiro/Comissoes'
 import EmitirNFe from './pages/notas/EmitirNFe'
 import EmitirNFSe from './pages/notas/EmitirNFSe'
 import HistoricoNotas from './pages/notas/HistoricoNotas'
@@ -18,6 +21,7 @@ import PDV from './pages/pdv/PDV'
 import Movimentacao from './pages/pdv/Movimentacao'
 import VendasVendedor from './pages/pdv/VendasVendedor'
 import NotasFiscaisPDV from './pages/pdv/NotasFiscais'
+import CurvaABC from './pages/relatorios/CurvaABC'
 import NotFound from './pages/NotFound'
 
 const App = () => (
@@ -32,6 +36,9 @@ const App = () => (
           <Route path="/financeiro/receber" element={<ContasReceber />} />
           <Route path="/financeiro/fluxo" element={<FluxoCaixa />} />
           <Route path="/financeiro/dre" element={<DRE />} />
+          <Route path="/financeiro/contas" element={<ContasFinanceiras />} />
+          <Route path="/financeiro/conciliacao" element={<ConciliacaoBancaria />} />
+          <Route path="/financeiro/comissoes" element={<Comissoes />} />
           <Route path="/notas/nfe" element={<EmitirNFe />} />
           <Route path="/notas/nfse" element={<EmitirNFSe />} />
           <Route path="/notas/historico" element={<HistoricoNotas />} />
@@ -42,6 +49,7 @@ const App = () => (
           <Route path="/pdv/movimentacao" element={<Movimentacao />} />
           <Route path="/pdv/vendas-vendedor" element={<VendasVendedor />} />
           <Route path="/pdv/notas-fiscais" element={<NotasFiscaisPDV />} />
+          <Route path="/relatorios/curva-abc" element={<CurvaABC />} />
         </Route>
         <Route path="*" element={<NotFound />} />
       </Routes>

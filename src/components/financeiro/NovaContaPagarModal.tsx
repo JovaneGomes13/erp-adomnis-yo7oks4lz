@@ -22,10 +22,9 @@ import {
 } from '@/components/ui/sheet'
 import { Combobox } from '@/components/ui/combobox'
 import { CadastroRapidoModal } from './CadastroRapidoModal'
-import {
+import useFinancialStore, {
   CHART_OF_ACCOUNTS,
   FORMAS_PAGAMENTO,
-  CONTAS_PAGAMENTO,
   FORNECEDORES_MOCK_OPTIONS,
 } from '@/stores/useFinancialStore'
 
@@ -36,6 +35,8 @@ export function NovaContaPagarModal({ onSave }: { onSave: (d: any) => void }) {
   const [fornecedor, setFornecedor] = useState('')
   const [condicao, setCondicao] = useState('a_vista')
   const [accountId, setAccountId] = useState('')
+
+  const { financialAccounts } = useFinancialStore()
 
   const accounts = useMemo(
     () =>
@@ -152,14 +153,18 @@ export function NovaContaPagarModal({ onSave }: { onSave: (d: any) => void }) {
               </div>
               <div className="space-y-2">
                 <Label>Conta de Pagamento</Label>
-                <Select name="contaPagamento" required defaultValue={CONTAS_PAGAMENTO[0]}>
+                <Select
+                  name="contaPagamento"
+                  required
+                  defaultValue={financialAccounts[0]?.id || ''}
+                >
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {CONTAS_PAGAMENTO.map((cp) => (
-                      <SelectItem key={cp} value={cp}>
-                        {cp}
+                    {financialAccounts.map((cp) => (
+                      <SelectItem key={cp.id} value={cp.id}>
+                        {cp.name}
                       </SelectItem>
                     ))}
                   </SelectContent>

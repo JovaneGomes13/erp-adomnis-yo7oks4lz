@@ -45,7 +45,6 @@ export const CHART_OF_ACCOUNTS = [
 ]
 
 export const FORMAS_PAGAMENTO = ['PIX', 'Boleto', 'Dinheiro', 'Cartão de Crédito', 'Transferência']
-export const CONTAS_PAGAMENTO = ['Caixa Físico', 'Banco Itaú (C/C)', 'Banco Santander (Poupança)']
 export const CLIENTES_MOCK_OPTIONS = [
   { value: 'c1', label: 'Tech Solutions S/A' },
   { value: 'c2', label: 'Comércio Varejista Ltda' },
@@ -96,13 +95,31 @@ export type Receivable = {
   accountName: string
   status: string
   clienteName?: string
+  vendedor?: string
+}
+
+export type FinancialAccountType = 'Caixinha' | 'Bancos' | 'Aplicação'
+
+export type FinancialAccount = {
+  id: string
+  name: string
+  type: FinancialAccountType
+  balance: number
 }
 
 type FinancialState = {
   movements: Movement[]
   payables: Payable[]
   receivables: Receivable[]
+  financialAccounts: FinancialAccount[]
 }
+
+const MOCK_FINANCIAL_ACCOUNTS: FinancialAccount[] = [
+  { id: 'acc1', name: 'Caixa Físico', type: 'Caixinha', balance: 1500.0 },
+  { id: 'acc2', name: 'Banco Itaú (C/C)', type: 'Bancos', balance: 45200.0 },
+  { id: 'acc3', name: 'Nubank PJ', type: 'Bancos', balance: 17150.0 },
+  { id: 'acc4', name: 'CDB Liquidez Diária', type: 'Aplicação', balance: 100000.0 },
+]
 
 const MOCK_MOVEMENTS: Movement[] = [
   {
@@ -188,6 +205,7 @@ const MOCK_RECEIVABLES: Receivable[] = [
     id: 'r1',
     description: 'Projeto ERP',
     clienteName: 'Tech Solutions S/A',
+    vendedor: 'Maria Santos',
     value: 15500.0,
     dueDate: '2026-03-20',
     accountId: '1.2',
@@ -198,6 +216,7 @@ const MOCK_RECEIVABLES: Receivable[] = [
     id: 'r2',
     description: 'Consultoria Mensal',
     clienteName: 'Consultoria Alpha',
+    vendedor: 'João Silva',
     value: 4200.0,
     dueDate: '2026-03-12',
     receiptDate: '2026-03-12',
@@ -209,9 +228,22 @@ const MOCK_RECEIVABLES: Receivable[] = [
     id: 'r3',
     description: 'Venda Balcão #00124',
     clienteName: 'Consumidor Final',
+    vendedor: 'Pedro Costa',
     value: 5300.0,
     dueDate: '2026-03-05',
     receiptDate: '2026-03-05',
+    accountId: '1.1',
+    accountName: 'Vendas de Produtos',
+    status: 'Recebido',
+  },
+  {
+    id: 'r4',
+    description: 'Venda #10025 - Licenças',
+    clienteName: 'Comércio Varejista Ltda',
+    vendedor: 'Maria Santos',
+    value: 2400.0,
+    dueDate: '2026-03-10',
+    receiptDate: '2026-03-10',
     accountId: '1.1',
     accountName: 'Vendas de Produtos',
     status: 'Recebido',
@@ -222,6 +254,7 @@ const useFinancialStore = createStore<FinancialState>({
   movements: MOCK_MOVEMENTS,
   payables: MOCK_PAYABLES,
   receivables: MOCK_RECEIVABLES,
+  financialAccounts: MOCK_FINANCIAL_ACCOUNTS,
 })
 
 export const addMovement = (mov: Movement) => {
@@ -239,6 +272,24 @@ export const addPayable = (payable: Payable) => {
 export const addReceivable = (receivable: Receivable) => {
   useFinancialStore.setState((state) => ({
     receivables: [receivable, ...state.receivables],
+  }))
+}
+
+export const updatePayableStatus = (id: string | number, status: string) => {
+  useFinancialStore.setState((state) => ({
+    payables: state.payables.map((p) => (p.id === id ? { ...p, status } : p)),
+  }))
+}
+
+export const updateReceivableStatus = (id: string | number, status: string) => {
+  useFinancialStore.setState((state) => ({
+    receivables: state.receivables.map((r) => (r.id === id ? { ...r, status } : r)),
+  }))
+}
+
+export const addFinancialAccount = (account: FinancialAccount) => {
+  useFinancialStore.setState((state) => ({
+    financialAccounts: [...state.financialAccounts, account],
   }))
 }
 

@@ -15,6 +15,9 @@ import {
   ReceiptText,
   Package,
   FileBarChart,
+  Landmark,
+  Percent,
+  BarChart3,
 } from 'lucide-react'
 import {
   Sidebar,
@@ -100,6 +103,22 @@ export function AppSidebar() {
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/financeiro/contas')}>
+                  <Link to="/financeiro/contas">
+                    <Landmark />
+                    <span>Contas Financeiras</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/financeiro/conciliacao')}>
+                  <Link to="/financeiro/conciliacao">
+                    <ArrowLeftRight />
+                    <span>Conciliação Bancária</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
                 <SidebarMenuButton asChild isActive={isActive('/financeiro/pagar')}>
                   <Link to="/financeiro/pagar">
                     <ArrowDownToLine className="text-rose-400" />
@@ -128,6 +147,30 @@ export function AppSidebar() {
                   <Link to="/financeiro/dre">
                     <FileBarChart />
                     <span>DRE</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        <SidebarGroup>
+          <SidebarGroupLabel className="text-sidebar-foreground/60">Relatórios</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/financeiro/comissoes')}>
+                  <Link to="/financeiro/comissoes">
+                    <Percent />
+                    <span>Comissões</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/relatorios/curva-abc')}>
+                  <Link to="/relatorios/curva-abc">
+                    <BarChart3 />
+                    <span>Curva ABC</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
