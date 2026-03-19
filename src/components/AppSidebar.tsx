@@ -18,6 +18,7 @@ import {
   Landmark,
   Percent,
   BarChart3,
+  Truck,
 } from 'lucide-react'
 import {
   Sidebar,
@@ -223,6 +224,14 @@ export function AppSidebar() {
                   <Link to="/cadastros/clientes">
                     <Users />
                     <span>Clientes</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/cadastros/fornecedores')}>
+                  <Link to="/cadastros/fornecedores">
+                    <Truck />
+                    <span>Fornecedores</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
