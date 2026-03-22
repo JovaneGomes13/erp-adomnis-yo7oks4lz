@@ -132,6 +132,32 @@ export const addProduct = (product: Omit<Product, 'id'>) => {
   }))
 }
 
+export const updateProduct = (id: string, updatedData: Partial<Product>) => {
+  useInventoryStore.setState((state) => ({
+    ...state,
+    products: state.products.map((p) => (p.id === id ? { ...p, ...updatedData } : p)),
+  }))
+}
+
+export const deleteProduct = (id: string) => {
+  const state = useInventoryStore.getState()
+  const hasHistory = state.kardex.some((k) => k.productId === id)
+
+  if (hasHistory) {
+    return {
+      success: false,
+      message:
+        'Produto possui histórico de movimentação (Kardex) e não pode ser excluído permanentemente.',
+    }
+  }
+
+  useInventoryStore.setState((state) => ({
+    ...state,
+    products: state.products.filter((p) => p.id !== id),
+  }))
+  return { success: true }
+}
+
 export const adjustStock = (
   productId: string,
   qty: number,
@@ -144,18 +170,21 @@ export const adjustStock = (
 
     const newProducts = [...state.products]
     const product = newProducts[prodIndex]
-    const change = type === 'in' ? qty : -qty
-    const newBalance = product.currentStock + change
+
+    const numQty = Number(qty)
+    const currentStock = Number(product.currentStock)
+    const change = type === 'in' ? numQty : -numQty
+    const newBalance = currentStock + change
 
     newProducts[prodIndex] = { ...product, currentStock: newBalance }
 
     const newKardexEntry: KardexEntry = {
-      id: Date.now().toString(),
+      id: Date.now().toString() + Math.random().toString(36).substring(7),
       productId,
       date: formatDate(new Date()),
       type,
       document,
-      qty,
+      qty: numQty,
       balance: newBalance,
     }
 

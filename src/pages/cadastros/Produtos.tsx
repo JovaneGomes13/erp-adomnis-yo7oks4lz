@@ -14,6 +14,8 @@ import { Card, CardContent } from '@/components/ui/card'
 import { useToast } from '@/hooks/use-toast'
 import { NovoProdutoModal } from '@/components/cadastros/NovoProdutoModal'
 import { ImportXMLProdutosModal } from '@/components/cadastros/ImportXMLProdutosModal'
+import { EditarProdutoModal } from '@/components/cadastros/EditarProdutoModal'
+import { ExcluirProdutoDialog } from '@/components/cadastros/ExcluirProdutoDialog'
 import useInventoryStore, { addProduct } from '@/stores/useInventoryStore'
 
 export default function Produtos() {
@@ -88,7 +90,7 @@ export default function Produtos() {
                 <TableHead>NCM / CFOP</TableHead>
                 <TableHead className="text-right">Estoque</TableHead>
                 <TableHead className="text-right">Preço Base</TableHead>
-                <TableHead className="w-[100px]"></TableHead>
+                <TableHead className="w-[120px] text-right">Ações</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -114,9 +116,10 @@ export default function Produtos() {
                     R$ {prod.sellPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </TableCell>
                   <TableCell>
-                    <Button variant="ghost" size="sm" className="text-muted-foreground">
-                      Editar
-                    </Button>
+                    <div className="flex items-center justify-end gap-1">
+                      <EditarProdutoModal produto={prod} />
+                      <ExcluirProdutoDialog produto={prod} />
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}

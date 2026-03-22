@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useState } from 'react'
 import {
   ShoppingCart,
   Search,
@@ -109,32 +109,34 @@ export default function PDV() {
     })
   }
 
-  const handleFinalize = () => {
+  const handleFinalize = (overrideMethod?: string) => {
+    const method = typeof overrideMethod === 'string' ? overrideMethod : paymentMethod
+
     const itemsForKardex = cart.map((i) => ({
       productId: i.product.id,
       qty: i.qty,
-      document: `Venda PDV à vista`,
+      document: `Venda PDV - ${method}`,
     }))
     registerSaleInInventory(itemsForKardex)
 
     const dateStr = new Date().toISOString().split('T')[0]
     const dateTimeStr = formatDate(new Date())
 
-    if (paymentMethod === 'Dinheiro' || paymentMethod === 'PIX') {
+    if (method === 'Dinheiro' || method === 'PIX') {
       addMovement({
         id: Date.now(),
         date: dateTimeStr,
-        desc: `Venda PDV - ${paymentMethod}`,
+        desc: `Venda PDV - ${method}`,
         accountName: 'Vendas de Produtos',
         accountId: '1.1',
-        method: paymentMethod,
+        method: method,
         val: total,
         type: 'in',
         status: 'Confirmado',
       })
       addReceivable({
         id: `rec_${Date.now()}`,
-        description: `Venda PDV - ${paymentMethod}`,
+        description: `Venda PDV - ${method}`,
         value: total,
         dueDate: dateStr,
         receiptDate: dateStr,
@@ -145,11 +147,15 @@ export default function PDV() {
         vendedor: 'Terminal PDV',
       })
     } else {
+      const daysToAdd = method === 'Cartão Crédito' ? 30 : 1
+      const dueDateStr = new Date(Date.now() + daysToAdd * 24 * 60 * 60 * 1000)
+        .toISOString()
+        .split('T')[0]
       addReceivable({
         id: `rec_${Date.now()}`,
-        description: `Venda PDV - ${paymentMethod}`,
+        description: `Venda PDV - ${method}`,
         value: total,
-        dueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+        dueDate: dueDateStr,
         accountId: '1.1',
         accountName: 'Vendas de Produtos',
         status: 'Pendente',
@@ -159,8 +165,8 @@ export default function PDV() {
     }
 
     toast({
-      title: 'Venda Finalizada!',
-      description: 'Estoque, Caixa e DRE atualizados em tempo real.',
+      title: 'Venda Finalizada com Sucesso!',
+      description: `Pagamento processado via ${method}. Estoque e financeiro atualizados.`,
       className: 'bg-emerald-50 border-emerald-200',
     })
 
@@ -292,7 +298,10 @@ export default function PDV() {
               <Button
                 className="w-full h-14 text-lg bg-[#024756] hover:bg-[#024756]/90 shadow-md font-semibold"
                 disabled={cart.length === 0}
-                onClick={() => setShowPayment(true)}
+                onClick={() => {
+                  setPaymentMethod('Dinheiro')
+                  setShowPayment(true)
+                }}
               >
                 <CreditCard className="mr-2 h-6 w-6" />
                 Cobrar Cliente
@@ -364,7 +373,12 @@ export default function PDV() {
                   key={method}
                   variant={paymentMethod === method ? 'default' : 'outline'}
                   className={`h-14 font-semibold text-sm ${paymentMethod === method ? 'bg-[#024756] text-white shadow-md border-transparent' : 'border-[#e6e6e6] text-muted-foreground hover:border-[#024756] hover:text-[#024756]'}`}
-                  onClick={() => setPaymentMethod(method)}
+                  onClick={() => {
+                    setPaymentMethod(method)
+                    if (method !== 'PIX') {
+                      handleFinalize(method)
+                    }
+                  }}
                 >
                   {method}
                 </Button>
@@ -388,12 +402,14 @@ export default function PDV() {
             <Button variant="ghost" onClick={() => setShowPayment(false)}>
               Voltar
             </Button>
-            <Button
-              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
-              onClick={handleFinalize}
-            >
-              Confirmar Recebimento
-            </Button>
+            {paymentMethod === 'PIX' && (
+              <Button
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                onClick={() => handleFinalize('PIX')}
+              >
+                Confirmar PIX
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
