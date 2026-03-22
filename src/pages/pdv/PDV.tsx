@@ -1,146 +1,402 @@
-import { ShoppingCart, Search, CreditCard } from 'lucide-react'
+import { useState, useRef } from 'react'
+import {
+  ShoppingCart,
+  Search,
+  CreditCard,
+  Plus,
+  Minus,
+  Trash2,
+  QrCode,
+  Package,
+  Store,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Separator } from '@/components/ui/separator'
-import { NovaVendaModal } from '@/components/pdv/NovaVendaModal'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+  DialogDescription,
+} from '@/components/ui/dialog'
 import { NovaMovimentacaoModal } from '@/components/pdv/NovaMovimentacaoModal'
 import { useToast } from '@/hooks/use-toast'
-import useInventoryStore, { registerSaleInInventory } from '@/stores/useInventoryStore'
-import { addMovement } from '@/stores/useFinancialStore'
+import useInventoryStore, { registerSaleInInventory, Product } from '@/stores/useInventoryStore'
+import { addMovement, addReceivable } from '@/stores/useFinancialStore'
 import { formatDate } from '@/stores/main'
 
 export default function PDV() {
-  const { toast } = useToast()
   const { products } = useInventoryStore()
-  const displayProducts = products.slice(0, 8)
+  const { toast } = useToast()
 
-  const handleAction = (msg: string) => {
-    toast({
-      title: 'Ação Realizada',
-      description: msg,
-      className: 'bg-emerald-50 border-emerald-200',
-    })
+  const [cart, setCart] = useState<{ product: Product; qty: number }[]>([])
+  const [searchTerm, setSearchTerm] = useState('')
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
+  const [showPayment, setShowPayment] = useState(false)
+  const [paymentMethod, setPaymentMethod] = useState('Dinheiro')
+
+  const filteredProducts = products.filter(
+    (p) =>
+      p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      p.ean.includes(searchTerm) ||
+      p.sku.toLowerCase().includes(searchTerm.toLowerCase()),
+  )
+
+  const handleSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      if (filteredProducts.length === 1) {
+        setSelectedProduct(filteredProducts[0])
+      } else if (filteredProducts.length === 0) {
+        toast({
+          title: 'Produto não encontrado',
+          variant: 'destructive',
+          duration: 2000,
+        })
+      }
+    }
   }
 
-  const handleVendaSave = (venda: any) => {
-    const itemsForKardex = venda.items.map((i: any) => ({
-      productId: i.productId,
-      qty: i.qty,
-      document: `Venda PDV`,
-    }))
+  const addToCart = (product: Product) => {
+    if (product.currentStock <= 0) {
+      toast({
+        title: 'Estoque Esgotado',
+        description: 'Não há saldo para vender este item.',
+        variant: 'destructive',
+      })
+      return
+    }
 
-    registerSaleInInventory(itemsForKardex)
-
-    addMovement({
-      id: Date.now(),
-      date: formatDate(new Date()),
-      desc: 'Venda Direta PDV',
-      accountName: 'Vendas de Produtos',
-      method: 'Múltiplos',
-      val: venda.total,
-      type: 'in',
-      status: 'Confirmado',
+    setCart((prev) => {
+      const existing = prev.find((item) => item.product.id === product.id)
+      if (existing) {
+        return prev.map((item) =>
+          item.product.id === product.id ? { ...item, qty: item.qty + 1 } : item,
+        )
+      }
+      return [...prev, { product, qty: 1 }]
     })
-
-    toast({
-      title: 'Venda Finalizada!',
-      description: 'O estoque foi deduzido e o valor entrou no caixa.',
-      className: 'bg-emerald-50 border-emerald-200',
-    })
+    setSelectedProduct(null)
+    setSearchTerm('')
   }
+
+  const updateQty = (id: string, delta: number) => {
+    setCart((prev) =>
+      prev.map((item) => {
+        if (item.product.id === id) {
+          const newQty = Math.max(1, item.qty + delta)
+          return { ...item, qty: newQty }
+        }
+        return item
+      }),
+    )
+  }
+
+  const removeFromCart = (id: string) => {
+    setCart((prev) => prev.filter((item) => item.product.id !== id))
+  }
+
+  const total = cart.reduce((acc, item) => acc + item.qty * item.product.sellPrice, 0)
 
   const handleMovimentacaoSave = (mov: any) => {
     addMovement(mov)
     toast({
       title: 'Movimentação Salva',
-      description: 'Registro de caixa computado.',
+      description: 'Registro de caixa computado com sucesso.',
       className: 'bg-emerald-50 border-emerald-200',
     })
   }
 
+  const handleFinalize = () => {
+    const itemsForKardex = cart.map((i) => ({
+      productId: i.product.id,
+      qty: i.qty,
+      document: `Venda PDV à vista`,
+    }))
+    registerSaleInInventory(itemsForKardex)
+
+    const dateStr = new Date().toISOString().split('T')[0]
+    const dateTimeStr = formatDate(new Date())
+
+    if (paymentMethod === 'Dinheiro' || paymentMethod === 'PIX') {
+      addMovement({
+        id: Date.now(),
+        date: dateTimeStr,
+        desc: `Venda PDV - ${paymentMethod}`,
+        accountName: 'Vendas de Produtos',
+        accountId: '1.1',
+        method: paymentMethod,
+        val: total,
+        type: 'in',
+        status: 'Confirmado',
+      })
+      addReceivable({
+        id: `rec_${Date.now()}`,
+        description: `Venda PDV - ${paymentMethod}`,
+        value: total,
+        dueDate: dateStr,
+        receiptDate: dateStr,
+        accountId: '1.1',
+        accountName: 'Vendas de Produtos',
+        status: 'Recebido',
+        clienteName: 'Consumidor Final',
+        vendedor: 'Terminal PDV',
+      })
+    } else {
+      addReceivable({
+        id: `rec_${Date.now()}`,
+        description: `Venda PDV - ${paymentMethod}`,
+        value: total,
+        dueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+        accountId: '1.1',
+        accountName: 'Vendas de Produtos',
+        status: 'Pendente',
+        clienteName: 'Consumidor Final',
+        vendedor: 'Terminal PDV',
+      })
+    }
+
+    toast({
+      title: 'Venda Finalizada!',
+      description: 'Estoque, Caixa e DRE atualizados em tempo real.',
+      className: 'bg-emerald-50 border-emerald-200',
+    })
+
+    setShowPayment(false)
+    setCart([])
+  }
+
   return (
-    <div className="space-y-6 h-[calc(100vh-8rem)] flex flex-col">
-      <div className="flex justify-between items-center">
+    <div className="flex flex-col h-[calc(100vh-6rem)] animate-fade-in-up">
+      <div className="flex justify-between items-center mb-4 shrink-0">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#024756]">
-            Frente de Caixa (PDV)
+          <h1 className="text-2xl font-bold tracking-tight text-[#024756] flex items-center gap-2">
+            <Store className="w-6 h-6" /> Frente de Caixa (PDV)
           </h1>
-          <p className="text-muted-foreground">Terminal de vendas rápido e emissão de NFC-e.</p>
+          <p className="text-muted-foreground text-sm">
+            Terminal otimizado para operações rápidas.
+          </p>
         </div>
-        <div className="flex gap-2">
+        <div>
           <NovaMovimentacaoModal onSave={handleMovimentacaoSave} />
-          <NovaVendaModal onSave={handleVendaSave} />
         </div>
       </div>
 
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-3 gap-6 overflow-hidden">
-        <Card className="lg:col-span-2 flex flex-col border-[#e6e6e6] overflow-hidden">
-          <CardHeader className="bg-[#fdfdfd] border-b border-[#e6e6e6] py-4">
+      <div className="flex flex-col lg:flex-row gap-6 flex-1 min-h-0">
+        {/* Left Side: Product Search & Grid */}
+        <div className="w-full lg:w-7/12 flex flex-col border border-[#e6e6e6] rounded-xl overflow-hidden bg-muted/10 shadow-sm">
+          <div className="bg-[#fdfdfd] border-b border-[#e6e6e6] p-4 shrink-0">
             <div className="relative">
-              <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+              <Search className="absolute left-3 top-3.5 h-5 w-5 text-muted-foreground" />
               <Input
-                placeholder="Buscar produto por nome ou código de barras (EAN)..."
-                className="pl-9 h-10 border-[#e6e6e6]"
+                placeholder="Buscar por código de barras (EAN), Nome ou SKU..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                onKeyDown={handleSearchKey}
+                className="pl-10 h-12 text-base border-[#e6e6e6] shadow-sm bg-white"
                 autoFocus
               />
             </div>
-          </CardHeader>
-          <CardContent className="p-4 flex-1 overflow-auto bg-[#e6e6e6]/30">
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-              {displayProducts.map((prod) => (
+          </div>
+          <ScrollArea className="flex-1">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 p-4">
+              {filteredProducts.map((prod) => (
                 <Card
                   key={prod.id}
-                  className="cursor-pointer hover:border-[#024756] hover:shadow-md transition-all border-[#e6e6e6] bg-white relative overflow-hidden group"
+                  className="cursor-pointer hover:border-[#024756] hover:shadow-md transition-all border-[#e6e6e6] bg-white relative group"
+                  onClick={() => setSelectedProduct(prod)}
                 >
-                  <CardContent className="p-4 flex flex-col items-center justify-center text-center h-32">
-                    <span className="font-medium text-sm mb-2 line-clamp-2">{prod.name}</span>
-                    <span className="text-[#024756] font-bold">
+                  <CardContent className="p-4 flex flex-col items-center justify-center text-center min-h-[120px]">
+                    <Package className="w-8 h-8 text-muted-foreground mb-2 opacity-50 group-hover:opacity-100 group-hover:text-[#024756] transition-colors" />
+                    <span className="font-medium text-xs mb-1 line-clamp-2">{prod.name}</span>
+                    <span className="text-[#024756] font-bold text-sm">
                       R$ {prod.sellPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                    </span>
-                    <span className="text-[10px] text-muted-foreground mt-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                      Estoque: {prod.currentStock}
                     </span>
                   </CardContent>
                 </Card>
               ))}
             </div>
-          </CardContent>
-        </Card>
+          </ScrollArea>
+        </div>
 
-        <Card className="flex flex-col border-[#e6e6e6]">
-          <CardHeader className="bg-[#024756] text-white py-4 rounded-t-lg">
-            <CardTitle className="text-lg flex items-center gap-2">
-              <ShoppingCart className="w-5 h-5" />
-              Cupom de Venda
+        {/* Right Side: Cart */}
+        <Card className="w-full lg:w-5/12 flex flex-col border-[#e6e6e6] h-full shadow-md rounded-xl overflow-hidden">
+          <CardHeader className="bg-[#024756] text-white py-4 rounded-none shrink-0">
+            <CardTitle className="text-lg flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <ShoppingCart className="w-5 h-5" /> Cupom de Venda
+              </div>
+              <span className="text-sm font-normal bg-white/20 px-2 py-1 rounded">
+                Caixa Aberto
+              </span>
             </CardTitle>
           </CardHeader>
-          <CardContent className="p-0 flex-1 flex flex-col">
+          <CardContent className="p-0 flex-1 flex flex-col min-h-0">
             <ScrollArea className="flex-1 p-4">
-              <div className="space-y-4">
-                <div className="text-center text-muted-foreground text-sm py-10">
-                  Para testar, use o botão "Nova Venda" acima. O cupom sincronizado aparecerá aqui
-                  em futuras atualizações.
+              {cart.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-muted-foreground opacity-60 mt-12">
+                  <ShoppingCart className="w-16 h-16 mb-4" />
+                  <p className="font-medium">O carrinho está vazio</p>
+                  <p className="text-sm mt-1">Busque ou bipe um produto</p>
                 </div>
-              </div>
+              ) : (
+                <div className="space-y-3">
+                  {cart.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="flex justify-between items-center bg-muted/20 p-3 rounded-lg border border-[#e6e6e6]"
+                    >
+                      <div className="flex-1 min-w-0 pr-3">
+                        <p className="font-semibold text-sm truncate text-[#024756]">
+                          {item.product.name}
+                        </p>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          R$ {item.product.sellPrice.toFixed(2)} x {item.qty}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <div className="flex items-center border border-[#e6e6e6] rounded-md bg-white shadow-sm">
+                          <button
+                            className="px-2.5 py-1.5 hover:bg-muted text-muted-foreground transition-colors"
+                            onClick={() => updateQty(item.product.id, -1)}
+                          >
+                            <Minus className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="text-sm font-bold w-6 text-center">{item.qty}</span>
+                          <button
+                            className="px-2.5 py-1.5 hover:bg-muted text-muted-foreground transition-colors"
+                            onClick={() => updateQty(item.product.id, 1)}
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <button
+                          className="p-2 text-rose-500 hover:bg-rose-50 rounded-md transition-colors"
+                          onClick={() => removeFromCart(item.product.id)}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </ScrollArea>
-            <div className="p-4 bg-[#fdfdfd] border-t border-[#e6e6e6] space-y-4">
-              <div className="flex justify-between items-center text-lg">
-                <span className="font-semibold text-muted-foreground">Total</span>
-                <span className="font-bold text-2xl text-[#024756]">R$ 0,00</span>
+            <div className="p-6 bg-[#fdfdfd] border-t border-[#e6e6e6] shrink-0">
+              <div className="flex justify-between items-end mb-5">
+                <span className="font-medium text-muted-foreground">Total da Venda</span>
+                <span className="font-bold text-3xl text-[#024756]">R$ {total.toFixed(2)}</span>
               </div>
               <Button
-                className="w-full h-12 text-lg bg-[#024756] hover:bg-[#024756]/90 shadow-sm"
-                onClick={() => handleAction('Cupom zerado')}
+                className="w-full h-14 text-lg bg-[#024756] hover:bg-[#024756]/90 shadow-md font-semibold"
+                disabled={cart.length === 0}
+                onClick={() => setShowPayment(true)}
               >
-                <CreditCard className="mr-2 h-5 w-5" />
-                Finalizar Venda
+                <CreditCard className="mr-2 h-6 w-6" />
+                Cobrar Cliente
               </Button>
             </div>
           </CardContent>
         </Card>
       </div>
+
+      {/* Modals */}
+      <Dialog open={!!selectedProduct} onOpenChange={(open) => !open && setSelectedProduct(null)}>
+        <DialogContent className="sm:max-w-[425px] border-[#e6e6e6]">
+          <DialogHeader>
+            <DialogTitle>Confirmar Produto</DialogTitle>
+          </DialogHeader>
+          {selectedProduct && (
+            <div className="py-6 flex flex-col items-center gap-4">
+              <div className="w-24 h-24 bg-muted rounded-full flex items-center justify-center border border-[#e6e6e6]">
+                <Package className="w-12 h-12 text-muted-foreground" />
+              </div>
+              <div className="text-center">
+                <h3 className="font-bold text-xl text-foreground">{selectedProduct.name}</h3>
+                <p className="text-3xl text-[#024756] font-black mt-2">
+                  R${' '}
+                  {selectedProduct.sellPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                </p>
+                <p className="text-sm font-medium text-muted-foreground mt-3 bg-muted/50 px-3 py-1 rounded-full inline-block">
+                  Estoque: {selectedProduct.currentStock} {selectedProduct.unit}
+                </p>
+              </div>
+            </div>
+          )}
+          <DialogFooter className="sm:justify-between border-t border-[#e6e6e6] pt-4">
+            <Button variant="ghost" onClick={() => setSelectedProduct(null)}>
+              Cancelar
+            </Button>
+            <Button
+              className="bg-[#024756] text-white hover:bg-[#024756]/90"
+              onClick={() => addToCart(selectedProduct!)}
+            >
+              Adicionar ao Carrinho
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showPayment} onOpenChange={setShowPayment}>
+        <DialogContent className="sm:max-w-[500px] border-[#e6e6e6]">
+          <DialogHeader>
+            <DialogTitle className="text-xl flex items-center gap-2">
+              <CreditCard className="w-5 h-5 text-[#024756]" /> Pagamento
+            </DialogTitle>
+            <DialogDescription>
+              Selecione a forma de pagamento para finalizar a venda.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="py-4 space-y-4">
+            <div className="flex justify-between items-center p-4 bg-emerald-50 rounded-lg border border-emerald-100">
+              <span className="font-medium text-emerald-800">Valor a Receber</span>
+              <span className="text-2xl font-bold text-emerald-700">
+                R$ {total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              {['Dinheiro', 'PIX', 'Cartão Crédito', 'Cartão Débito'].map((method) => (
+                <Button
+                  key={method}
+                  variant={paymentMethod === method ? 'default' : 'outline'}
+                  className={`h-14 font-semibold text-sm ${paymentMethod === method ? 'bg-[#024756] text-white shadow-md border-transparent' : 'border-[#e6e6e6] text-muted-foreground hover:border-[#024756] hover:text-[#024756]'}`}
+                  onClick={() => setPaymentMethod(method)}
+                >
+                  {method}
+                </Button>
+              ))}
+            </div>
+
+            {paymentMethod === 'PIX' && (
+              <div className="flex flex-col items-center p-6 bg-slate-50 rounded-xl border border-[#e6e6e6] mt-4 animate-in fade-in zoom-in">
+                <div className="bg-white p-2 rounded-lg shadow-sm border border-[#e6e6e6] mb-3">
+                  <QrCode className="w-32 h-32 text-foreground" />
+                </div>
+                <p className="text-sm font-semibold text-[#024756]">Aguardando pagamento PIX</p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Peça para o cliente escanear o código
+                </p>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="border-t border-[#e6e6e6] pt-4">
+            <Button variant="ghost" onClick={() => setShowPayment(false)}>
+              Voltar
+            </Button>
+            <Button
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+              onClick={handleFinalize}
+            >
+              Confirmar Recebimento
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Plus, Landmark, PiggyBank, TrendingUp } from 'lucide-react'
+import { useState, useMemo } from 'react'
+import { Plus, Landmark, PiggyBank, TrendingUp, CreditCard, ArrowRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -11,7 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -35,7 +35,7 @@ import useFinancialStore, {
 } from '@/stores/useFinancialStore'
 
 export default function ContasFinanceiras() {
-  const { financialAccounts } = useFinancialStore()
+  const { financialAccounts, receivables } = useFinancialStore()
   const { toast } = useToast()
   const [open, setOpen] = useState(false)
 
@@ -71,21 +71,43 @@ export default function ContasFinanceiras() {
     }
   }
 
-  const totalBalance = financialAccounts.reduce((acc, account) => acc + account.balance, 0)
+  // Aggregate Balances to distinguish Immediate Liquidity vs Future Receivables (Cards)
+  const liquidezImediata = useMemo(() => {
+    return financialAccounts
+      .filter((a) => a.type === 'Caixinha' || a.type === 'Bancos')
+      .reduce((acc, account) => acc + account.balance, 0)
+  }, [financialAccounts])
+
+  const aplicacoes = useMemo(() => {
+    return financialAccounts
+      .filter((a) => a.type === 'Aplicação')
+      .reduce((acc, account) => acc + account.balance, 0)
+  }, [financialAccounts])
+
+  const recebiveisCartao = useMemo(() => {
+    return receivables
+      .filter(
+        (r) =>
+          r.status === 'Pendente' &&
+          (r.description.toLowerCase().includes('cartão') ||
+            r.description.toLowerCase().includes('cartao')),
+      )
+      .reduce((acc, r) => acc + r.value, 0)
+  }, [receivables])
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-fade-in-up">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Contas Financeiras</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Caixa e Bancos</h1>
           <p className="text-muted-foreground">
-            Gerencie seus saldos em bancos, caixinha e aplicações.
+            Acompanhe sua liquidez imediata e os recebíveis futuros das vendas de PDV.
           </p>
         </div>
 
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
-            <Button className="bg-[#024756] hover:bg-[#024756]/90 text-white">
+            <Button className="bg-[#024756] hover:bg-[#024756]/90 text-white shadow-sm">
               <Plus className="mr-2 h-4 w-4" /> Nova Conta
             </Button>
           </DialogTrigger>
@@ -105,7 +127,7 @@ export default function ContasFinanceiras() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="Caixinha">Caixinha (Físico)</SelectItem>
+                    <SelectItem value="Caixinha">Caixa Físico (Gaveta)</SelectItem>
                     <SelectItem value="Bancos">Conta Bancária</SelectItem>
                     <SelectItem value="Aplicação">Aplicação / Investimento</SelectItem>
                   </SelectContent>
@@ -128,29 +150,68 @@ export default function ContasFinanceiras() {
         </Dialog>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <Card className="border-[#e6e6e6] bg-[#024756] text-white">
-          <CardHeader className="py-4 border-b border-white/10">
-            <CardTitle className="text-sm font-medium opacity-80">
-              Saldo Total Consolidado
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <Card className="border-[#e6e6e6] bg-[#024756] text-white shadow-md relative overflow-hidden">
+          <div className="absolute right-0 top-0 w-32 h-32 bg-white/5 rounded-bl-full -mr-10 -mt-10" />
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium opacity-90 flex items-center gap-2">
+              <Landmark className="w-4 h-4" /> Liquidez Imediata (Caixa + Bancos)
             </CardTitle>
+            <CardDescription className="text-white/70 text-xs">
+              Valores disponíveis para uso hoje
+            </CardDescription>
           </CardHeader>
-          <CardContent className="pt-4">
-            <p className="text-3xl font-bold">
-              R$ {totalBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+          <CardContent>
+            <p className="text-3xl font-bold tracking-tight">
+              R$ {liquidezImediata.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card className="border-blue-200 bg-blue-50/50 shadow-sm">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium text-blue-800 flex items-center gap-2">
+              <CreditCard className="w-4 h-4" /> Valores a Receber (Cartões PDV)
+            </CardTitle>
+            <CardDescription className="text-blue-600/70 text-xs">
+              Vendas a prazo pendentes de liquidação
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <p className="text-3xl font-bold text-blue-700 tracking-tight">
+              R$ {recebiveisCartao.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card className="border-emerald-200 bg-emerald-50/50 shadow-sm">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium text-emerald-800 flex items-center gap-2">
+              <TrendingUp className="w-4 h-4" /> Aplicações e Investimentos
+            </CardTitle>
+            <CardDescription className="text-emerald-600/70 text-xs">
+              Reservas financeiras
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <p className="text-3xl font-bold text-emerald-700 tracking-tight">
+              R$ {aplicacoes.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
             </p>
           </CardContent>
         </Card>
       </div>
 
       <Card className="border-[#e6e6e6]">
+        <CardHeader className="bg-[#fdfdfd] border-b border-[#e6e6e6]">
+          <CardTitle className="text-lg">Detalhamento de Contas</CardTitle>
+        </CardHeader>
         <CardContent className="p-0">
           <Table>
             <TableHeader className="bg-muted/30">
               <TableRow>
-                <TableHead>Conta</TableHead>
-                <TableHead>Tipo</TableHead>
-                <TableHead className="text-right">Saldo Atual</TableHead>
+                <TableHead>Conta Bancária / Caixa</TableHead>
+                <TableHead>Classificação</TableHead>
+                <TableHead className="text-right">Saldo Atual Atualizado</TableHead>
                 <TableHead className="w-[100px]"></TableHead>
               </TableRow>
             </TableHeader>
@@ -158,9 +219,9 @@ export default function ContasFinanceiras() {
               {financialAccounts.map((conta) => (
                 <TableRow key={conta.id}>
                   <TableCell className="font-medium">
-                    <div className="flex items-center gap-2">
-                      {getTypeIcon(conta.type)}
-                      {conta.name}
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 bg-muted rounded-lg">{getTypeIcon(conta.type)}</div>
+                      <span className="text-base text-[#024756]">{conta.name}</span>
                     </div>
                   </TableCell>
                   <TableCell>
@@ -168,12 +229,16 @@ export default function ContasFinanceiras() {
                       {conta.type}
                     </Badge>
                   </TableCell>
-                  <TableCell className="text-right font-medium text-[#024756]">
+                  <TableCell className="text-right font-bold text-lg text-foreground">
                     R$ {conta.balance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </TableCell>
                   <TableCell>
-                    <Button variant="ghost" size="sm">
-                      Editar
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="text-muted-foreground hover:text-[#024756]"
+                    >
+                      <ArrowRight className="w-4 h-4" />
                     </Button>
                   </TableCell>
                 </TableRow>

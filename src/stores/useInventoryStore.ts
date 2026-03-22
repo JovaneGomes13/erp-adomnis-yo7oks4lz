@@ -10,6 +10,10 @@ export type Product = {
   minStock: number
   costPrice: number
   sellPrice: number
+  ncm?: string
+  cfop?: string
+  csosn?: string
+  pisCofins?: string
 }
 
 export type KardexEntry = {
@@ -38,6 +42,9 @@ const MOCK_PRODUCTS: Product[] = [
     minStock: 5,
     costPrice: 2500,
     sellPrice: 4500,
+    ncm: '8471.50.10',
+    cfop: '5102',
+    csosn: '102',
   },
   {
     id: '2',
@@ -49,6 +56,8 @@ const MOCK_PRODUCTS: Product[] = [
     minStock: 10,
     costPrice: 500,
     sellPrice: 1200,
+    ncm: '0000.00.00',
+    cfop: '5102',
   },
   {
     id: '3',
@@ -60,6 +69,8 @@ const MOCK_PRODUCTS: Product[] = [
     minStock: 5,
     costPrice: 1200,
     sellPrice: 2350,
+    ncm: '8517.62.39',
+    cfop: '5102',
   },
   {
     id: '4',
@@ -71,6 +82,8 @@ const MOCK_PRODUCTS: Product[] = [
     minStock: 10,
     costPrice: 8,
     sellPrice: 25,
+    ncm: '8544.42.00',
+    cfop: '5102',
   },
 ]
 
@@ -108,6 +121,16 @@ const useInventoryStore = createStore<InventoryState>({
   products: MOCK_PRODUCTS,
   kardex: MOCK_KARDEX,
 })
+
+export const addProduct = (product: Omit<Product, 'id'>) => {
+  useInventoryStore.setState((s) => ({
+    ...s,
+    products: [
+      { ...product, id: `prd_${Date.now()}_${Math.floor(Math.random() * 1000)}` },
+      ...s.products,
+    ],
+  }))
+}
 
 export const adjustStock = (
   productId: string,

@@ -22,12 +22,15 @@ export function NovoProdutoModal({ onSave }: { onSave: (data: any) => void }) {
     onSave({
       nome: formData.get('nome'),
       ean: formData.get('ean'),
-      ncm: formData.get('ncm'),
       sku: formData.get('sku'),
       estoque: parseInt(formData.get('estoque') as string) || 0,
+      minStock: parseInt(formData.get('minStock') as string) || 5,
+      costPrice: parseFloat(formData.get('costPrice') as string) || 0,
       preco: parseFloat(formData.get('preco') as string) || 0,
-      taxInfo: formData.get('taxInfo'),
-      fornecedor: formData.get('fornecedor'),
+      ncm: formData.get('ncm'),
+      cfop: formData.get('cfop'),
+      csosn: formData.get('csosn'),
+      pisCofins: formData.get('pisCofins'),
     })
     setOpen(false)
   }
@@ -39,7 +42,7 @@ export function NovoProdutoModal({ onSave }: { onSave: (data: any) => void }) {
           <Plus className="mr-2 h-4 w-4" /> Novo Produto
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-[600px]">
+      <DialogContent className="sm:max-w-[600px] overflow-y-auto max-h-screen">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-xl">
             <Box className="w-5 h-5" /> Cadastro de Produto
@@ -60,38 +63,57 @@ export function NovoProdutoModal({ onSave }: { onSave: (data: any) => void }) {
               <Input name="ean" placeholder="789..." />
             </div>
             <div className="space-y-2">
-              <Label>Código NCM</Label>
-              <Input name="ncm" placeholder="0000.00.00" required />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
               <Label>SKU / Referência Interna</Label>
               <Input name="sku" required placeholder="PRD-000" />
             </div>
-            <div className="space-y-2">
-              <Label>Quantidade em Estoque</Label>
-              <Input name="estoque" type="number" required defaultValue="0" />
-            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label>Preço de Custo (R$)</Label>
+              <Input name="costPrice" type="number" step="0.01" required placeholder="0,00" />
+            </div>
             <div className="space-y-2">
               <Label>Preço Base de Venda (R$)</Label>
               <Input name="preco" type="number" step="0.01" required placeholder="0,00" />
             </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>Fornecedor Padrão</Label>
-              <Input name="fornecedor" placeholder="Razão Social" />
+              <Label>Quantidade em Estoque</Label>
+              <Input name="estoque" type="number" required defaultValue="0" />
+            </div>
+            <div className="space-y-2">
+              <Label>Estoque Mínimo (Alerta)</Label>
+              <Input name="minStock" type="number" required defaultValue="5" />
             </div>
           </div>
 
-          <div className="space-y-2 bg-muted/50 p-4 rounded-lg border border-border mt-4">
-            <Label className="text-muted-foreground font-semibold">
-              Informações Tributárias (Pronto para XML)
-            </Label>
-            <Input name="taxInfo" placeholder="Ex: CFOP Padrão 5102, ICMS 00, Origem 0" />
+          <div className="space-y-3 bg-muted/30 p-4 rounded-lg border border-border mt-4">
+            <h4 className="text-sm font-semibold text-[#024756]">
+              Configuração Tributária (NFe/PDV)
+            </h4>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label>Código NCM</Label>
+                <Input name="ncm" placeholder="0000.00.00" required />
+              </div>
+              <div className="space-y-2">
+                <Label>CFOP Padrão (Venda)</Label>
+                <Input name="cfop" placeholder="Ex: 5102" defaultValue="5102" />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label>CSOSN / CST (ICMS)</Label>
+                <Input name="csosn" placeholder="Ex: 102 (Simples)" defaultValue="102" />
+              </div>
+              <div className="space-y-2">
+                <Label>PIS/COFINS</Label>
+                <Input name="pisCofins" placeholder="Ex: 99" defaultValue="99" />
+              </div>
+            </div>
           </div>
 
           <DialogFooter className="pt-4">

@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { FileBarChart, Filter } from 'lucide-react'
+import { FileBarChart, Filter, CreditCard, Banknote, QrCode } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Select,
@@ -73,12 +73,18 @@ export default function DRE() {
       return false
     }
 
+    // Para o DRE (Competência), consideramos a data de emissão/vencimento original
     const periodReceivables = receivables.filter((r) => periodFilter(r.dueDate))
     const periodPayables = payables.filter((p) => periodFilter(p.dueDate))
 
     let vendas = 0,
       custosVariaveis = 0,
       despesasFixas = 0
+    let vendasDinheiro = 0,
+      vendasPix = 0,
+      vendasCartao = 0,
+      outrasVendas = 0
+
     const analitico = { vendas: {} as any, custos: {} as any, despesas: {} as any }
 
     const addAnalitico = (type: 'vendas' | 'custos' | 'despesas', item: any) => {
@@ -91,6 +97,13 @@ export default function DRE() {
       if (r.accountId.startsWith('1.')) {
         vendas += r.value
         addAnalitico('vendas', r)
+
+        // Classificação por meio de pagamento baseada na descrição (Integração PDV)
+        const desc = r.description.toLowerCase()
+        if (desc.includes('dinheiro')) vendasDinheiro += r.value
+        else if (desc.includes('pix')) vendasPix += r.value
+        else if (desc.includes('cartão') || desc.includes('cartao')) vendasCartao += r.value
+        else outrasVendas += r.value
       }
     })
 
@@ -99,7 +112,6 @@ export default function DRE() {
         custosVariaveis += p.value
         addAnalitico('custos', p)
       } else if (!p.accountId.startsWith('5.')) {
-        // Fallback standard DRE expenses mapping
         despesasFixas += p.value
         addAnalitico('despesas', p)
       }
@@ -112,6 +124,10 @@ export default function DRE() {
 
     return {
       vendas,
+      vendasDinheiro,
+      vendasPix,
+      vendasCartao,
+      outrasVendas,
       custosVariaveis,
       despesasFixas,
       lucroBruto: vendas - custosVariaveis,
@@ -164,10 +180,10 @@ export default function DRE() {
       <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#024756] flex items-center gap-2">
-            <FileBarChart className="w-6 h-6" /> DRE
+            <FileBarChart className="w-6 h-6" /> DRE & Faturamento
           </h1>
           <p className="text-muted-foreground">
-            Demonstrativo de Resultados do Exercício (Gerencial e Contábil).
+            Demonstrativo de Resultados com análise de faturamento por meio de pagamento (PDV).
           </p>
         </div>
 
@@ -246,7 +262,58 @@ export default function DRE() {
         </div>
       </div>
 
-      <Card className="border-[#e6e6e6] shadow-sm max-w-4xl">
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-4 mb-6">
+        <Card className="border-[#e6e6e6] bg-emerald-50/50">
+          <CardHeader className="py-3">
+            <CardTitle className="text-xs text-emerald-800 flex items-center gap-2">
+              <Banknote className="w-4 h-4" /> Vendas em Dinheiro
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xl font-bold text-emerald-700">
+              R$ {dre.vendasDinheiro.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+            </p>
+          </CardContent>
+        </Card>
+        <Card className="border-[#e6e6e6] bg-teal-50/50">
+          <CardHeader className="py-3">
+            <CardTitle className="text-xs text-teal-800 flex items-center gap-2">
+              <QrCode className="w-4 h-4" /> Vendas via PIX
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xl font-bold text-teal-700">
+              R$ {dre.vendasPix.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+            </p>
+          </CardContent>
+        </Card>
+        <Card className="border-[#e6e6e6] bg-blue-50/50">
+          <CardHeader className="py-3">
+            <CardTitle className="text-xs text-blue-800 flex items-center gap-2">
+              <CreditCard className="w-4 h-4" /> Vendas no Cartão
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xl font-bold text-blue-700">
+              R$ {dre.vendasCartao.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+            </p>
+          </CardContent>
+        </Card>
+        <Card className="border-[#e6e6e6] bg-slate-50">
+          <CardHeader className="py-3">
+            <CardTitle className="text-xs text-slate-600 flex items-center gap-2">
+              Outras Faturamentos
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xl font-bold text-slate-700">
+              R$ {dre.outrasVendas.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card className="border-[#e6e6e6] shadow-sm max-w-5xl">
         <CardHeader className="bg-[#fdfdfd] border-b border-[#e6e6e6]">
           <CardTitle className="text-lg font-semibold text-[#024756]">
             Estrutura de Resultados - {periodLabel}
@@ -257,7 +324,7 @@ export default function DRE() {
             <TableBody>
               <TableRow className="bg-slate-50/50 hover:bg-slate-50/50">
                 <TableCell className="font-semibold text-emerald-700 py-4">
-                  (+) Vendas Brutas / Receitas de Serviços
+                  (+) Receita Bruta Total (Vendas PDV + Serviços)
                 </TableCell>
                 <TableCell className="text-right font-bold text-emerald-700">
                   R$ {dre.vendas.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
@@ -295,7 +362,9 @@ export default function DRE() {
               {renderAnalitico(dre.analitico.despesas, false)}
 
               <TableRow className="bg-[#024756] hover:bg-[#024756] text-white">
-                <TableCell className="font-bold text-base py-5">(=) Lucro Líquido</TableCell>
+                <TableCell className="font-bold text-base py-5">
+                  (=) Lucro Líquido do Exercício
+                </TableCell>
                 <TableCell className="text-right font-bold text-xl">
                   R$ {dre.lucroLiquido.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                 </TableCell>

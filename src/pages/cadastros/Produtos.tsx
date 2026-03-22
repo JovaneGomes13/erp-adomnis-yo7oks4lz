@@ -13,113 +13,120 @@ import {
 import { Card, CardContent } from '@/components/ui/card'
 import { useToast } from '@/hooks/use-toast'
 import { NovoProdutoModal } from '@/components/cadastros/NovoProdutoModal'
-
-const PRODUTOS_MOCK = [
-  {
-    id: 'PRD-001',
-    nome: 'Servidor Rack 1U',
-    ncm: '8471.50.10',
-    preco: 4500.0,
-    estoque: 12,
-    ean: '789100000001',
-  },
-  {
-    id: 'PRD-002',
-    nome: 'Licença Software Anual',
-    ncm: '0000.00.00',
-    preco: 1200.0,
-    estoque: 999,
-    ean: '-',
-  },
-  {
-    id: 'PRD-003',
-    nome: 'Switch 24 Portas PoE',
-    ncm: '8517.62.39',
-    preco: 2350.0,
-    estoque: 4,
-    ean: '789100000003',
-  },
-]
+import { ImportXMLProdutosModal } from '@/components/cadastros/ImportXMLProdutosModal'
+import useInventoryStore, { addProduct } from '@/stores/useInventoryStore'
 
 export default function Produtos() {
-  const [produtos, setProdutos] = useState(PRODUTOS_MOCK)
+  const { products } = useInventoryStore()
   const { toast } = useToast()
+  const [searchTerm, setSearchTerm] = useState('')
 
   const handleSaveProduto = (data: any) => {
-    setProdutos([
-      {
-        id: data.sku || `PRD-${Math.floor(Math.random() * 1000)}`,
-        nome: data.nome,
-        ncm: data.ncm || '0000.00.00',
-        preco: data.preco,
-        estoque: data.estoque,
-        ean: data.ean || '-',
-      },
-      ...produtos,
-    ])
+    addProduct({
+      sku: data.sku || `PRD-${Math.floor(Math.random() * 1000)}`,
+      ean: data.ean || '-',
+      name: data.nome,
+      unit: 'UN',
+      currentStock: data.estoque,
+      minStock: data.minStock,
+      costPrice: data.costPrice,
+      sellPrice: data.preco,
+      ncm: data.ncm || '0000.00.00',
+      cfop: data.cfop,
+      csosn: data.csosn,
+      pisCofins: data.pisCofins,
+    })
 
     toast({
       title: 'Produto Cadastrado',
-      description: 'Produto salvo com as informações tributárias para XML.',
+      description: 'Produto salvo com as informações tributárias para NFe.',
       className: 'bg-emerald-50 border-emerald-200',
     })
   }
 
+  const filteredProducts = products.filter(
+    (p) =>
+      p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      p.sku.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      p.ean.includes(searchTerm),
+  )
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-fade-in-up">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Catálogo de Produtos</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Catálogo de Produtos</h1>
           <p className="text-muted-foreground">
             Gestão de itens para faturamento NFe e Vendas no PDV.
           </p>
         </div>
-        <NovoProdutoModal onSave={handleSaveProduto} />
+        <div className="flex items-center gap-2">
+          <ImportXMLProdutosModal />
+          <NovoProdutoModal onSave={handleSaveProduto} />
+        </div>
       </div>
 
-      <Card>
+      <Card className="border-[#e6e6e6]">
         <CardContent className="p-0">
-          <div className="p-4 border-b">
+          <div className="p-4 border-b border-[#e6e6e6] bg-[#fdfdfd]">
             <div className="relative max-w-md">
               <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-              <Input className="pl-10" placeholder="Buscar produto por nome, SKU ou EAN..." />
+              <Input
+                className="pl-9 border-[#e6e6e6]"
+                placeholder="Buscar produto por nome, SKU ou EAN..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
             </div>
           </div>
           <Table>
-            <TableHeader>
+            <TableHeader className="bg-muted/30">
               <TableRow>
                 <TableHead>SKU</TableHead>
                 <TableHead>Descrição</TableHead>
                 <TableHead>EAN / GTIN</TableHead>
-                <TableHead>NCM</TableHead>
+                <TableHead>NCM / CFOP</TableHead>
                 <TableHead className="text-right">Estoque</TableHead>
                 <TableHead className="text-right">Preço Base</TableHead>
                 <TableHead className="w-[100px]"></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {produtos.map((prod) => (
+              {filteredProducts.map((prod) => (
                 <TableRow key={prod.id}>
-                  <TableCell className="font-mono text-muted-foreground">{prod.id}</TableCell>
-                  <TableCell className="font-medium flex items-center gap-2">
-                    <Box className="h-4 w-4 text-accent" /> {prod.nome}
+                  <TableCell className="font-mono text-muted-foreground text-xs">
+                    {prod.sku}
                   </TableCell>
-                  <TableCell className="text-muted-foreground font-mono text-sm">
+                  <TableCell className="font-medium flex items-center gap-2">
+                    <Box className="h-4 w-4 text-accent" /> {prod.name}
+                  </TableCell>
+                  <TableCell className="text-muted-foreground font-mono text-xs">
                     {prod.ean !== '-' && <Barcode className="inline h-3 w-3 mr-1" />}
                     {prod.ean}
                   </TableCell>
-                  <TableCell>{prod.ncm}</TableCell>
-                  <TableCell className="text-right">{prod.estoque} un</TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    {prod.ncm} / {prod.cfop || '-'}
+                  </TableCell>
                   <TableCell className="text-right font-medium">
-                    R$ {prod.preco.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    {prod.currentStock} {prod.unit}
+                  </TableCell>
+                  <TableCell className="text-right font-semibold text-[#024756]">
+                    R$ {prod.sellPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </TableCell>
                   <TableCell>
-                    <Button variant="link" size="sm">
+                    <Button variant="ghost" size="sm" className="text-muted-foreground">
                       Editar
                     </Button>
                   </TableCell>
                 </TableRow>
               ))}
+              {filteredProducts.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+                    Nenhum produto encontrado.
+                  </TableCell>
+                </TableRow>
+              )}
             </TableBody>
           </Table>
         </CardContent>

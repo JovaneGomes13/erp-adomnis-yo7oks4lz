@@ -20,6 +20,7 @@ import {
   BarChart3,
   Truck,
   Settings,
+  Store,
 } from 'lucide-react'
 import {
   Sidebar,
@@ -72,6 +73,14 @@ export function AppSidebar() {
           </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/pdv')}>
+                  <Link to="/pdv">
+                    <Store />
+                    <span>Terminal PDV</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarMenuButton asChild isActive={isActive('/pdv/movimentacao')}>
                   <Link to="/pdv/movimentacao">
