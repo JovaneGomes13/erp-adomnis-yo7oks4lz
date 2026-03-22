@@ -112,8 +112,8 @@ export default function PDV() {
     })
   }
 
-  const handleFinalize = (overrideMethod?: string) => {
-    const method = typeof overrideMethod === 'string' ? overrideMethod : paymentMethod
+  const handleFinalize = () => {
+    const method = paymentMethod
 
     const itemsForKardex = cart.map((i) => ({
       productId: i.product.id,
@@ -168,9 +168,9 @@ export default function PDV() {
     }
 
     toast({
-      title: 'Venda Finalizada com Sucesso!',
+      title: 'Venda realizada com sucesso!',
       description: `Pagamento processado via ${method}. Estoque e financeiro atualizados.`,
-      className: 'bg-emerald-50 border-emerald-200',
+      className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
     })
 
     setShowPayment(false)
@@ -398,12 +398,7 @@ export default function PDV() {
                   key={method}
                   variant={paymentMethod === method ? 'default' : 'outline'}
                   className={`h-14 font-semibold text-sm ${paymentMethod === method ? 'bg-[#024756] text-white shadow-md border-transparent' : 'border-[#e6e6e6] text-muted-foreground hover:border-[#024756] hover:text-[#024756]'}`}
-                  onClick={() => {
-                    setPaymentMethod(method)
-                    if (method !== 'PIX') {
-                      handleFinalize(method)
-                    }
-                  }}
+                  onClick={() => setPaymentMethod(method)}
                 >
                   {method}
                 </Button>
@@ -423,18 +418,21 @@ export default function PDV() {
             )}
           </div>
 
-          <DialogFooter className="border-t border-[#e6e6e6] pt-4">
-            <Button variant="ghost" onClick={() => setShowPayment(false)}>
+          <DialogFooter className="sm:justify-between border-t border-[#e6e6e6] pt-4 w-full gap-2">
+            <Button
+              variant="ghost"
+              onClick={() => setShowPayment(false)}
+              className="w-full sm:w-auto"
+            >
               Voltar
             </Button>
-            {paymentMethod === 'PIX' && (
-              <Button
-                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
-                onClick={() => handleFinalize('PIX')}
-              >
-                Confirmar PIX
-              </Button>
-            )}
+            <Button
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold w-full sm:w-auto"
+              onClick={handleFinalize}
+              disabled={!paymentMethod}
+            >
+              Confirmar Pagamento
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
