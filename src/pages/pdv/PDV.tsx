@@ -26,7 +26,7 @@ import {
 import { NovaMovimentacaoModal } from '@/components/pdv/NovaMovimentacaoModal'
 import { useToast } from '@/hooks/use-toast'
 import useInventoryStore, { registerSaleInInventory, Product } from '@/stores/useInventoryStore'
-import { addMovement, addReceivable } from '@/stores/useFinancialStore'
+import useFinancialStore, { addMovement, addReceivable } from '@/stores/useFinancialStore'
 import { formatDate } from '@/stores/main'
 
 export default function PDV() {
@@ -149,6 +149,10 @@ export default function PDV() {
 
     setIsProcessing(true)
 
+    // Preserve states for explicit rollback on exception
+    const prevInventoryState = useInventoryStore.getState()
+    const prevFinancialState = useFinancialStore.getState()
+
     try {
       // Simulate network request or processing delay for realism and idempotency verification
       await new Promise((resolve) => setTimeout(resolve, 800))
@@ -268,10 +272,15 @@ export default function PDV() {
       setSearchTerm('')
     } catch (error: any) {
       console.error('Erro na transação:', error)
-      // 6. Error Handling & Recovery
+
+      // 6. Error Handling & Rollback Recovery
+      // Revert the entire local state to previous to maintain Atomicity
+      useInventoryStore.setState(() => prevInventoryState)
+      useFinancialStore.setState(() => prevFinancialState)
+
       toast({
         title: 'Erro inesperado',
-        description: error.message || 'Falha ao finalizar a venda. Tente novamente.',
+        description: error.message || 'Falha ao finalizar a venda. Transação abortada.',
         variant: 'destructive',
       })
     } finally {
@@ -436,6 +445,9 @@ export default function PDV() {
         <DialogContent className="sm:max-w-[425px] border-[#e6e6e6]">
           <DialogHeader>
             <DialogTitle>Confirmar Produto</DialogTitle>
+            <DialogDescription className="sr-only">
+              Revise os detalhes do produto antes de adicioná-lo ao carrinho.
+            </DialogDescription>
           </DialogHeader>
           {selectedProduct && (
             <div className="py-6 flex flex-col items-center gap-4">

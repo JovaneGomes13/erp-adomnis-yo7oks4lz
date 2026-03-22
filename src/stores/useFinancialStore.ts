@@ -250,12 +250,15 @@ const MOCK_RECEIVABLES: Receivable[] = [
   },
 ]
 
-const useFinancialStore = createStore<FinancialState>({
-  movements: MOCK_MOVEMENTS,
-  payables: MOCK_PAYABLES,
-  receivables: MOCK_RECEIVABLES,
-  financialAccounts: MOCK_FINANCIAL_ACCOUNTS,
-})
+const useFinancialStore = createStore<FinancialState>(
+  {
+    movements: MOCK_MOVEMENTS,
+    payables: MOCK_PAYABLES,
+    receivables: MOCK_RECEIVABLES,
+    financialAccounts: MOCK_FINANCIAL_ACCOUNTS,
+  },
+  'erp-financial-store',
+)
 
 // Data Integrity Cleanup: Automatically identify and remove existing inconsistent or 'zero-value' records
 useFinancialStore.setState((state) => ({
@@ -268,6 +271,7 @@ useFinancialStore.setState((state) => ({
 export const addMovement = (mov: Movement) => {
   if (mov.val <= 0) return // Prevent zero-value integration
   useFinancialStore.setState((state) => ({
+    ...state,
     movements: [mov, ...state.movements],
   }))
 }
@@ -275,6 +279,7 @@ export const addMovement = (mov: Movement) => {
 export const addPayable = (payable: Payable) => {
   if (payable.value <= 0) return // Prevent zero-value integration
   useFinancialStore.setState((state) => ({
+    ...state,
     payables: [payable, ...state.payables],
   }))
 }
@@ -282,24 +287,28 @@ export const addPayable = (payable: Payable) => {
 export const addReceivable = (receivable: Receivable) => {
   if (receivable.value <= 0) return // Prevent zero-value integration
   useFinancialStore.setState((state) => ({
+    ...state,
     receivables: [receivable, ...state.receivables],
   }))
 }
 
 export const updatePayableStatus = (id: string | number, status: string) => {
   useFinancialStore.setState((state) => ({
+    ...state,
     payables: state.payables.map((p) => (p.id === id ? { ...p, status } : p)),
   }))
 }
 
 export const updateReceivableStatus = (id: string | number, status: string) => {
   useFinancialStore.setState((state) => ({
+    ...state,
     receivables: state.receivables.map((r) => (r.id === id ? { ...r, status } : r)),
   }))
 }
 
 export const addFinancialAccount = (account: FinancialAccount) => {
   useFinancialStore.setState((state) => ({
+    ...state,
     financialAccounts: [...state.financialAccounts, account],
   }))
 }

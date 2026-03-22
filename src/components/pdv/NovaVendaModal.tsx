@@ -17,6 +17,7 @@ import {
   DialogTitle,
   DialogTrigger,
   DialogFooter,
+  DialogDescription,
 } from '@/components/ui/dialog'
 import {
   Table,
@@ -126,6 +127,10 @@ export function NovaVendaModal({ onSave }: { onSave: (venda: any) => void }) {
             <ShoppingCart className="w-5 h-5" />
             Registro de Venda Rápida
           </DialogTitle>
+          <DialogDescription className="sr-only">
+            Adicione produtos ao carrinho usando código de barras ou nome para realizar uma venda
+            rápida.
+          </DialogDescription>
         </DialogHeader>
         <div className="grid gap-5 py-4">
           <div className="flex gap-4 items-end">

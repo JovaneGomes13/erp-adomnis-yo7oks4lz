@@ -1,7 +1,19 @@
 import { useSyncExternalStore } from 'react'
 
-export function createStore<T>(initialState: T) {
+export function createStore<T extends object>(initialState: T, storageKey?: string) {
   let state = initialState
+
+  if (storageKey) {
+    try {
+      const stored = localStorage.getItem(storageKey)
+      if (stored) {
+        state = { ...initialState, ...JSON.parse(stored) }
+      }
+    } catch (e) {
+      console.warn(`Could not load state for ${storageKey}`, e)
+    }
+  }
+
   const listeners = new Set<() => void>()
 
   const subscribe = (listener: () => void) => {
@@ -13,6 +25,13 @@ export function createStore<T>(initialState: T) {
 
   const setState = (updater: (prev: T) => T) => {
     state = updater(state)
+    if (storageKey) {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(state))
+      } catch (e) {
+        console.warn(`Could not save state for ${storageKey}`, e)
+      }
+    }
     listeners.forEach((l) => l())
   }
 

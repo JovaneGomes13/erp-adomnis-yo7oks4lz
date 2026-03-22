@@ -117,10 +117,13 @@ const MOCK_KARDEX: KardexEntry[] = [
   },
 ]
 
-const useInventoryStore = createStore<InventoryState>({
-  products: MOCK_PRODUCTS,
-  kardex: MOCK_KARDEX,
-})
+const useInventoryStore = createStore<InventoryState>(
+  {
+    products: MOCK_PRODUCTS,
+    kardex: MOCK_KARDEX,
+  },
+  'erp-inventory-store',
+)
 
 export const addProduct = (product: Omit<Product, 'id'>) => {
   useInventoryStore.setState((s) => ({
