@@ -9,6 +9,7 @@ import {
   QrCode,
   Package,
   Store,
+  Loader2,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -37,6 +38,7 @@ export default function PDV() {
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
   const [showPayment, setShowPayment] = useState(false)
   const [paymentMethod, setPaymentMethod] = useState('Dinheiro')
+  const [isProcessing, setIsProcessing] = useState(false)
 
   const filteredProducts = products.filter(
     (p) =>
@@ -113,7 +115,9 @@ export default function PDV() {
     })
   }
 
-  const handleFinalize = () => {
+  const handleFinalize = async () => {
+    if (isProcessing) return
+
     // Transaction Validation Safety Lock
     if (cart.length === 0 || total <= 0) {
       toast({
@@ -124,70 +128,85 @@ export default function PDV() {
       return
     }
 
-    const method = paymentMethod
+    setIsProcessing(true)
 
-    // Stock Synchronization - Occurs only upon final confirmation
-    const itemsForKardex = cart.map((i) => ({
-      productId: i.product.id,
-      qty: i.qty,
-      document: `Venda PDV - ${method}`,
-    }))
-    registerSaleInInventory(itemsForKardex)
+    try {
+      // Simulate network request or processing delay for realism and idempotency verification
+      await new Promise((resolve) => setTimeout(resolve, 800))
 
-    // Atomic Financial Integration
-    const dateStr = new Date().toISOString().split('T')[0]
-    const dateTimeStr = formatDate(new Date())
+      const method = paymentMethod
 
-    if (method === 'Dinheiro' || method === 'PIX') {
-      addMovement({
-        id: Date.now(),
-        date: dateTimeStr,
-        desc: `Venda PDV - ${method}`,
-        accountName: 'Vendas de Produtos',
-        accountId: '1.1',
-        method: method,
-        val: total,
-        type: 'in',
-        status: 'Confirmado',
+      // Stock Synchronization - Occurs only upon final confirmation
+      const itemsForKardex = cart.map((i) => ({
+        productId: i.product.id,
+        qty: i.qty,
+        document: `Venda PDV - ${method}`,
+      }))
+      registerSaleInInventory(itemsForKardex)
+
+      // Atomic Financial Integration
+      const dateStr = new Date().toISOString().split('T')[0]
+      const dateTimeStr = formatDate(new Date())
+
+      if (method === 'Dinheiro' || method === 'PIX') {
+        addMovement({
+          id: Date.now(),
+          date: dateTimeStr,
+          desc: `Venda PDV - ${method}`,
+          accountName: 'Vendas de Produtos',
+          accountId: '1.1',
+          method: method,
+          val: total,
+          type: 'in',
+          status: 'Confirmado',
+        })
+        addReceivable({
+          id: `rec_${Date.now()}`,
+          description: `Venda PDV - ${method}`,
+          value: total,
+          dueDate: dateStr,
+          receiptDate: dateStr,
+          accountId: '1.1',
+          accountName: 'Vendas de Produtos',
+          status: 'Recebido',
+          clienteName: 'Consumidor Final',
+          vendedor: 'Terminal PDV',
+        })
+      } else {
+        const daysToAdd = method === 'Cartão Crédito' ? 30 : 1
+        const dueDateStr = new Date(Date.now() + daysToAdd * 24 * 60 * 60 * 1000)
+          .toISOString()
+          .split('T')[0]
+        addReceivable({
+          id: `rec_${Date.now()}`,
+          description: `Venda PDV - ${method}`,
+          value: total,
+          dueDate: dueDateStr,
+          accountId: '1.1',
+          accountName: 'Vendas de Produtos',
+          status: 'Pendente',
+          clienteName: 'Consumidor Final',
+          vendedor: 'Terminal PDV',
+        })
+      }
+
+      toast({
+        title: 'Venda realizada com sucesso!',
+        description: `Pagamento processado via ${method}. Estoque e financeiro atualizados.`,
+        className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
       })
-      addReceivable({
-        id: `rec_${Date.now()}`,
-        description: `Venda PDV - ${method}`,
-        value: total,
-        dueDate: dateStr,
-        receiptDate: dateStr,
-        accountId: '1.1',
-        accountName: 'Vendas de Produtos',
-        status: 'Recebido',
-        clienteName: 'Consumidor Final',
-        vendedor: 'Terminal PDV',
+
+      setShowPayment(false)
+      setCart([])
+    } catch (error) {
+      toast({
+        title: 'Erro na transação',
+        description: 'Ocorreu um erro inesperado ao processar a venda. Tente novamente.',
+        variant: 'destructive',
       })
-    } else {
-      const daysToAdd = method === 'Cartão Crédito' ? 30 : 1
-      const dueDateStr = new Date(Date.now() + daysToAdd * 24 * 60 * 60 * 1000)
-        .toISOString()
-        .split('T')[0]
-      addReceivable({
-        id: `rec_${Date.now()}`,
-        description: `Venda PDV - ${method}`,
-        value: total,
-        dueDate: dueDateStr,
-        accountId: '1.1',
-        accountName: 'Vendas de Produtos',
-        status: 'Pendente',
-        clienteName: 'Consumidor Final',
-        vendedor: 'Terminal PDV',
-      })
+    } finally {
+      setIsProcessing(false)
     }
-
-    toast({
-      title: 'Venda realizada com sucesso!',
-      description: `Pagamento processado via ${method}. Estoque e financeiro atualizados.`,
-      className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
-    })
-
-    setShowPayment(false)
-    setCart([])
   }
 
   return (
@@ -382,7 +401,12 @@ export default function PDV() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={showPayment} onOpenChange={setShowPayment}>
+      <Dialog
+        open={showPayment}
+        onOpenChange={(open) => {
+          if (!isProcessing) setShowPayment(open)
+        }}
+      >
         <DialogContent className="sm:max-w-[500px] border-[#e6e6e6]">
           <DialogHeader>
             <DialogTitle className="text-xl flex items-center gap-2">
@@ -410,6 +434,7 @@ export default function PDV() {
                 <Button
                   key={method}
                   variant={paymentMethod === method ? 'default' : 'outline'}
+                  disabled={isProcessing}
                   className={`h-14 font-semibold text-sm ${paymentMethod === method ? 'bg-[#024756] text-white shadow-md border-transparent' : 'border-[#e6e6e6] text-muted-foreground hover:border-[#024756] hover:text-[#024756]'}`}
                   onClick={() => setPaymentMethod(method)}
                 >
@@ -436,15 +461,23 @@ export default function PDV() {
               variant="ghost"
               onClick={() => setShowPayment(false)}
               className="w-full sm:w-auto"
+              disabled={isProcessing}
             >
               Voltar
             </Button>
             <Button
               className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold w-full sm:w-auto"
               onClick={handleFinalize}
-              disabled={!paymentMethod || total <= 0}
+              disabled={!paymentMethod || total <= 0 || isProcessing}
             >
-              Confirmar Pagamento
+              {isProcessing ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Processando...
+                </>
+              ) : (
+                'Confirmar Pagamento'
+              )}
             </Button>
           </DialogFooter>
         </DialogContent>
