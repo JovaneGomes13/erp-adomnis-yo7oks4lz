@@ -136,7 +136,7 @@ export default function PDV() {
 
       const method = paymentMethod
 
-      // Stock Synchronization - Occurs only upon final confirmation
+      // 1. Stock Synchronization - Occurs only upon final confirmation
       const itemsForKardex = cart.map((i) => ({
         productId: i.product.id,
         qty: i.qty,
@@ -144,24 +144,29 @@ export default function PDV() {
       }))
       registerSaleInInventory(itemsForKardex)
 
-      // Atomic Financial Integration
-      const dateStr = new Date().toISOString().split('T')[0]
-      const dateTimeStr = formatDate(new Date())
+      // 2. Atomic Financial Integration
+      const dateObj = new Date()
+      const dateStr = dateObj.toISOString().split('T')[0]
+      const dateTimeStr = formatDate(dateObj)
+      const transactionId = Date.now().toString()
 
+      // Always register the movement in Cash Flow / DRE regardless of payment method to maintain financial integrity
+      addMovement({
+        id: transactionId,
+        date: dateTimeStr,
+        desc: `Venda PDV - ${method}`,
+        accountName: 'Vendas de Produtos',
+        accountId: '1.1',
+        method: method,
+        val: total,
+        type: 'in',
+        status: 'Confirmado',
+      })
+
+      // Register Accounts Receivable logic based on the method terms
       if (method === 'Dinheiro' || method === 'PIX') {
-        addMovement({
-          id: Date.now(),
-          date: dateTimeStr,
-          desc: `Venda PDV - ${method}`,
-          accountName: 'Vendas de Produtos',
-          accountId: '1.1',
-          method: method,
-          val: total,
-          type: 'in',
-          status: 'Confirmado',
-        })
         addReceivable({
-          id: `rec_${Date.now()}`,
+          id: `rec_${transactionId}`,
           description: `Venda PDV - ${method}`,
           value: total,
           dueDate: dateStr,
@@ -174,11 +179,11 @@ export default function PDV() {
         })
       } else {
         const daysToAdd = method === 'Cartão Crédito' ? 30 : 1
-        const dueDateStr = new Date(Date.now() + daysToAdd * 24 * 60 * 60 * 1000)
-          .toISOString()
-          .split('T')[0]
+        const dueDateObj = new Date(dateObj.getTime() + daysToAdd * 24 * 60 * 60 * 1000)
+        const dueDateStr = dueDateObj.toISOString().split('T')[0]
+
         addReceivable({
-          id: `rec_${Date.now()}`,
+          id: `rec_${transactionId}`,
           description: `Venda PDV - ${method}`,
           value: total,
           dueDate: dueDateStr,
@@ -190,6 +195,7 @@ export default function PDV() {
         })
       }
 
+      // 3. Success Feedback & Automated Reset
       toast({
         title: 'Venda realizada com sucesso!',
         description: `Pagamento processado via ${method}. Estoque e financeiro atualizados.`,
@@ -199,6 +205,7 @@ export default function PDV() {
       setShowPayment(false)
       setCart([])
     } catch (error) {
+      console.error('Erro no processamento da venda PDV:', error)
       toast({
         title: 'Erro na transação',
         description: 'Ocorreu um erro inesperado ao processar a venda. Tente novamente.',
@@ -407,8 +414,8 @@ export default function PDV() {
           if (!isProcessing) setShowPayment(open)
         }}
       >
-        <DialogContent className="sm:max-w-[500px] border-[#e6e6e6]">
-          <DialogHeader>
+        <DialogContent className="sm:max-w-[500px] border-[#e6e6e6] flex flex-col max-h-[90vh]">
+          <DialogHeader className="shrink-0">
             <DialogTitle className="text-xl flex items-center gap-2">
               <CreditCard className="w-5 h-5 text-[#024756]" /> Pagamento
             </DialogTitle>
@@ -417,7 +424,7 @@ export default function PDV() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="py-4 space-y-4">
+          <div className="py-4 space-y-4 flex-1 overflow-y-auto">
             <div className="flex justify-between items-center p-4 bg-emerald-50 rounded-lg border border-emerald-100">
               <span className="font-medium text-emerald-800">Valor a Receber</span>
               <span className="text-2xl font-bold text-emerald-700">
@@ -456,7 +463,7 @@ export default function PDV() {
             )}
           </div>
 
-          <DialogFooter className="sm:justify-between border-t border-[#e6e6e6] pt-4 w-full gap-2">
+          <DialogFooter className="sm:justify-between border-t border-[#e6e6e6] pt-4 w-full gap-2 shrink-0">
             <Button
               variant="ghost"
               onClick={() => setShowPayment(false)}
