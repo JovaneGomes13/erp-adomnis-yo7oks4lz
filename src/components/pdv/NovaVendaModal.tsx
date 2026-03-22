@@ -92,7 +92,16 @@ export function NovaVendaModal({ onSave }: { onSave: (venda: any) => void }) {
   const total = cart.reduce((acc, item) => acc + item.qty * item.price, 0)
 
   const handleSubmit = () => {
-    if (cart.length === 0) return
+    // Transaction Validation Safety Lock
+    if (cart.length === 0 || total <= 0) {
+      toast({
+        title: 'Operação bloqueada',
+        description: 'Não é possível registrar uma venda com valor zerado.',
+        variant: 'destructive',
+      })
+      return
+    }
+
     onSave({
       qtd: cart.length,
       total,
@@ -218,7 +227,7 @@ export function NovaVendaModal({ onSave }: { onSave: (venda: any) => void }) {
           <Button
             className="bg-[#024756] text-white hover:bg-[#024756]/90"
             onClick={handleSubmit}
-            disabled={cart.length === 0}
+            disabled={cart.length === 0 || total <= 0}
           >
             Finalizar Venda
           </Button>

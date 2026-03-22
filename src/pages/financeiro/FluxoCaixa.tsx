@@ -24,10 +24,12 @@ export default function FluxoCaixa() {
     const todayDate = new Date().toLocaleDateString('pt-BR')
     const monthPrefix = todayDate.substring(3) // '03/2026'
 
-    // Sort descending by ID or Date to get recent
-    const sortedMovements = [...movements].sort((a, b) => {
-      return (b.id as number) - (a.id as number)
-    })
+    // Sort descending by ID or Date to get recent & Filter zero-value records for integrity
+    const sortedMovements = [...movements]
+      .filter((m) => m.val > 0)
+      .sort((a, b) => {
+        return (b.id as number) - (a.id as number)
+      })
 
     sortedMovements.forEach((m) => {
       if (m.status === 'Cancelado') return

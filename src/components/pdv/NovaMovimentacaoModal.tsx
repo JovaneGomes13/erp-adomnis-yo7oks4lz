@@ -40,6 +40,10 @@ export function NovaMovimentacaoModal({ onSave }: { onSave: (data: any) => void 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const formData = new FormData(e.currentTarget)
+    const val = parseFloat(formData.get('val') as string)
+
+    if (val <= 0) return // Safety lock
+
     const dateObj = new Date(formData.get('date') as string)
 
     let accountName = ''
@@ -56,7 +60,7 @@ export function NovaMovimentacaoModal({ onSave }: { onSave: (data: any) => void 
       accountId,
       accountName,
       method: formData.get('method') || 'Dinheiro',
-      val: parseFloat(formData.get('val') as string),
+      val,
       type: movementType,
       status: formData.get('status'),
     })
@@ -150,6 +154,7 @@ export function NovaMovimentacaoModal({ onSave }: { onSave: (data: any) => void 
                 name="val"
                 type="number"
                 step="0.01"
+                min="0.01"
                 placeholder="0,00"
                 required
                 className="border-[#e6e6e6]"

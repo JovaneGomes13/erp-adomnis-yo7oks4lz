@@ -257,19 +257,30 @@ const useFinancialStore = createStore<FinancialState>({
   financialAccounts: MOCK_FINANCIAL_ACCOUNTS,
 })
 
+// Data Integrity Cleanup: Automatically identify and remove existing inconsistent or 'zero-value' records
+useFinancialStore.setState((state) => ({
+  ...state,
+  movements: state.movements.filter((m) => m.val > 0),
+  payables: state.payables.filter((p) => p.value > 0),
+  receivables: state.receivables.filter((r) => r.value > 0),
+}))
+
 export const addMovement = (mov: Movement) => {
+  if (mov.val <= 0) return // Prevent zero-value integration
   useFinancialStore.setState((state) => ({
     movements: [mov, ...state.movements],
   }))
 }
 
 export const addPayable = (payable: Payable) => {
+  if (payable.value <= 0) return // Prevent zero-value integration
   useFinancialStore.setState((state) => ({
     payables: [payable, ...state.payables],
   }))
 }
 
 export const addReceivable = (receivable: Receivable) => {
+  if (receivable.value <= 0) return // Prevent zero-value integration
   useFinancialStore.setState((state) => ({
     receivables: [receivable, ...state.receivables],
   }))

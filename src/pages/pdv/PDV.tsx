@@ -98,6 +98,7 @@ export default function PDV() {
     setCart((prev) => prev.filter((item) => item.product.id !== id))
   }
 
+  // Reactive Cart Calculation Engine
   const total = cart.reduce(
     (acc, item) => acc + (Number(item.qty) || 0) * (Number(item.product.sellPrice) || 0),
     0,
@@ -113,8 +114,19 @@ export default function PDV() {
   }
 
   const handleFinalize = () => {
+    // Transaction Validation Safety Lock
+    if (cart.length === 0 || total <= 0) {
+      toast({
+        title: 'Operação Bloqueada',
+        description: 'O valor da venda deve ser maior que zero.',
+        variant: 'destructive',
+      })
+      return
+    }
+
     const method = paymentMethod
 
+    // Stock Synchronization - Occurs only upon final confirmation
     const itemsForKardex = cart.map((i) => ({
       productId: i.product.id,
       qty: i.qty,
@@ -122,6 +134,7 @@ export default function PDV() {
     }))
     registerSaleInInventory(itemsForKardex)
 
+    // Atomic Financial Integration
     const dateStr = new Date().toISOString().split('T')[0]
     const dateTimeStr = formatDate(new Date())
 
@@ -429,7 +442,7 @@ export default function PDV() {
             <Button
               className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold w-full sm:w-auto"
               onClick={handleFinalize}
-              disabled={!paymentMethod}
+              disabled={!paymentMethod || total <= 0}
             >
               Confirmar Pagamento
             </Button>

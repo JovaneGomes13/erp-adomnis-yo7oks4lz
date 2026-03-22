@@ -74,8 +74,9 @@ export default function DRE() {
     }
 
     // Para o DRE (Competência), consideramos a data de emissão/vencimento original
-    const periodReceivables = receivables.filter((r) => periodFilter(r.dueDate))
-    const periodPayables = payables.filter((p) => periodFilter(p.dueDate))
+    // Filter out zero-value records ensuring accuracy
+    const periodReceivables = receivables.filter((r) => periodFilter(r.dueDate) && r.value > 0)
+    const periodPayables = payables.filter((p) => periodFilter(p.dueDate) && p.value > 0)
 
     let vendas = 0,
       custosVariaveis = 0,
