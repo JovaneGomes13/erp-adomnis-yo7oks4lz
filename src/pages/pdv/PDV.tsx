@@ -118,11 +118,30 @@ export default function PDV() {
   const handleFinalize = async () => {
     if (isProcessing) return
 
-    // Transaction Validation Safety Lock
-    if (cart.length === 0 || total <= 0) {
+    // 1. Transaction Validation Safety Lock
+    if (!cart || cart.length === 0) {
       toast({
         title: 'Operação Bloqueada',
-        description: 'O valor da venda deve ser maior que zero.',
+        description: 'O carrinho está vazio.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    const finalTotal = Number(total.toFixed(2))
+    if (isNaN(finalTotal) || finalTotal <= 0) {
+      toast({
+        title: 'Operação Bloqueada',
+        description: 'O valor da venda deve ser um número maior que zero.',
+        variant: 'destructive',
+      })
+      return
+    }
+
+    if (!paymentMethod) {
+      toast({
+        title: 'Operação Bloqueada',
+        description: 'Selecione uma forma de pagamento.',
         variant: 'destructive',
       })
       return
@@ -134,39 +153,59 @@ export default function PDV() {
       // Simulate network request or processing delay for realism and idempotency verification
       await new Promise((resolve) => setTimeout(resolve, 800))
 
-      // Transaction Payload Stabilization: Guarantee structural integrity
-      const payload = {
-        transactionId: Date.now().toString(),
-        total: Number(total.toFixed(2)),
-        method: paymentMethod || 'Dinheiro',
-        date: new Date().toISOString(),
-        items: cart.map((i) => ({
+      // 2. Payload Validation & Formatting
+      const sessionId =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `sess_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
+
+      const timestamp = new Date().toISOString()
+
+      // Validate Items format to prevent data corruption
+      const validItems = cart.map((i) => {
+        if (!i.product || !i.product.id) throw new Error('Produto inválido detectado no carrinho.')
+        const qty = Number(i.qty)
+        const price = Number(i.product.sellPrice)
+
+        if (isNaN(qty) || qty <= 0)
+          throw new Error(`Quantidade inválida para o produto: ${i.product.name}`)
+        if (isNaN(price) || price < 0)
+          throw new Error(`Preço inválido para o produto: ${i.product.name}`)
+
+        return {
           productId: i.product.id,
           name: i.product.name,
-          qty: Number(i.qty),
-          unitPrice: Number(i.product.sellPrice),
-          subtotal: Number((i.qty * i.product.sellPrice).toFixed(2)),
-        })),
+          qty,
+          unitPrice: price,
+          subtotal: Number((qty * price).toFixed(2)),
+          document: `Venda PDV - ${paymentMethod}`,
+        }
+      })
+
+      const payload = {
+        transactionId: sessionId,
+        total: finalTotal,
+        method: paymentMethod,
+        date: timestamp,
+        items: validItems,
       }
 
-      if (!payload.method || payload.total <= 0 || payload.items.length === 0) {
-        throw new Error('Payload de transação corrompido. Abortando operação.')
-      }
+      // 3. Atomic Financial and Inventory Integration
+      // Executed synchronously to ensure transactional integrity in the local state
 
-      // 1. Stock Synchronization - Occurs only upon final confirmation
+      // A. Inventory Deductions
       const itemsForKardex = payload.items.map((i) => ({
         productId: i.productId,
         qty: i.qty,
-        document: `Venda PDV - ${payload.method}`,
+        document: i.document,
       }))
       registerSaleInInventory(itemsForKardex)
 
-      // 2. Atomic Financial Integration
+      // B. Cash Flow / DRE Records
       const dateObj = new Date(payload.date)
       const dateStr = dateObj.toISOString().split('T')[0]
       const dateTimeStr = formatDate(dateObj)
 
-      // Always register the movement in Cash Flow / DRE regardless of payment method to maintain financial integrity
       addMovement({
         id: `pdv_${payload.transactionId}`,
         date: dateTimeStr,
@@ -179,7 +218,7 @@ export default function PDV() {
         status: 'Confirmado',
       })
 
-      // Register Accounts Receivable logic based on the method terms
+      // C. Accounts Receivable Records
       if (
         payload.method === 'Dinheiro' ||
         payload.method === 'PIX' ||
@@ -198,7 +237,7 @@ export default function PDV() {
           vendedor: 'Terminal PDV',
         })
       } else {
-        const daysToAdd = 30 // Cartão Crédito
+        const daysToAdd = 30 // Cartão Crédito assumption
         const dueDateObj = new Date(dateObj.getTime() + daysToAdd * 24 * 60 * 60 * 1000)
         const dueDateStr = dueDateObj.toISOString().split('T')[0]
 
@@ -215,22 +254,24 @@ export default function PDV() {
         })
       }
 
-      // 3. Success Feedback & Automated Reset
+      // 4. Success Feedback
       toast({
         title: 'Venda realizada com sucesso!',
-        description: `Pagamento processado via ${payload.method}. Estoque e financeiro atualizados.`,
+        description: `Pagamento processado via ${payload.method}.`,
         className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
       })
 
+      // 5. Automated Workflow Cleanup
       setShowPayment(false)
-      setCart([]) // Resets total
+      setCart([])
       setPaymentMethod('Dinheiro')
       setSearchTerm('')
-    } catch (error) {
-      console.error('Erro no processamento da venda PDV:', error)
+    } catch (error: any) {
+      console.error('Erro na transação:', error)
+      // 6. Error Handling & Recovery
       toast({
-        title: 'Erro na transação',
-        description: 'Ocorreu um erro inesperado ao processar a venda. Tente novamente.',
+        title: 'Erro inesperado',
+        description: error.message || 'Falha ao finalizar a venda. Tente novamente.',
         variant: 'destructive',
       })
     } finally {
@@ -495,7 +536,7 @@ export default function PDV() {
               Voltar
             </Button>
             <Button
-              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold w-full sm:w-auto"
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold w-full sm:w-auto transition-all"
               onClick={handleFinalize}
               disabled={!paymentMethod || total <= 0 || isProcessing}
             >
