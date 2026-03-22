@@ -98,7 +98,10 @@ export default function PDV() {
     setCart((prev) => prev.filter((item) => item.product.id !== id))
   }
 
-  const total = cart.reduce((acc, item) => acc + item.qty * item.product.sellPrice, 0)
+  const total = cart.reduce(
+    (acc, item) => acc + (Number(item.qty) || 0) * (Number(item.product.sellPrice) || 0),
+    0,
+  )
 
   const handleMovimentacaoSave = (mov: any) => {
     addMovement(mov)
@@ -218,7 +221,11 @@ export default function PDV() {
                     <Package className="w-8 h-8 text-muted-foreground mb-2 opacity-50 group-hover:opacity-100 group-hover:text-[#024756] transition-colors" />
                     <span className="font-medium text-xs mb-1 line-clamp-2">{prod.name}</span>
                     <span className="text-[#024756] font-bold text-sm">
-                      R$ {prod.sellPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                      R${' '}
+                      {(Number(prod.sellPrice) || 0).toLocaleString('pt-BR', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
                     </span>
                   </CardContent>
                 </Card>
@@ -259,7 +266,12 @@ export default function PDV() {
                           {item.product.name}
                         </p>
                         <p className="text-xs text-muted-foreground mt-0.5">
-                          R$ {item.product.sellPrice.toFixed(2)} x {item.qty}
+                          R${' '}
+                          {(Number(item.product.sellPrice) || 0).toLocaleString('pt-BR', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}{' '}
+                          x {item.qty}
                         </p>
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
@@ -293,11 +305,17 @@ export default function PDV() {
             <div className="p-6 bg-[#fdfdfd] border-t border-[#e6e6e6] shrink-0">
               <div className="flex justify-between items-end mb-5">
                 <span className="font-medium text-muted-foreground">Total da Venda</span>
-                <span className="font-bold text-3xl text-[#024756]">R$ {total.toFixed(2)}</span>
+                <span className="font-bold text-3xl text-[#024756]">
+                  R${' '}
+                  {total.toLocaleString('pt-BR', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </span>
               </div>
               <Button
                 className="w-full h-14 text-lg bg-[#024756] hover:bg-[#024756]/90 shadow-md font-semibold"
-                disabled={cart.length === 0}
+                disabled={cart.length === 0 || total <= 0}
                 onClick={() => {
                   setPaymentMethod('Dinheiro')
                   setShowPayment(true)
@@ -326,7 +344,10 @@ export default function PDV() {
                 <h3 className="font-bold text-xl text-foreground">{selectedProduct.name}</h3>
                 <p className="text-3xl text-[#024756] font-black mt-2">
                   R${' '}
-                  {selectedProduct.sellPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                  {(Number(selectedProduct.sellPrice) || 0).toLocaleString('pt-BR', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
                 </p>
                 <p className="text-sm font-medium text-muted-foreground mt-3 bg-muted/50 px-3 py-1 rounded-full inline-block">
                   Estoque: {selectedProduct.currentStock} {selectedProduct.unit}
@@ -363,7 +384,11 @@ export default function PDV() {
             <div className="flex justify-between items-center p-4 bg-emerald-50 rounded-lg border border-emerald-100">
               <span className="font-medium text-emerald-800">Valor a Receber</span>
               <span className="text-2xl font-bold text-emerald-700">
-                R$ {total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                R${' '}
+                {total.toLocaleString('pt-BR', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
               </span>
             </div>
 
