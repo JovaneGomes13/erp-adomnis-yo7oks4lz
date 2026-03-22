@@ -134,41 +134,61 @@ export default function PDV() {
       // Simulate network request or processing delay for realism and idempotency verification
       await new Promise((resolve) => setTimeout(resolve, 800))
 
-      const method = paymentMethod
+      // Transaction Payload Stabilization: Guarantee structural integrity
+      const payload = {
+        transactionId: Date.now().toString(),
+        total: Number(total.toFixed(2)),
+        method: paymentMethod || 'Dinheiro',
+        date: new Date().toISOString(),
+        items: cart.map((i) => ({
+          productId: i.product.id,
+          name: i.product.name,
+          qty: Number(i.qty),
+          unitPrice: Number(i.product.sellPrice),
+          subtotal: Number((i.qty * i.product.sellPrice).toFixed(2)),
+        })),
+      }
+
+      if (!payload.method || payload.total <= 0 || payload.items.length === 0) {
+        throw new Error('Payload de transação corrompido. Abortando operação.')
+      }
 
       // 1. Stock Synchronization - Occurs only upon final confirmation
-      const itemsForKardex = cart.map((i) => ({
-        productId: i.product.id,
+      const itemsForKardex = payload.items.map((i) => ({
+        productId: i.productId,
         qty: i.qty,
-        document: `Venda PDV - ${method}`,
+        document: `Venda PDV - ${payload.method}`,
       }))
       registerSaleInInventory(itemsForKardex)
 
       // 2. Atomic Financial Integration
-      const dateObj = new Date()
+      const dateObj = new Date(payload.date)
       const dateStr = dateObj.toISOString().split('T')[0]
       const dateTimeStr = formatDate(dateObj)
-      const transactionId = Date.now().toString()
 
       // Always register the movement in Cash Flow / DRE regardless of payment method to maintain financial integrity
       addMovement({
-        id: transactionId,
+        id: `pdv_${payload.transactionId}`,
         date: dateTimeStr,
-        desc: `Venda PDV - ${method}`,
+        desc: `Venda PDV - ${payload.method}`,
         accountName: 'Vendas de Produtos',
         accountId: '1.1',
-        method: method,
-        val: total,
+        method: payload.method,
+        val: payload.total,
         type: 'in',
         status: 'Confirmado',
       })
 
       // Register Accounts Receivable logic based on the method terms
-      if (method === 'Dinheiro' || method === 'PIX') {
+      if (
+        payload.method === 'Dinheiro' ||
+        payload.method === 'PIX' ||
+        payload.method === 'Cartão Débito'
+      ) {
         addReceivable({
-          id: `rec_${transactionId}`,
-          description: `Venda PDV - ${method}`,
-          value: total,
+          id: `rec_${payload.transactionId}`,
+          description: `Venda PDV - ${payload.method}`,
+          value: payload.total,
           dueDate: dateStr,
           receiptDate: dateStr,
           accountId: '1.1',
@@ -178,14 +198,14 @@ export default function PDV() {
           vendedor: 'Terminal PDV',
         })
       } else {
-        const daysToAdd = method === 'Cartão Crédito' ? 30 : 1
+        const daysToAdd = 30 // Cartão Crédito
         const dueDateObj = new Date(dateObj.getTime() + daysToAdd * 24 * 60 * 60 * 1000)
         const dueDateStr = dueDateObj.toISOString().split('T')[0]
 
         addReceivable({
-          id: `rec_${transactionId}`,
-          description: `Venda PDV - ${method}`,
-          value: total,
+          id: `rec_${payload.transactionId}`,
+          description: `Venda PDV - ${payload.method}`,
+          value: payload.total,
           dueDate: dueDateStr,
           accountId: '1.1',
           accountName: 'Vendas de Produtos',
@@ -198,12 +218,14 @@ export default function PDV() {
       // 3. Success Feedback & Automated Reset
       toast({
         title: 'Venda realizada com sucesso!',
-        description: `Pagamento processado via ${method}. Estoque e financeiro atualizados.`,
+        description: `Pagamento processado via ${payload.method}. Estoque e financeiro atualizados.`,
         className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
       })
 
       setShowPayment(false)
-      setCart([])
+      setCart([]) // Resets total
+      setPaymentMethod('Dinheiro')
+      setSearchTerm('')
     } catch (error) {
       console.error('Erro no processamento da venda PDV:', error)
       toast({
