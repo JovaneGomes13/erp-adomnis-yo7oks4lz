@@ -27,6 +27,7 @@ import { NovaMovimentacaoModal } from '@/components/pdv/NovaMovimentacaoModal'
 import { useToast } from '@/hooks/use-toast'
 import useInventoryStore, { registerSaleInInventory, Product } from '@/stores/useInventoryStore'
 import useFinancialStore, { addMovement, addReceivable } from '@/stores/useFinancialStore'
+import { addNfce } from '@/stores/useNfceStore'
 import { formatDate } from '@/stores/main'
 
 export default function PDV() {
@@ -258,10 +259,20 @@ export default function PDV() {
         })
       }
 
+      // D. Fiscal NFC-e Queue Registration
+      addNfce({
+        id: `nfce_${payload.transactionId}`,
+        saleId: payload.transactionId,
+        date: dateTimeStr,
+        cliente: 'Consumidor Final',
+        valor: payload.total,
+        status: 'Pendente',
+      })
+
       // 4. Success Feedback
       toast({
         title: 'Venda realizada com sucesso!',
-        description: `Pagamento processado via ${payload.method}.`,
+        description: `NFC-e encaminhada para a fila de emissão.`,
         className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
       })
 
