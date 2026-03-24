@@ -74,7 +74,7 @@ const initialState: FiscalState = {
   ],
 }
 
-const useFiscalStore = createStore<FiscalState>(initialState)
+const useFiscalStore = createStore<FiscalState>(initialState, 'fiscal-store-v1')
 
 export const updateFiscalConfig = (config: Partial<FiscalConfig>) => {
   useFiscalStore.setState((s) => ({

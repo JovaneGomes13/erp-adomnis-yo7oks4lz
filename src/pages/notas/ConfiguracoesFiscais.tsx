@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { Building, Save, ShieldCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -18,18 +18,35 @@ export default function ConfiguracoesFiscais() {
   const { config } = useFiscalStore()
   const { toast } = useToast()
 
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
   const [formData, setFormData] = useState(config)
+
+  useEffect(() => {
+    setFormData(config)
+  }, [config])
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }))
+  }
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      const file = e.target.files[0]
+      setFormData((prev) => ({ ...prev, certificado: file.name }))
+      toast({
+        title: 'Certificado Carregado',
+        description: `O arquivo ${file.name} foi selecionado. Clique em Salvar para aplicar.`,
+      })
+    }
   }
 
   const handleSave = () => {
     updateFiscalConfig(formData)
     toast({
       title: 'Configurações Salvas',
-      description: 'Seu perfil fiscal foi atualizado com sucesso.',
-      className: 'bg-emerald-50 border-emerald-200',
+      description: 'Seu perfil fiscal e certificado foram atualizados com sucesso.',
+      className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
     })
   }
 
@@ -104,12 +121,21 @@ export default function ConfiguracoesFiscais() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="bg-muted/50 p-4 rounded-lg flex justify-between items-center border border-[#e6e6e6]">
+            <div className="bg-muted/50 p-4 rounded-lg flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border border-[#e6e6e6]">
               <div>
                 <p className="font-medium">Certificado Instalado</p>
                 <p className="text-sm text-muted-foreground">{formData.certificado}</p>
               </div>
-              <Button variant="outline">Substituir Certificado A1</Button>
+              <input
+                type="file"
+                accept=".pfx,.p12"
+                className="hidden"
+                ref={fileInputRef}
+                onChange={handleFileChange}
+              />
+              <Button variant="outline" onClick={() => fileInputRef.current?.click()}>
+                Substituir Certificado A1
+              </Button>
             </div>
             <div className="pt-4 flex justify-end">
               <Button
