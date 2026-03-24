@@ -9,6 +9,7 @@ export type FiscalConfig = {
   endereco: string
   certificado: string
   certificadoSenha?: string
+  ambiente: 'Homologação' | 'Produção'
 }
 
 export type Invoice = {
@@ -40,6 +41,7 @@ const initialState: FiscalState = {
     endereco: 'Av. Paulista, 1000, São Paulo - SP',
     certificado: 'A1 - Vence em 12/12/2026',
     certificadoSenha: 'senha_segura_123',
+    ambiente: 'Homologação',
   },
   invoices: [
     {
