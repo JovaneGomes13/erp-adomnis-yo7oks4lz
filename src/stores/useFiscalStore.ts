@@ -8,6 +8,7 @@ export type FiscalConfig = {
   regime: 'Simples Nacional' | 'Lucro Presumido' | 'Lucro Real'
   endereco: string
   certificado: string
+  certificadoSenha?: string
 }
 
 export type Invoice = {
@@ -38,6 +39,7 @@ const initialState: FiscalState = {
     regime: 'Simples Nacional',
     endereco: 'Av. Paulista, 1000, São Paulo - SP',
     certificado: 'A1 - Vence em 12/12/2026',
+    certificadoSenha: 'senha_segura_123',
   },
   invoices: [
     {

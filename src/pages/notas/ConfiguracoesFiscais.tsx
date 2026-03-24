@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { Building, Save, ShieldCheck } from 'lucide-react'
+import { Building, Save, ShieldCheck, Eye, EyeOff, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -21,6 +21,8 @@ export default function ConfiguracoesFiscais() {
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [formData, setFormData] = useState(config)
+  const [showPassword, setShowPassword] = useState(false)
+  const [isSaving, setIsSaving] = useState(false)
 
   useEffect(() => {
     setFormData(config)
@@ -33,22 +35,28 @@ export default function ConfiguracoesFiscais() {
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       const file = e.target.files[0]
-      setFormData((prev) => ({ ...prev, certificado: file.name }))
+      setFormData((prev) => ({ ...prev, certificado: file.name, certificadoSenha: '' }))
       toast({
         title: 'Certificado Carregado',
-        description: `O arquivo ${file.name} foi selecionado. Clique em Salvar para aplicar.`,
+        description: `O arquivo ${file.name} foi selecionado. Insira a senha e clique em Salvar.`,
       })
     }
   }
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    setIsSaving(true)
+    // Simulando tempo de resposta do servidor
+    await new Promise((resolve) => setTimeout(resolve, 1000))
     updateFiscalConfig(formData)
+    setIsSaving(false)
     toast({
       title: 'Configurações Salvas',
       description: 'Seu perfil fiscal e certificado foram atualizados com sucesso.',
       className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
     })
   }
+
+  const isSaveDisabled = !!(formData.certificado && !formData.certificadoSenha) || isSaving
 
   return (
     <div className="space-y-6 max-w-4xl animate-fade-in-up">
@@ -124,7 +132,9 @@ export default function ConfiguracoesFiscais() {
             <div className="bg-muted/50 p-4 rounded-lg flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border border-[#e6e6e6]">
               <div>
                 <p className="font-medium">Certificado Instalado</p>
-                <p className="text-sm text-muted-foreground">{formData.certificado}</p>
+                <p className="text-sm text-muted-foreground">
+                  {formData.certificado || 'Nenhum certificado instalado'}
+                </p>
               </div>
               <input
                 type="file"
@@ -137,12 +147,47 @@ export default function ConfiguracoesFiscais() {
                 Substituir Certificado A1
               </Button>
             </div>
+
+            <div className="max-w-md space-y-2">
+              <Label>Senha do Certificado</Label>
+              <div className="relative">
+                <Input
+                  name="certificadoSenha"
+                  type={showPassword ? 'text' : 'password'}
+                  value={formData.certificadoSenha || ''}
+                  onChange={handleChange}
+                  placeholder="Digite a senha"
+                  className="pr-10"
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="absolute right-0 top-0 h-full px-3 py-2 hover:bg-transparent text-muted-foreground"
+                  onClick={() => setShowPassword(!showPassword)}
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </Button>
+              </div>
+              {!formData.certificadoSenha && formData.certificado && (
+                <p className="text-sm text-destructive">
+                  A senha é obrigatória quando um certificado está presente.
+                </p>
+              )}
+            </div>
+
             <div className="pt-4 flex justify-end">
               <Button
                 onClick={handleSave}
+                disabled={isSaveDisabled}
                 className="bg-[#024756] hover:bg-[#024756]/90 text-white"
               >
-                <Save className="mr-2 h-4 w-4" /> Salvar Configurações
+                {isSaving ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <Save className="mr-2 h-4 w-4" />
+                )}
+                Salvar Configurações
               </Button>
             </div>
           </CardContent>
