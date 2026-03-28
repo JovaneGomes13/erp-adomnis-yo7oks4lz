@@ -1,16 +1,5 @@
 import { createStore } from './main'
 
-export type Customer = {
-  id: string
-  nome: string
-  documento: string
-  email: string
-  telefone: string
-  cidade: string
-  endereco: string
-  status: 'Ativo' | 'Inativo'
-}
-
 export type Supplier = {
   id: string
   razaoSocial: string
@@ -24,43 +13,10 @@ export type Supplier = {
 }
 
 type ContactState = {
-  customers: Customer[]
   suppliers: Supplier[]
 }
 
 const initialState: ContactState = {
-  customers: [
-    {
-      id: 'c1',
-      nome: 'Tech Solutions S/A',
-      documento: '12.345.678/0001-90',
-      email: 'financeiro@techsol.com',
-      telefone: '(11) 98765-4321',
-      cidade: 'São Paulo - SP',
-      endereco: 'Av. Paulista, 1000 - Bela Vista',
-      status: 'Ativo',
-    },
-    {
-      id: 'c2',
-      nome: 'Comércio Varejista Ltda',
-      documento: '98.765.432/0001-10',
-      email: 'contato@varejista.com.br',
-      telefone: '(19) 97654-3210',
-      cidade: 'Campinas - SP',
-      endereco: 'Rua Conceição, 250 - Centro',
-      status: 'Ativo',
-    },
-    {
-      id: 'c3',
-      nome: 'Consultoria Alpha',
-      documento: '45.123.890/0001-55',
-      email: 'admin@alpha.com',
-      telefone: '(21) 99999-8888',
-      cidade: 'Rio de Janeiro - RJ',
-      endereco: 'Av. Rio Branco, 156 - Centro',
-      status: 'Inativo',
-    },
-  ],
   suppliers: [
     {
       id: 's1',
@@ -88,20 +44,6 @@ const initialState: ContactState = {
 }
 
 const useContactStore = createStore<ContactState>(initialState)
-
-export const addCustomer = (customer: Omit<Customer, 'id'>) => {
-  useContactStore.setState((s) => ({
-    ...s,
-    customers: [{ ...customer, id: `c_${Date.now()}` }, ...s.customers],
-  }))
-}
-
-export const updateCustomer = (id: string, customer: Partial<Customer>) => {
-  useContactStore.setState((s) => ({
-    ...s,
-    customers: s.customers.map((c) => (c.id === id ? { ...c, ...customer } : c)),
-  }))
-}
 
 export const addSupplier = (supplier: Omit<Supplier, 'id'>) => {
   useContactStore.setState((s) => ({

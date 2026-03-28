@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import { Toaster } from '@/components/ui/toaster'
+import { AuthProvider } from '@/hooks/use-auth'
 import { Toaster as Sonner } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import Layout from './components/Layout'
@@ -27,38 +28,40 @@ import CurvaABC from './pages/relatorios/CurvaABC'
 import NotFound from './pages/NotFound'
 
 const App = () => (
-  <BrowserRouter>
-    <TooltipProvider>
-      <Toaster />
-      <Sonner />
-      <Routes>
-        <Route element={<Layout />}>
-          <Route path="/" element={<Index />} />
-          <Route path="/financeiro/pagar" element={<ContasPagar />} />
-          <Route path="/financeiro/receber" element={<ContasReceber />} />
-          <Route path="/financeiro/fluxo" element={<FluxoCaixa />} />
-          <Route path="/financeiro/dre" element={<DRE />} />
-          <Route path="/financeiro/contas" element={<ContasFinanceiras />} />
-          <Route path="/financeiro/conciliacao" element={<ConciliacaoBancaria />} />
-          <Route path="/financeiro/comissoes" element={<Comissoes />} />
-          <Route path="/notas/nfe" element={<EmitirNFe />} />
-          <Route path="/notas/nfse" element={<EmitirNFSe />} />
-          <Route path="/notas/historico" element={<HistoricoNotas />} />
-          <Route path="/notas/configuracoes" element={<ConfiguracoesFiscais />} />
-          <Route path="/cadastros/clientes" element={<Clientes />} />
-          <Route path="/cadastros/fornecedores" element={<Fornecedores />} />
-          <Route path="/cadastros/produtos" element={<Produtos />} />
-          <Route path="/estoque" element={<Estoque />} />
-          <Route path="/pdv" element={<PDV />} />
-          <Route path="/pdv/movimentacao" element={<Movimentacao />} />
-          <Route path="/pdv/vendas-vendedor" element={<VendasVendedor />} />
-          <Route path="/pdv/notas-fiscais" element={<NotasFiscaisPDV />} />
-          <Route path="/relatorios/curva-abc" element={<CurvaABC />} />
-        </Route>
-        <Route path="*" element={<NotFound />} />
-      </Routes>
-    </TooltipProvider>
-  </BrowserRouter>
+  <AuthProvider>
+    <BrowserRouter>
+      <TooltipProvider>
+        <Toaster />
+        <Sonner />
+        <Routes>
+          <Route element={<Layout />}>
+            <Route path="/" element={<Index />} />
+            <Route path="/financeiro/pagar" element={<ContasPagar />} />
+            <Route path="/financeiro/receber" element={<ContasReceber />} />
+            <Route path="/financeiro/fluxo" element={<FluxoCaixa />} />
+            <Route path="/financeiro/dre" element={<DRE />} />
+            <Route path="/financeiro/contas" element={<ContasFinanceiras />} />
+            <Route path="/financeiro/conciliacao" element={<ConciliacaoBancaria />} />
+            <Route path="/financeiro/comissoes" element={<Comissoes />} />
+            <Route path="/notas/nfe" element={<EmitirNFe />} />
+            <Route path="/notas/nfse" element={<EmitirNFSe />} />
+            <Route path="/notas/historico" element={<HistoricoNotas />} />
+            <Route path="/notas/configuracoes" element={<ConfiguracoesFiscais />} />
+            <Route path="/cadastros/clientes" element={<Clientes />} />
+            <Route path="/cadastros/fornecedores" element={<Fornecedores />} />
+            <Route path="/cadastros/produtos" element={<Produtos />} />
+            <Route path="/estoque" element={<Estoque />} />
+            <Route path="/pdv" element={<PDV />} />
+            <Route path="/pdv/movimentacao" element={<Movimentacao />} />
+            <Route path="/pdv/vendas-vendedor" element={<VendasVendedor />} />
+            <Route path="/pdv/notas-fiscais" element={<NotasFiscaisPDV />} />
+            <Route path="/relatorios/curva-abc" element={<CurvaABC />} />
+          </Route>
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </TooltipProvider>
+    </BrowserRouter>
+  </AuthProvider>
 )
 
 export default App
