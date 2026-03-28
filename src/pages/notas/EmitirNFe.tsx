@@ -28,7 +28,6 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Combobox } from '@/components/ui/combobox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
   Command,
@@ -40,7 +39,6 @@ import {
 } from '@/components/ui/command'
 import { useToast } from '@/hooks/use-toast'
 import { cn } from '@/lib/utils'
-import useInventoryStore from '@/stores/useInventoryStore'
 import useFiscalStore, { addInvoice } from '@/stores/useFiscalStore'
 import { addReceivable } from '@/stores/useFinancialStore'
 import pb from '@/lib/pocketbase/client'
@@ -59,7 +57,6 @@ export default function EmitirNFe() {
   const [step, setStep] = useState(1)
   const { toast } = useToast()
 
-  const { products } = useInventoryStore()
   const { config } = useFiscalStore()
 
   const [customerId, setCustomerId] = useState('')
@@ -74,6 +71,14 @@ export default function EmitirNFe() {
   const [customers, setCustomers] = useState<CustomerRecord[]>([])
   const [loadingCustomers, setLoadingCustomers] = useState(false)
   const [openCustomerCombo, setOpenCustomerCombo] = useState(false)
+
+  const [productSearchQuery, setProductSearchQuery] = useState('')
+  const [productDebouncedQuery, setProductDebouncedQuery] = useState('')
+  const [dbProducts, setDbProducts] = useState<any[]>([])
+  const [loadingProducts, setLoadingProducts] = useState(false)
+  const [openProductCombo, setOpenProductCombo] = useState(false)
+  const [selectedProductData, setSelectedProductData] = useState<any | null>(null)
+
   const [isEmitting, setIsEmitting] = useState(false)
 
   useEffect(() => {
@@ -105,7 +110,34 @@ export default function EmitirNFe() {
     fetchCustomers()
   }, [debouncedQuery])
 
-  const productOptions = (products || []).map((p) => ({ value: p.id, label: p.name }))
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      setProductDebouncedQuery(productSearchQuery)
+    }, 300)
+    return () => clearTimeout(handler)
+  }, [productSearchQuery])
+
+  useEffect(() => {
+    async function fetchProducts() {
+      setLoadingProducts(true)
+      try {
+        let filter = ''
+        if (productDebouncedQuery) {
+          filter = `name ~ "${productDebouncedQuery}" || sku ~ "${productDebouncedQuery}"`
+        }
+        const res = await pb.collection('products').getList(1, 50, {
+          filter,
+          sort: 'name',
+        })
+        setDbProducts(res.items)
+      } catch (err) {
+        console.error(err)
+      } finally {
+        setLoadingProducts(false)
+      }
+    }
+    fetchProducts()
+  }, [productDebouncedQuery])
 
   const totals = useMemo(() => {
     const totalProd = items.reduce((acc, item) => acc + item.qty * item.price, 0)
@@ -123,20 +155,21 @@ export default function EmitirNFe() {
   }, [items, config?.regime])
 
   const handleAddItem = () => {
-    const prod = (products || []).find((p) => p.id === currentProduct)
-    if (!prod) return
+    if (!selectedProductData || currentQty <= 0) return
     setItems([
       ...items,
       {
-        productId: prod.id,
-        name: prod.name,
+        productId: selectedProductData.id,
+        name: selectedProductData.name,
         qty: currentQty,
-        price: prod.sellPrice,
-        ncm: prod.ncm || '00000000',
+        price: selectedProductData.price,
+        ncm: selectedProductData.ncm || '00000000',
         cfop: '5102',
       },
     ])
     setCurrentProduct('')
+    setSelectedProductData(null)
+    setProductSearchQuery('')
     setCurrentQty(1)
   }
 
@@ -337,13 +370,77 @@ export default function EmitirNFe() {
             <div className="space-y-4">
               <div className="flex flex-col sm:flex-row gap-4 items-end bg-muted/30 p-4 rounded-lg border border-[#e6e6e6]">
                 <div className="flex-1 space-y-2 w-full">
-                  <Label>Produto</Label>
-                  <Combobox
-                    options={productOptions}
-                    value={currentProduct}
-                    onChange={setCurrentProduct}
-                    placeholder="Buscar produto..."
-                  />
+                  <Label>Buscar Produto</Label>
+                  <Popover open={openProductCombo} onOpenChange={setOpenProductCombo}>
+                    <PopoverTrigger asChild>
+                      <Button
+                        variant="outline"
+                        role="combobox"
+                        aria-expanded={openProductCombo}
+                        className="justify-between w-full font-normal"
+                      >
+                        {selectedProductData
+                          ? `${selectedProductData.name} - R$ ${selectedProductData.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
+                          : 'Selecione um produto...'}
+                        <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-[400px] sm:w-[500px] p-0" align="start">
+                      <Command shouldFilter={false}>
+                        <CommandInput
+                          placeholder="Buscar por nome ou SKU..."
+                          value={productSearchQuery}
+                          onValueChange={setProductSearchQuery}
+                        />
+                        <CommandList>
+                          {loadingProducts ? (
+                            <div className="p-4 text-center text-sm text-muted-foreground flex items-center justify-center">
+                              <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Buscando...
+                            </div>
+                          ) : (
+                            <>
+                              <CommandEmpty>Nenhum produto encontrado.</CommandEmpty>
+                              <CommandGroup>
+                                {dbProducts.map((p) => (
+                                  <CommandItem
+                                    key={p.id}
+                                    value={p.id}
+                                    onSelect={(currentValue) => {
+                                      const selected = dbProducts.find(
+                                        (prod) => prod.id === currentValue,
+                                      )
+                                      if (selected) {
+                                        setCurrentProduct(selected.id)
+                                        setSelectedProductData(selected)
+                                      }
+                                      setOpenProductCombo(false)
+                                    }}
+                                  >
+                                    <Check
+                                      className={cn(
+                                        'mr-2 h-4 w-4',
+                                        currentProduct === p.id ? 'opacity-100' : 'opacity-0',
+                                      )}
+                                    />
+                                    <div className="flex flex-col">
+                                      <span>{p.name}</span>
+                                      <span className="text-xs text-muted-foreground">
+                                        R${' '}
+                                        {p.price.toLocaleString('pt-BR', {
+                                          minimumFractionDigits: 2,
+                                        })}{' '}
+                                        {p.sku ? ` • SKU: ${p.sku}` : ''}
+                                      </span>
+                                    </div>
+                                  </CommandItem>
+                                ))}
+                              </CommandGroup>
+                            </>
+                          )}
+                        </CommandList>
+                      </Command>
+                    </PopoverContent>
+                  </Popover>
                 </div>
                 <div className="w-full sm:w-24 space-y-2">
                   <Label>Qtd</Label>
@@ -357,7 +454,7 @@ export default function EmitirNFe() {
                 <Button
                   variant="secondary"
                   onClick={handleAddItem}
-                  disabled={!currentProduct}
+                  disabled={!selectedProductData || currentQty <= 0}
                   className="w-full sm:w-auto"
                 >
                   <Plus className="h-4 w-4 mr-2" /> Adicionar
@@ -383,7 +480,22 @@ export default function EmitirNFe() {
                         <TableCell className="text-xs text-muted-foreground">
                           {item.ncm} / {item.cfop}
                         </TableCell>
-                        <TableCell className="text-center">{item.qty}</TableCell>
+                        <TableCell className="text-center">
+                          <Input
+                            type="number"
+                            min="1"
+                            className="w-20 mx-auto text-center h-8"
+                            value={item.qty}
+                            onChange={(e) => {
+                              const newQty = Number(e.target.value)
+                              if (newQty > 0) {
+                                const newItems = [...items]
+                                newItems[idx].qty = newQty
+                                setItems(newItems)
+                              }
+                            }}
+                          />
+                        </TableCell>
                         <TableCell className="text-right">
                           R$ {item.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                         </TableCell>
