@@ -47,6 +47,7 @@ import type { CustomerRecord } from '@/services/customers'
 type InvoiceItem = {
   productId: string
   name: string
+  sku: string
   qty: number
   price: number
   ncm: string
@@ -162,6 +163,7 @@ export default function EmitirNFe() {
       {
         productId: selectedProductData.id,
         name: selectedProductData.name,
+        sku: selectedProductData.sku || '',
         qty: currentQty,
         price: selectedProductData.price,
         ncm: selectedProductData.ncm || '00000000',
@@ -489,7 +491,14 @@ export default function EmitirNFe() {
                   <TableBody>
                     {items.map((item, idx) => (
                       <TableRow key={idx}>
-                        <TableCell className="font-medium">{item.name}</TableCell>
+                        <TableCell className="font-medium">
+                          {item.name}
+                          {item.sku && (
+                            <div className="text-xs text-muted-foreground font-normal">
+                              SKU: {item.sku}
+                            </div>
+                          )}
+                        </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
                           {item.ncm} / {item.cfop}
                         </TableCell>
@@ -599,9 +608,34 @@ export default function EmitirNFe() {
                         Contas a Receber gerado automaticamente
                       </span>
                     </p>
+                    <div className="mt-4 border-t border-emerald-100 pt-3">
+                      <p className="text-sm font-semibold text-[#024756] mb-2">
+                        Itens da Nota ({items.length}):
+                      </p>
+                      <ul className="text-sm text-muted-foreground space-y-1.5 max-h-32 overflow-y-auto pr-2">
+                        {items.map((item, idx) => (
+                          <li
+                            key={idx}
+                            className="flex gap-2 justify-between items-center bg-white/60 p-2 rounded"
+                          >
+                            <div className="flex gap-2 truncate">
+                              <span className="font-medium text-foreground">{item.qty}x</span>
+                              <span className="truncate">{item.name}</span>
+                              {item.sku && <span className="text-xs opacity-70">({item.sku})</span>}
+                            </div>
+                            <span className="font-medium text-foreground whitespace-nowrap">
+                              R${' '}
+                              {(item.qty * item.price).toLocaleString('pt-BR', {
+                                minimumFractionDigits: 2,
+                              })}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   </div>
                 </div>
-                <div className="text-left sm:text-right bg-white p-4 rounded-lg shadow-sm border border-emerald-100 w-full sm:w-auto">
+                <div className="text-left sm:text-right bg-white p-4 rounded-lg shadow-sm border border-emerald-100 w-full sm:w-auto self-start">
                   <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                     Valor Total da Nota
                   </p>
