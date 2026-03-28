@@ -49,18 +49,18 @@ export default function EmitirNFe() {
   const [currentProduct, setCurrentProduct] = useState('')
   const [currentQty, setCurrentQty] = useState(1)
 
-  const customerOptions = customers.map((c) => ({
+  const customerOptions = (customers || []).map((c) => ({
     value: c.id,
     label: `${c.nome} (${c.documento})`,
   }))
-  const productOptions = products.map((p) => ({ value: p.id, label: p.name }))
+  const productOptions = (products || []).map((p) => ({ value: p.id, label: p.name }))
 
-  const selectedCustomerData = customers.find((c) => c.id === customerId)
+  const selectedCustomerData = (customers || []).find((c) => c.id === customerId)
 
   const totals = useMemo(() => {
     const totalProd = items.reduce((acc, item) => acc + item.qty * item.price, 0)
     // Mock tax calculations based on regime
-    const isSimples = config.regime === 'Simples Nacional'
+    const isSimples = config?.regime === 'Simples Nacional'
     const icms = isSimples ? 0 : totalProd * 0.18
     const pisCofins = isSimples ? totalProd * 0.04 : totalProd * 0.0925
     return {
@@ -70,10 +70,10 @@ export default function EmitirNFe() {
       pisCofins,
       totalNota: totalProd + (isSimples ? 0 : icms),
     }
-  }, [items, config.regime])
+  }, [items, config?.regime])
 
   const handleAddItem = () => {
-    const prod = products.find((p) => p.id === currentProduct)
+    const prod = (products || []).find((p) => p.id === currentProduct)
     if (!prod) return
     setItems([
       ...items,
@@ -291,7 +291,7 @@ export default function EmitirNFe() {
               <div className="flex justify-between items-center border-b pb-4">
                 <p className="text-sm font-medium">Regime da Empresa:</p>
                 <span className="font-bold text-[#024756] bg-white px-3 py-1 rounded shadow-sm">
-                  {config.regime}
+                  {config?.regime || 'Não definido'}
                 </span>
               </div>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-6 pt-2">
