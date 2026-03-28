@@ -1,5 +1,14 @@
-import { useState, useMemo } from 'react'
-import { CheckCircle2, ChevronRight, FileText, Plus, Trash2 } from 'lucide-react'
+import { useState, useMemo, useEffect } from 'react'
+import {
+  CheckCircle2,
+  ChevronRight,
+  FileText,
+  Plus,
+  Trash2,
+  Check,
+  ChevronsUpDown,
+  Loader2,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -20,11 +29,22 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Combobox } from '@/components/ui/combobox'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command'
 import { useToast } from '@/hooks/use-toast'
-import useContactStore from '@/stores/useContactStore'
+import { cn } from '@/lib/utils'
 import useInventoryStore from '@/stores/useInventoryStore'
 import useFiscalStore, { addInvoice } from '@/stores/useFiscalStore'
 import { addReceivable } from '@/stores/useFinancialStore'
+import pb from '@/lib/pocketbase/client'
+import type { CustomerRecord } from '@/services/customers'
 
 type InvoiceItem = {
   productId: string
@@ -39,23 +59,53 @@ export default function EmitirNFe() {
   const [step, setStep] = useState(1)
   const { toast } = useToast()
 
-  const { customers } = useContactStore()
   const { products } = useInventoryStore()
   const { config } = useFiscalStore()
 
   const [customerId, setCustomerId] = useState('')
+  const [selectedCustomerData, setSelectedCustomerData] = useState<CustomerRecord | null>(null)
   const [items, setItems] = useState<InvoiceItem[]>([])
 
   const [currentProduct, setCurrentProduct] = useState('')
   const [currentQty, setCurrentQty] = useState(1)
 
-  const customerOptions = (customers || []).map((c) => ({
-    value: c.id,
-    label: `${c.nome} (${c.documento})`,
-  }))
-  const productOptions = (products || []).map((p) => ({ value: p.id, label: p.name }))
+  const [searchQuery, setSearchQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
+  const [customers, setCustomers] = useState<CustomerRecord[]>([])
+  const [loadingCustomers, setLoadingCustomers] = useState(false)
+  const [openCustomerCombo, setOpenCustomerCombo] = useState(false)
+  const [isEmitting, setIsEmitting] = useState(false)
 
-  const selectedCustomerData = (customers || []).find((c) => c.id === customerId)
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      setDebouncedQuery(searchQuery)
+    }, 300)
+    return () => clearTimeout(handler)
+  }, [searchQuery])
+
+  useEffect(() => {
+    async function fetchCustomers() {
+      setLoadingCustomers(true)
+      try {
+        let filter = ''
+        if (debouncedQuery) {
+          filter = `name ~ "${debouncedQuery}" || document ~ "${debouncedQuery}"`
+        }
+        const res = await pb.collection('customers').getList<CustomerRecord>(1, 50, {
+          filter,
+          sort: 'name',
+        })
+        setCustomers(res.items)
+      } catch (err) {
+        console.error(err)
+      } finally {
+        setLoadingCustomers(false)
+      }
+    }
+    fetchCustomers()
+  }, [debouncedQuery])
+
+  const productOptions = (products || []).map((p) => ({ value: p.id, label: p.name }))
 
   const totals = useMemo(() => {
     const totalProd = items.reduce((acc, item) => acc + item.qty * item.price, 0)
@@ -94,7 +144,7 @@ export default function EmitirNFe() {
     setItems(items.filter((_, i) => i !== idx))
   }
 
-  const handleEmit = () => {
+  const handleEmit = async () => {
     if (!selectedCustomerData || items.length === 0) {
       toast({
         title: 'Erro',
@@ -104,13 +154,21 @@ export default function EmitirNFe() {
       return
     }
 
+    setIsEmitting(true)
+
+    // Simulate SEFAZ integration delay
+    await new Promise((resolve) => setTimeout(resolve, 2000))
+
+    setIsEmitting(false)
+
+    const isProd = config?.ambiente === 'Produção'
     const nextInvoiceNum = `00${Math.floor(Math.random() * 1000) + 1000}`
 
     addInvoice({
       type: 'NFe',
       numero: nextInvoiceNum,
       clienteId: selectedCustomerData.id,
-      clienteNome: selectedCustomerData.nome,
+      clienteNome: selectedCustomerData.name,
       data: new Date().toLocaleDateString('pt-BR'),
       valor: totals.totalNota,
       status: 'Autorizada',
@@ -122,8 +180,8 @@ export default function EmitirNFe() {
 
     addReceivable({
       id: `rec_nfe_${Date.now()}`,
-      description: `NFe ${nextInvoiceNum} - ${selectedCustomerData.nome}`,
-      clienteName: selectedCustomerData.nome,
+      description: `NFe ${nextInvoiceNum} - ${selectedCustomerData.name}`,
+      clienteName: selectedCustomerData.name,
       value: totals.totalNota,
       dueDate: dueDate.toISOString().split('T')[0],
       accountId: '1.1',
@@ -132,13 +190,14 @@ export default function EmitirNFe() {
     })
 
     toast({
-      title: 'NFe Emitida com Sucesso!',
+      title: isProd ? 'NFe Emitida com Sucesso!' : 'NFe Emitida em Homologação',
       description: `A nota fiscal ${nextInvoiceNum} foi autorizada e o financeiro gerado.`,
-      className: 'bg-emerald-50 border-emerald-200',
+      className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
     })
 
     setStep(1)
     setCustomerId('')
+    setSelectedCustomerData(null)
     setItems([])
   }
 
@@ -179,29 +238,94 @@ export default function EmitirNFe() {
         <CardContent className="pt-6">
           {step === 1 && (
             <div className="space-y-4">
-              <div className="space-y-2">
+              <div className="space-y-2 flex flex-col">
                 <Label>Buscar Cliente Cadastrado</Label>
-                <Combobox
-                  options={customerOptions}
-                  value={customerId}
-                  onChange={setCustomerId}
-                  placeholder="Selecione um cliente..."
-                />
+                <Popover open={openCustomerCombo} onOpenChange={setOpenCustomerCombo}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant="outline"
+                      role="combobox"
+                      aria-expanded={openCustomerCombo}
+                      className="justify-between w-full font-normal"
+                    >
+                      {customerId && selectedCustomerData
+                        ? `${selectedCustomerData.name} (${selectedCustomerData.document})`
+                        : 'Selecione um cliente...'}
+                      <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-[400px] sm:w-[500px] p-0" align="start">
+                    <Command shouldFilter={false}>
+                      <CommandInput
+                        placeholder="Buscar por nome ou CPF/CNPJ..."
+                        value={searchQuery}
+                        onValueChange={setSearchQuery}
+                      />
+                      <CommandList>
+                        {loadingCustomers ? (
+                          <div className="p-4 text-center text-sm text-muted-foreground flex items-center justify-center">
+                            <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Buscando...
+                          </div>
+                        ) : (
+                          <>
+                            <CommandEmpty>Nenhum cliente encontrado.</CommandEmpty>
+                            <CommandGroup>
+                              {customers.map((c) => (
+                                <CommandItem
+                                  key={c.id}
+                                  value={c.id}
+                                  onSelect={(currentValue) => {
+                                    const selected = customers.find(
+                                      (cust) => cust.id === currentValue,
+                                    )
+                                    if (selected) {
+                                      setCustomerId(selected.id)
+                                      setSelectedCustomerData(selected)
+                                    }
+                                    setOpenCustomerCombo(false)
+                                  }}
+                                >
+                                  <Check
+                                    className={cn(
+                                      'mr-2 h-4 w-4',
+                                      customerId === c.id ? 'opacity-100' : 'opacity-0',
+                                    )}
+                                  />
+                                  <div className="flex flex-col">
+                                    <span>{c.name}</span>
+                                    <span className="text-xs text-muted-foreground">
+                                      {c.document}
+                                    </span>
+                                  </div>
+                                </CommandItem>
+                              ))}
+                            </CommandGroup>
+                          </>
+                        )}
+                      </CommandList>
+                    </Command>
+                  </PopoverContent>
+                </Popover>
               </div>
               {selectedCustomerData && (
                 <div className="grid grid-cols-2 gap-4 mt-4 p-4 bg-muted/30 rounded-lg border border-[#e6e6e6]">
                   <div className="space-y-1">
                     <Label className="text-xs text-muted-foreground">Razão Social</Label>
-                    <p className="font-medium">{selectedCustomerData.nome}</p>
+                    <p className="font-medium">{selectedCustomerData.name}</p>
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs text-muted-foreground">CNPJ/CPF</Label>
-                    <p className="font-medium">{selectedCustomerData.documento}</p>
+                    <p className="font-medium">{selectedCustomerData.document}</p>
                   </div>
                   <div className="space-y-1 col-span-2">
                     <Label className="text-xs text-muted-foreground">Endereço</Label>
                     <p className="font-medium">
-                      {selectedCustomerData.endereco} - {selectedCustomerData.cidade}
+                      {selectedCustomerData.street}, {selectedCustomerData.number}{' '}
+                      {selectedCustomerData.complement
+                        ? `- ${selectedCustomerData.complement}`
+                        : ''}{' '}
+                      - {selectedCustomerData.zip_code} - {selectedCustomerData.city}/
+                      {selectedCustomerData.state}
                     </p>
                   </div>
                 </div>
@@ -335,7 +459,13 @@ export default function EmitirNFe() {
                     <p className="text-sm text-muted-foreground mt-1">
                       Destinatário:{' '}
                       <span className="font-medium text-foreground">
-                        {selectedCustomerData?.nome}
+                        {selectedCustomerData?.name}
+                      </span>
+                    </p>
+                    <p className="text-sm text-muted-foreground">
+                      Ambiente:{' '}
+                      <span className="font-medium text-foreground">
+                        {config?.ambiente || 'Não definido'}
                       </span>
                     </p>
                     <p className="text-sm text-muted-foreground">
@@ -369,7 +499,7 @@ export default function EmitirNFe() {
           {step < 4 ? (
             <Button
               onClick={() => setStep(step + 1)}
-              className="bg-accent"
+              className="bg-accent text-white hover:bg-accent/90"
               disabled={(step === 1 && !customerId) || (step === 2 && items.length === 0)}
             >
               Avançar <ChevronRight className="ml-2 h-4 w-4" />
@@ -377,9 +507,16 @@ export default function EmitirNFe() {
           ) : (
             <Button
               onClick={handleEmit}
+              disabled={isEmitting || !customerId || items.length === 0}
               className="bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-8"
             >
-              Transmitir para SEFAZ
+              {isEmitting ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Transmitindo...
+                </>
+              ) : (
+                'Transmitir para SEFAZ'
+              )}
             </Button>
           )}
         </CardFooter>
