@@ -121,9 +121,10 @@ export default function EmitirNFe() {
     async function fetchProducts() {
       setLoadingProducts(true)
       try {
-        let filter = ''
+        const userId = pb.authStore.record?.id || ''
+        let filter = `stock > 0 && user_id = "${userId}"`
         if (productDebouncedQuery) {
-          filter = `name ~ "${productDebouncedQuery}" || sku ~ "${productDebouncedQuery}"`
+          filter += ` && (name ~ "${productDebouncedQuery}" || sku ~ "${productDebouncedQuery}")`
         }
         const res = await pb.collection('products').getList(1, 50, {
           filter,
@@ -399,7 +400,9 @@ export default function EmitirNFe() {
                             </div>
                           ) : (
                             <>
-                              <CommandEmpty>Nenhum produto encontrado.</CommandEmpty>
+                              <CommandEmpty>
+                                Nenhum produto com estoque disponível encontrado.
+                              </CommandEmpty>
                               <CommandGroup>
                                 {dbProducts.map((p) => (
                                   <CommandItem
@@ -430,6 +433,7 @@ export default function EmitirNFe() {
                                           minimumFractionDigits: 2,
                                         })}{' '}
                                         {p.sku ? ` • SKU: ${p.sku}` : ''}
+                                        {p.stock !== undefined ? ` • Estoque: ${p.stock}` : ''}
                                       </span>
                                     </div>
                                   </CommandItem>
@@ -447,14 +451,23 @@ export default function EmitirNFe() {
                   <Input
                     type="number"
                     min="1"
+                    max={selectedProductData?.stock || 9999}
                     value={currentQty}
-                    onChange={(e) => setCurrentQty(Number(e.target.value))}
+                    onChange={(e) => {
+                      const val = Number(e.target.value)
+                      const max = selectedProductData?.stock || 9999
+                      setCurrentQty(val > max ? max : val)
+                    }}
                   />
                 </div>
                 <Button
                   variant="secondary"
                   onClick={handleAddItem}
-                  disabled={!selectedProductData || currentQty <= 0}
+                  disabled={
+                    !selectedProductData ||
+                    currentQty <= 0 ||
+                    currentQty > (selectedProductData?.stock || 9999)
+                  }
                   className="w-full sm:w-auto"
                 >
                   <Plus className="h-4 w-4 mr-2" /> Adicionar

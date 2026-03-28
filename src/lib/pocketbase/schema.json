@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-03-28T20:51:22.036Z",
+  "generatedAt": "2026-03-28T21:06:06.865Z",
   "collections": [
     {
       "name": "users",
@@ -203,6 +203,12 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "stock",
+          "type": "number",
+          "required": true,
+          "system": false
         }
       ],
       "indexes": []
