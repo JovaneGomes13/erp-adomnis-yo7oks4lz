@@ -52,6 +52,8 @@ type InvoiceItem = {
   price: number
   ncm: string
   cfop: string
+  stock: number
+  description: string
 }
 
 export default function EmitirNFe() {
@@ -168,6 +170,8 @@ export default function EmitirNFe() {
         price: selectedProductData.price,
         ncm: selectedProductData.ncm || '00000000',
         cfop: '5102',
+        stock: selectedProductData.stock || 0,
+        description: selectedProductData.description || '',
       },
     ])
     setCurrentProduct('')
@@ -429,6 +433,11 @@ export default function EmitirNFe() {
                                     />
                                     <div className="flex flex-col">
                                       <span>{p.name}</span>
+                                      {p.description && (
+                                        <span className="text-xs text-muted-foreground truncate max-w-[300px]">
+                                          {p.description}
+                                        </span>
+                                      )}
                                       <span className="text-xs text-muted-foreground">
                                         R${' '}
                                         {p.price.toLocaleString('pt-BR', {
@@ -498,6 +507,11 @@ export default function EmitirNFe() {
                               SKU: {item.sku}
                             </div>
                           )}
+                          {item.description && (
+                            <div className="text-xs text-muted-foreground font-normal truncate max-w-[200px]">
+                              {item.description}
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
                           {item.ncm} / {item.cfop}
@@ -506,10 +520,12 @@ export default function EmitirNFe() {
                           <Input
                             type="number"
                             min="1"
+                            max={item.stock}
                             className="w-20 mx-auto text-center h-8"
                             value={item.qty}
                             onChange={(e) => {
-                              const newQty = Number(e.target.value)
+                              let newQty = Number(e.target.value)
+                              if (newQty > item.stock) newQty = item.stock
                               if (newQty > 0) {
                                 const newItems = [...items]
                                 newItems[idx].qty = newQty
