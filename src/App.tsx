@@ -25,6 +25,7 @@ import Movimentacao from './pages/pdv/Movimentacao'
 import VendasVendedor from './pages/pdv/VendasVendedor'
 import NotasFiscaisPDV from './pages/pdv/NotasFiscais'
 import CurvaABC from './pages/relatorios/CurvaABC'
+import ImportarXML from './pages/compras/ImportarXML'
 import NotFound from './pages/NotFound'
 
 const App = () => (
@@ -56,6 +57,7 @@ const App = () => (
             <Route path="/pdv/vendas-vendedor" element={<VendasVendedor />} />
             <Route path="/pdv/notas-fiscais" element={<NotasFiscaisPDV />} />
             <Route path="/relatorios/curva-abc" element={<CurvaABC />} />
+            <Route path="/compras/importar-xml" element={<ImportarXML />} />
           </Route>
           <Route path="*" element={<NotFound />} />
         </Routes>

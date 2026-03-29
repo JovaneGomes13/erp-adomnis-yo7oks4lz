@@ -21,6 +21,7 @@ import {
   Truck,
   Settings,
   Store,
+  ShoppingCart,
 } from 'lucide-react'
 import {
   Sidebar,
@@ -224,6 +225,24 @@ export function AppSidebar() {
                   <Link to="/relatorios/curva-abc">
                     <BarChart3 />
                     <span>Curva ABC</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        <SidebarGroup>
+          <SidebarGroupLabel className="text-sidebar-foreground/60">
+            Compras & Importação
+          </SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/compras/importar-xml')}>
+                  <Link to="/compras/importar-xml">
+                    <ShoppingCart />
+                    <span>Importar NFe (XML)</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
