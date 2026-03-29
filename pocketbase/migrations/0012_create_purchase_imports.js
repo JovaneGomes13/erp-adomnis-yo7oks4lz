@@ -1,5 +1,7 @@
 migrate(
   (app) => {
+    const suppliersCollection = app.findCollectionByNameOrId('suppliers')
+
     const collection = new Collection({
       name: 'purchase_imports',
       type: 'base',
@@ -23,7 +25,7 @@ migrate(
           name: 'supplier_id',
           type: 'relation',
           required: true,
-          collectionId: 'suppliers',
+          collectionId: suppliersCollection.id,
           cascadeDelete: false,
           maxSelect: 1,
         },
