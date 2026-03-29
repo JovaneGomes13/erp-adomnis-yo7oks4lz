@@ -1,5 +1,7 @@
 export interface ParsedXML {
   nfeKey: string
+  invoiceNumber: string
+  issueDate: string
   emitente: {
     cnpj: string
     nome: string
@@ -17,6 +19,7 @@ export interface ParsedXML {
     cProd: string
     xProd: string
     ncm: string
+    uCom: string
     qCom: number
     vUnCom: number
     vProd: number
@@ -37,6 +40,10 @@ export function parseNFeXML(xmlString: string): ParsedXML | null {
   if (!infNFe) return null
 
   const nfeKey = infNFe.getAttribute('Id')?.replace('NFe', '') || ''
+
+  const ide = infNFe.getElementsByTagName('ide')[0]
+  const invoiceNumber = ide?.getElementsByTagName('nNF')[0]?.textContent || ''
+  const issueDate = ide?.getElementsByTagName('dhEmi')[0]?.textContent || new Date().toISOString()
 
   const emit = infNFe.getElementsByTagName('emit')[0]
   let cnpj = emit?.getElementsByTagName('CNPJ')[0]?.textContent || ''
@@ -62,6 +69,7 @@ export function parseNFeXML(xmlString: string): ParsedXML | null {
         cProd: prod.getElementsByTagName('cProd')[0]?.textContent || '',
         xProd: prod.getElementsByTagName('xProd')[0]?.textContent || '',
         ncm: prod.getElementsByTagName('NCM')[0]?.textContent || '',
+        uCom: prod.getElementsByTagName('uCom')[0]?.textContent || 'UN',
         qCom: parseFloat(prod.getElementsByTagName('qCom')[0]?.textContent || '0'),
         vUnCom: parseFloat(prod.getElementsByTagName('vUnCom')[0]?.textContent || '0'),
         vProd: parseFloat(prod.getElementsByTagName('vProd')[0]?.textContent || '0'),
@@ -85,16 +93,17 @@ export function parseNFeXML(xmlString: string): ParsedXML | null {
   }
 
   if (cobranca.length === 0) {
-    const dhEmi = infNFe.getElementsByTagName('dhEmi')[0]?.textContent || new Date().toISOString()
     cobranca.push({
       nDup: '001',
-      dVenc: dhEmi.split('T')[0],
+      dVenc: issueDate.split('T')[0],
       vDup: vNF,
     })
   }
 
   return {
     nfeKey,
+    invoiceNumber,
+    issueDate,
     emitente: {
       cnpj,
       nome,

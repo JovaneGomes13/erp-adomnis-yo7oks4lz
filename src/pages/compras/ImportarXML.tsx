@@ -19,6 +19,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/hooks/use-toast'
 import { parseNFeXML, ParsedXML } from '@/lib/xml-parser'
 import pb from '@/lib/pocketbase/client'
@@ -26,14 +28,23 @@ import { useAuth } from '@/hooks/use-auth'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { addPayable } from '@/stores/useFinancialStore'
 import { addProduct, adjustStock } from '@/stores/useInventoryStore'
+import { ImportHistory } from '@/components/compras/ImportHistory'
+
+type ImportLog = {
+  name: string
+  status: 'success' | 'error'
+  details: string
+}
 
 export default function ImportarXML() {
   const [parsedData, setParsedData] = useState<ParsedXML | null>(null)
   const [category, setCategory] = useState<string>('')
   const [loading, setLoading] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
-  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [importLogs, setImportLogs] = useState<ImportLog[]>([])
+  const [importComplete, setImportComplete] = useState(false)
 
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const { toast } = useToast()
   const navigate = useNavigate()
   const { user } = useAuth()
@@ -42,7 +53,7 @@ export default function ImportarXML() {
     if (!file.name.toLowerCase().endsWith('.xml')) {
       toast({
         title: 'Formato inválido',
-        description: 'Por favor, selecione um arquivo XML.',
+        description: 'Selecione um arquivo XML.',
         variant: 'destructive',
       })
       return
@@ -54,10 +65,12 @@ export default function ImportarXML() {
       const parsed = parseNFeXML(content)
       if (parsed) {
         setParsedData(parsed)
+        setImportLogs([])
+        setImportComplete(false)
       } else {
         toast({
           title: 'XML Inválido',
-          description: 'Não foi possível encontrar a tag <infNFe>. Verifique se é uma NFe válida.',
+          description: 'Não foi possível ler a NFe.',
           variant: 'destructive',
         })
       }
@@ -68,24 +81,43 @@ export default function ImportarXML() {
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault()
     setIsDragging(false)
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      handleFile(e.dataTransfer.files[0])
-    }
+    if (e.dataTransfer.files?.length) handleFile(e.dataTransfer.files[0])
+  }
+
+  const resetImport = () => {
+    setParsedData(null)
+    setImportLogs([])
+    setImportComplete(false)
+    setCategory('')
   }
 
   const handleImport = async () => {
     if (!parsedData || !category || !user) return
     setLoading(true)
+    setImportLogs([])
+    setImportComplete(false)
+
     try {
+      const existing = await pb.collection('purchase_imports').getList(1, 1, {
+        filter: `nfe_key = '${parsedData.nfeKey}' && user_id = '${user.id}'`,
+      })
+      if (existing.items.length > 0) {
+        toast({
+          title: 'Importação Duplicada',
+          description: 'Esta NFe já foi importada.',
+          variant: 'destructive',
+        })
+        setLoading(false)
+        return
+      }
+
       let supplier
       try {
         const records = await pb.collection('suppliers').getList(1, 1, {
           filter: `document = '${parsedData.emitente.cnpj}' && user_id = '${user.id}'`,
         })
         if (records.items.length > 0) supplier = records.items[0]
-      } catch (e) {
-        // ignore error if not found
-      }
+      } catch (e) {}
 
       if (!supplier) {
         supplier = await pb.collection('suppliers').create({
@@ -103,44 +135,58 @@ export default function ImportarXML() {
       }
 
       for (const prod of parsedData.produtos) {
-        let product
         try {
-          const pRecords = await pb.collection('products').getList(1, 1, {
-            filter: `(sku = '${prod.cProd}' || name = '${prod.xProd}') && user_id = '${user.id}'`,
-          })
-          if (pRecords.items.length > 0) product = pRecords.items[0]
-        } catch (e) {
-          // ignore error if not found
-        }
+          let product
+          try {
+            const pRecords = await pb.collection('products').getList(1, 1, {
+              filter: `(sku = '${prod.cProd}' || name = '${prod.xProd}') && user_id = '${user.id}'`,
+            })
+            if (pRecords.items.length > 0) product = pRecords.items[0]
+          } catch (e) {}
 
-        if (product) {
-          await pb.collection('products').update(product.id, {
-            stock: (product.stock || 0) + prod.qCom,
-            cost_price: prod.vUnCom,
-            ncm: prod.ncm,
-          })
-          adjustStock(product.id, prod.qCom, 'in', `NF ${parsedData.nfeKey.slice(-9)}`)
-        } else {
-          await pb.collection('products').create({
-            user_id: user.id,
-            name: prod.xProd,
-            sku: prod.cProd,
-            price: prod.vUnCom * 1.5,
-            cost_price: prod.vUnCom,
-            stock: prod.qCom,
-            ncm: prod.ncm,
-          })
-          addProduct({
-            name: prod.xProd,
-            sku: prod.cProd,
-            ean: '',
-            unit: 'UN',
-            currentStock: prod.qCom,
-            minStock: 5,
-            costPrice: prod.vUnCom,
-            sellPrice: prod.vUnCom * 1.5,
-            ncm: prod.ncm,
-          })
+          if (product) {
+            await pb.collection('products').update(product.id, {
+              stock: (product.stock || 0) + prod.qCom,
+              cost_price: prod.vUnCom,
+              ncm: prod.ncm,
+            })
+            adjustStock(product.id, prod.qCom, 'in', `NF ${parsedData.nfeKey.slice(-9)}`)
+            setImportLogs((prev) => [
+              ...prev,
+              { name: prod.xProd, status: 'success', details: 'Estoque atualizado' },
+            ])
+          } else {
+            await pb.collection('products').create({
+              user_id: user.id,
+              name: prod.xProd,
+              sku: prod.cProd,
+              price: prod.vUnCom * 1.5,
+              cost_price: prod.vUnCom,
+              stock: prod.qCom,
+              ncm: prod.ncm,
+              unit: prod.uCom || 'UN',
+            })
+            addProduct({
+              name: prod.xProd,
+              sku: prod.cProd,
+              ean: '',
+              unit: prod.uCom || 'UN',
+              currentStock: prod.qCom,
+              minStock: 5,
+              costPrice: prod.vUnCom,
+              sellPrice: prod.vUnCom * 1.5,
+              ncm: prod.ncm,
+            })
+            setImportLogs((prev) => [
+              ...prev,
+              { name: prod.xProd, status: 'success', details: 'Novo produto criado' },
+            ])
+          }
+        } catch (e) {
+          setImportLogs((prev) => [
+            ...prev,
+            { name: prod.xProd, status: 'error', details: getErrorMessage(e) },
+          ])
         }
       }
 
@@ -168,8 +214,17 @@ export default function ImportarXML() {
         })
       }
 
-      toast({ title: 'Sucesso!', description: 'XML importado e dados atualizados com sucesso.' })
-      navigate('/financeiro/pagar')
+      await pb.collection('purchase_imports').create({
+        user_id: user.id,
+        nfe_key: parsedData.nfeKey,
+        invoice_number: parsedData.invoiceNumber,
+        supplier_id: supplier.id,
+        total_amount: parsedData.totalNF,
+        issue_date: new Date(parsedData.issueDate).toISOString(),
+      })
+
+      setImportComplete(true)
+      toast({ title: 'Sucesso!', description: 'XML importado com sucesso.' })
     } catch (error) {
       toast({
         title: 'Erro na importação',
@@ -186,193 +241,247 @@ export default function ImportarXML() {
 
   return (
     <div className="flex flex-col gap-6 p-6 animate-fade-in">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Importar NFe</h1>
-          <p className="text-muted-foreground mt-1">
-            Importe arquivos XML para cadastrar fornecedores e atualizar o estoque automaticamente.
-          </p>
-        </div>
+      <div>
+        <h1 className="text-3xl font-bold tracking-tight">Importar NFe</h1>
+        <p className="text-muted-foreground mt-1">
+          Importe arquivos XML para processar compras automaticamente.
+        </p>
       </div>
 
-      {!parsedData ? (
-        <Card className="border-dashed shadow-sm">
-          <CardContent
-            className={`flex flex-col items-center justify-center p-16 transition-colors rounded-xl ${isDragging ? 'bg-primary/5 border-primary' : 'bg-muted/30'}`}
-            onDragOver={(e) => {
-              e.preventDefault()
-              setIsDragging(true)
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={handleDrop}
-          >
-            <div className="p-5 rounded-full bg-primary/10 mb-6">
-              <UploadCloud className="w-12 h-12 text-primary" />
+      <Tabs defaultValue="import" className="w-full">
+        <TabsList className="mb-4">
+          <TabsTrigger value="import">Nova Importação</TabsTrigger>
+          <TabsTrigger value="history">Histórico</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="history">
+          <ImportHistory />
+        </TabsContent>
+
+        <TabsContent value="import" className="space-y-6">
+          {!parsedData ? (
+            <Card className="border-dashed shadow-sm">
+              <CardContent
+                className={`flex flex-col items-center justify-center p-16 transition-colors rounded-xl ${isDragging ? 'bg-primary/5 border-primary' : 'bg-muted/30'}`}
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setIsDragging(true)
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={handleDrop}
+              >
+                <div className="p-5 rounded-full bg-primary/10 mb-6">
+                  <UploadCloud className="w-12 h-12 text-primary" />
+                </div>
+                <h3 className="text-2xl font-semibold mb-2">Arraste seu arquivo XML aqui</h3>
+                <p className="text-muted-foreground mb-8 text-center max-w-sm">
+                  Suporta arquivos padrão Sefaz contendo a tag de faturamento.
+                </p>
+                <Button onClick={() => fileInputRef.current?.click()} size="lg">
+                  Selecionar Arquivo
+                </Button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".xml"
+                  className="hidden"
+                  onChange={(e) => e.target.files && handleFile(e.target.files[0])}
+                />
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="grid gap-6 animate-fade-in-up">
+              <div className="grid md:grid-cols-2 gap-4">
+                <Card>
+                  <CardHeader className="pb-3 bg-muted/20 border-b">
+                    <CardTitle className="text-lg flex items-center gap-2">
+                      <AlertCircle className="w-5 h-5 text-blue-500" /> Dados do Fornecedor
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="grid gap-3 pt-4 text-sm">
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Razão Social:</span>
+                      <span className="font-medium">{parsedData.emitente.nome}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">CNPJ:</span>
+                      <span className="font-medium">{parsedData.emitente.cnpj}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Cidade/UF:</span>
+                      <span className="font-medium">
+                        {parsedData.emitente.municipio}/{parsedData.emitente.uf}
+                      </span>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader className="pb-3 bg-muted/20 border-b">
+                    <CardTitle className="text-lg flex items-center gap-2">
+                      <FileText className="w-5 h-5 text-emerald-500" /> Resumo Financeiro
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="grid gap-3 pt-4 text-sm">
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Chave NFe:</span>
+                      <span className="font-medium truncate max-w-[150px]">
+                        {parsedData.nfeKey}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Valor Total:</span>
+                      <span className="font-medium text-lg text-emerald-600">
+                        {formatCurrency(parsedData.totalNF)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">Parcelas:</span>
+                      <span className="font-medium">{parsedData.cobranca.length}</span>
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+
+              {!importLogs.length && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle>Produtos Identificados ({parsedData.produtos.length})</CardTitle>
+                    <CardDescription>
+                      Resumo dos itens encontrados no XML para pré-validação.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="max-h-[300px] overflow-auto border rounded-md">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>SKU</TableHead>
+                            <TableHead>Descrição</TableHead>
+                            <TableHead>Unid</TableHead>
+                            <TableHead className="text-right">Qtd</TableHead>
+                            <TableHead className="text-right">Total</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {parsedData.produtos.map((p, i) => (
+                            <TableRow key={i}>
+                              <TableCell className="font-mono text-xs">{p.cProd}</TableCell>
+                              <TableCell className="max-w-[200px] truncate">{p.xProd}</TableCell>
+                              <TableCell>{p.uCom}</TableCell>
+                              <TableCell className="text-right">{p.qCom}</TableCell>
+                              <TableCell className="text-right font-medium">
+                                {formatCurrency(p.vProd)}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
+
+              {importLogs.length > 0 && (
+                <Card className="border-primary/20 shadow-sm animate-fade-in-up">
+                  <CardHeader className="flex flex-row items-center justify-between">
+                    <div>
+                      <CardTitle>Log de Importação</CardTitle>
+                      <CardDescription>Status do processamento em tempo real</CardDescription>
+                    </div>
+                    {!importComplete && <Loader2 className="h-5 w-5 animate-spin text-primary" />}
+                  </CardHeader>
+                  <CardContent>
+                    <div className="max-h-[400px] overflow-auto border rounded-md">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Item</TableHead>
+                            <TableHead>Status</TableHead>
+                            <TableHead>Detalhes</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {importLogs.map((log, i) => (
+                            <TableRow key={i}>
+                              <TableCell className="max-w-[200px] truncate">{log.name}</TableCell>
+                              <TableCell>
+                                {log.status === 'success' ? (
+                                  <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100">
+                                    Sucesso
+                                  </Badge>
+                                ) : (
+                                  <Badge variant="destructive">Erro</Badge>
+                                )}
+                              </TableCell>
+                              <TableCell className="text-muted-foreground text-sm">
+                                {log.details}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                    {importComplete && (
+                      <div className="mt-4 flex justify-end">
+                        <Button onClick={resetImport} variant="outline" className="mr-2">
+                          Nova Importação
+                        </Button>
+                        <Button onClick={() => navigate('/financeiro/pagar')}>
+                          Ir para Contas a Pagar
+                        </Button>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
+
+              {!importLogs.length && (
+                <Card className="border-primary/20 bg-primary/5 shadow-sm">
+                  <CardContent className="flex flex-col md:flex-row items-end gap-4 pt-6">
+                    <div className="flex-1 w-full space-y-2">
+                      <Label>Categoria da Despesa</Label>
+                      <Select value={category} onValueChange={setCategory}>
+                        <SelectTrigger className="bg-background">
+                          <SelectValue placeholder="Selecione a categoria" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="Mercadorias para Revenda">
+                            Mercadorias para Revenda
+                          </SelectItem>
+                          <SelectItem value="Matéria Prima">Matéria Prima</SelectItem>
+                          <SelectItem value="Consumo">Material de Consumo</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="flex gap-3 w-full md:w-auto">
+                      <Button
+                        variant="outline"
+                        className="w-full md:w-auto bg-background"
+                        onClick={resetImport}
+                      >
+                        Cancelar
+                      </Button>
+                      <Button
+                        className="w-full md:w-auto"
+                        onClick={handleImport}
+                        disabled={!category || loading}
+                      >
+                        {loading ? (
+                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="mr-2 h-4 w-4" />
+                        )}
+                        Confirmar e Importar
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
             </div>
-            <h3 className="text-2xl font-semibold mb-2">Arraste seu arquivo XML aqui</h3>
-            <p className="text-muted-foreground mb-8 text-center max-w-sm">
-              Suporta arquivos padrão Sefaz contendo a tag de faturamento.
-            </p>
-            <Button onClick={() => fileInputRef.current?.click()} size="lg" className="px-8">
-              Selecionar Arquivo
-            </Button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".xml"
-              className="hidden"
-              onChange={(e) => e.target.files && handleFile(e.target.files[0])}
-            />
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="grid gap-6 animate-fade-in-up">
-          <div className="grid md:grid-cols-2 gap-4">
-            <Card>
-              <CardHeader className="pb-3 bg-muted/20 border-b">
-                <CardTitle className="text-lg flex items-center gap-2">
-                  <AlertCircle className="w-5 h-5 text-blue-500" />
-                  Dados do Fornecedor
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="grid gap-3 pt-4 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Razão Social:</span>{' '}
-                  <span className="font-medium text-right">{parsedData.emitente.nome}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">CNPJ:</span>{' '}
-                  <span className="font-medium text-right">{parsedData.emitente.cnpj}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Cidade/UF:</span>{' '}
-                  <span className="font-medium text-right">
-                    {parsedData.emitente.municipio}/{parsedData.emitente.uf}
-                  </span>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="pb-3 bg-muted/20 border-b">
-                <CardTitle className="text-lg flex items-center gap-2">
-                  <FileText className="w-5 h-5 text-emerald-500" />
-                  Resumo Financeiro
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="grid gap-3 pt-4 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Chave NFe:</span>{' '}
-                  <span
-                    className="font-medium truncate max-w-[150px] md:max-w-[200px]"
-                    title={parsedData.nfeKey}
-                  >
-                    {parsedData.nfeKey}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Valor Total:</span>{' '}
-                  <span className="font-medium text-lg text-emerald-600">
-                    {formatCurrency(parsedData.totalNF)}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Parcelas:</span>{' '}
-                  <span className="font-medium">{parsedData.cobranca.length}</span>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Produtos Identificados</CardTitle>
-              <CardDescription>
-                Estes produtos terão seus estoques atualizados na base de dados.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>SKU</TableHead>
-                      <TableHead>Descrição</TableHead>
-                      <TableHead>NCM</TableHead>
-                      <TableHead className="text-right">Qtd</TableHead>
-                      <TableHead className="text-right">V. Unit</TableHead>
-                      <TableHead className="text-right">Total</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {parsedData.produtos.map((p, i) => (
-                      <TableRow key={i}>
-                        <TableCell className="font-mono text-xs">{p.cProd}</TableCell>
-                        <TableCell className="max-w-[250px] truncate" title={p.xProd}>
-                          {p.xProd}
-                        </TableCell>
-                        <TableCell>{p.ncm}</TableCell>
-                        <TableCell className="text-right">{p.qCom}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(p.vUnCom)}</TableCell>
-                        <TableCell className="text-right font-medium">
-                          {formatCurrency(p.vProd)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="border-primary/20 bg-primary/5 shadow-sm">
-            <CardHeader>
-              <CardTitle>Finalizar Importação</CardTitle>
-              <CardDescription>
-                Classifique esta compra no plano de contas para gerar a previsão de pagamento.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col md:flex-row items-end gap-4">
-              <div className="flex-1 w-full space-y-2">
-                <Label>Categoria da Despesa</Label>
-                <Select value={category} onValueChange={setCategory}>
-                  <SelectTrigger className="bg-background">
-                    <SelectValue placeholder="Selecione a categoria contábil" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Mercadorias para Revenda">
-                      Mercadorias para Revenda
-                    </SelectItem>
-                    <SelectItem value="Matéria Prima">Matéria Prima</SelectItem>
-                    <SelectItem value="Consumo">Material de Consumo</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex gap-3 w-full md:w-auto">
-                <Button
-                  variant="outline"
-                  className="w-full md:w-auto bg-background"
-                  onClick={() => setParsedData(null)}
-                >
-                  Cancelar
-                </Button>
-                <Button
-                  className="w-full md:w-auto"
-                  onClick={handleImport}
-                  disabled={!category || loading}
-                >
-                  {loading ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : (
-                    <CheckCircle2 className="mr-2 h-4 w-4" />
-                  )}
-                  Confirmar e Importar
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      )}
+          )}
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }
