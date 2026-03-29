@@ -83,7 +83,9 @@ export default function ImportarXML() {
           filter: `document = '${parsedData.emitente.cnpj}' && user_id = '${user.id}'`,
         })
         if (records.items.length > 0) supplier = records.items[0]
-      } catch (e) {}
+      } catch (e) {
+        // ignore error if not found
+      }
 
       if (!supplier) {
         supplier = await pb.collection('suppliers').create({
@@ -107,7 +109,9 @@ export default function ImportarXML() {
             filter: `(sku = '${prod.cProd}' || name = '${prod.xProd}') && user_id = '${user.id}'`,
           })
           if (pRecords.items.length > 0) product = pRecords.items[0]
-        } catch (e) {}
+        } catch (e) {
+          // ignore error if not found
+        }
 
         if (product) {
           await pb.collection('products').update(product.id, {
