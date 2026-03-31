@@ -1,5 +1,5 @@
-import { useState, useMemo } from 'react'
-import { Plus, Landmark, PiggyBank, TrendingUp, CreditCard, ArrowRight } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { Plus, Landmark, ArrowRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -20,89 +20,54 @@ import {
   DialogTrigger,
   DialogFooter,
 } from '@/components/ui/dialog'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/hooks/use-toast'
-import useFinancialStore, {
-  addFinancialAccount,
-  FinancialAccountType,
-} from '@/stores/useFinancialStore'
+import { useAuth } from '@/hooks/use-auth'
+import { getBankAccounts, createBankAccount } from '@/services/financial'
+import { useRealtime } from '@/hooks/use-realtime'
 
 export default function ContasFinanceiras() {
-  const { financialAccounts, receivables } = useFinancialStore()
+  const { user } = useAuth()
   const { toast } = useToast()
   const [open, setOpen] = useState(false)
+  const [accounts, setAccounts] = useState<any[]>([])
 
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault()
-    const fd = new FormData(e.currentTarget)
-
-    addFinancialAccount({
-      id: `acc_${Date.now()}`,
-      name: fd.get('name') as string,
-      type: fd.get('type') as FinancialAccountType,
-      balance: parseFloat(fd.get('balance') as string) || 0,
-    })
-
-    toast({
-      title: 'Conta Criada',
-      description: 'A nova conta financeira foi adicionada com sucesso.',
-      className: 'bg-emerald-50 border-emerald-200',
-    })
-    setOpen(false)
+  const loadData = async () => {
+    try {
+      const data = await getBankAccounts()
+      setAccounts(data)
+    } catch (e) {}
   }
 
-  const getTypeIcon = (type: string) => {
-    switch (type) {
-      case 'Caixinha':
-        return <PiggyBank className="w-4 h-4 text-amber-500" />
-      case 'Bancos':
-        return <Landmark className="w-4 h-4 text-blue-500" />
-      case 'Aplicação':
-        return <TrendingUp className="w-4 h-4 text-emerald-500" />
-      default:
-        return <Landmark className="w-4 h-4" />
+  useEffect(() => {
+    loadData()
+  }, [])
+  useRealtime('bank_accounts', loadData)
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const fd = new FormData(e.currentTarget)
+    try {
+      await createBankAccount({
+        user_id: user?.id,
+        name: fd.get('name'),
+        bank_name: fd.get('bank_name'),
+        current_balance: parseFloat(fd.get('balance') as string),
+      })
+      toast({ title: 'Sucesso', description: 'Conta financeira adicionada.' })
+      setOpen(false)
+    } catch (e: any) {
+      toast({ title: 'Erro', description: e.message, variant: 'destructive' })
     }
   }
 
-  // Aggregate Balances to distinguish Immediate Liquidity vs Future Receivables (Cards)
-  const liquidezImediata = useMemo(() => {
-    return financialAccounts
-      .filter((a) => a.type === 'Caixinha' || a.type === 'Bancos')
-      .reduce((acc, account) => acc + account.balance, 0)
-  }, [financialAccounts])
-
-  const aplicacoes = useMemo(() => {
-    return financialAccounts
-      .filter((a) => a.type === 'Aplicação')
-      .reduce((acc, account) => acc + account.balance, 0)
-  }, [financialAccounts])
-
-  const recebiveisCartao = useMemo(() => {
-    return receivables
-      .filter(
-        (r) =>
-          r.status === 'Pendente' &&
-          (r.description.toLowerCase().includes('cartão') ||
-            r.description.toLowerCase().includes('cartao')),
-      )
-      .reduce((acc, r) => acc + r.value, 0)
-  }, [receivables])
+  const totalBalance = accounts.reduce((acc, account) => acc + account.current_balance, 0)
 
   return (
     <div className="space-y-6 animate-fade-in-up">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Caixa e Bancos</h1>
-          <p className="text-muted-foreground">
-            Acompanhe sua liquidez imediata e os recebíveis futuros das vendas de PDV.
-          </p>
+          <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Contas Bancárias</h1>
+          <p className="text-muted-foreground">Gerencie o saldo de suas contas e caixa.</p>
         </div>
 
         <Dialog open={open} onOpenChange={setOpen}>
@@ -113,25 +78,16 @@ export default function ContasFinanceiras() {
           </DialogTrigger>
           <DialogContent className="sm:max-w-[425px]">
             <DialogHeader>
-              <DialogTitle>Nova Conta Financeira</DialogTitle>
+              <DialogTitle>Nova Conta</DialogTitle>
             </DialogHeader>
             <form onSubmit={handleSubmit} className="space-y-4 pt-4">
               <div className="space-y-2">
-                <Label>Nome da Conta</Label>
-                <Input name="name" required placeholder="Ex: Banco Bradesco PJ" />
+                <Label>Nome (Apelido)</Label>
+                <Input name="name" required placeholder="Ex: Conta Itaú Principal" />
               </div>
               <div className="space-y-2">
-                <Label>Tipo de Conta</Label>
-                <Select name="type" required defaultValue="Bancos">
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Caixinha">Caixa Físico (Gaveta)</SelectItem>
-                    <SelectItem value="Bancos">Conta Bancária</SelectItem>
-                    <SelectItem value="Aplicação">Aplicação / Investimento</SelectItem>
-                  </SelectContent>
-                </Select>
+                <Label>Instituição Financeira</Label>
+                <Input name="bank_name" placeholder="Ex: Itaú" />
               </div>
               <div className="space-y-2">
                 <Label>Saldo Inicial (R$)</Label>
@@ -152,50 +108,17 @@ export default function ContasFinanceiras() {
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <Card className="border-[#e6e6e6] bg-[#024756] text-white shadow-md relative overflow-hidden">
-          <div className="absolute right-0 top-0 w-32 h-32 bg-white/5 rounded-bl-full -mr-10 -mt-10" />
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium opacity-90 flex items-center gap-2">
-              <Landmark className="w-4 h-4" /> Liquidez Imediata (Caixa + Bancos)
+              <Landmark className="w-4 h-4" /> Saldo Total Consolidado
             </CardTitle>
             <CardDescription className="text-white/70 text-xs">
-              Valores disponíveis para uso hoje
+              Soma de todas as contas
             </CardDescription>
           </CardHeader>
           <CardContent>
             <p className="text-3xl font-bold tracking-tight">
-              R$ {liquidezImediata.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="border-blue-200 bg-blue-50/50 shadow-sm">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-blue-800 flex items-center gap-2">
-              <CreditCard className="w-4 h-4" /> Valores a Receber (Cartões PDV)
-            </CardTitle>
-            <CardDescription className="text-blue-600/70 text-xs">
-              Vendas a prazo pendentes de liquidação
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <p className="text-3xl font-bold text-blue-700 tracking-tight">
-              R$ {recebiveisCartao.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="border-emerald-200 bg-emerald-50/50 shadow-sm">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-medium text-emerald-800 flex items-center gap-2">
-              <TrendingUp className="w-4 h-4" /> Aplicações e Investimentos
-            </CardTitle>
-            <CardDescription className="text-emerald-600/70 text-xs">
-              Reservas financeiras
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <p className="text-3xl font-bold text-emerald-700 tracking-tight">
-              R$ {aplicacoes.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+              R$ {totalBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
             </p>
           </CardContent>
         </Card>
@@ -203,50 +126,37 @@ export default function ContasFinanceiras() {
 
       <Card className="border-[#e6e6e6]">
         <CardHeader className="bg-[#fdfdfd] border-b border-[#e6e6e6]">
-          <CardTitle className="text-lg">Detalhamento de Contas</CardTitle>
+          <CardTitle className="text-lg">Contas Cadastradas</CardTitle>
         </CardHeader>
         <CardContent className="p-0">
           <Table>
             <TableHeader className="bg-muted/30">
               <TableRow>
-                <TableHead>Conta Bancária / Caixa</TableHead>
-                <TableHead>Classificação</TableHead>
-                <TableHead className="text-right">Saldo Atual Atualizado</TableHead>
+                <TableHead>Nome da Conta</TableHead>
+                <TableHead>Instituição</TableHead>
+                <TableHead className="text-right">Saldo Atual</TableHead>
                 <TableHead className="w-[100px]"></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {financialAccounts.map((conta) => (
+              {accounts.map((conta) => (
                 <TableRow key={conta.id}>
-                  <TableCell className="font-medium">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2 bg-muted rounded-lg">{getTypeIcon(conta.type)}</div>
-                      <span className="text-base text-[#024756]">{conta.name}</span>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="outline" className="font-normal bg-slate-50 border-[#e6e6e6]">
-                      {conta.type}
-                    </Badge>
-                  </TableCell>
+                  <TableCell className="font-medium text-[#024756]">{conta.name}</TableCell>
+                  <TableCell className="text-muted-foreground">{conta.bank_name || '-'}</TableCell>
                   <TableCell className="text-right font-bold text-lg text-foreground">
-                    R$ {conta.balance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    R$ {conta.current_balance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </TableCell>
                   <TableCell>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="text-muted-foreground hover:text-[#024756]"
-                    >
+                    <Button variant="ghost" size="icon" className="text-muted-foreground">
                       <ArrowRight className="w-4 h-4" />
                     </Button>
                   </TableCell>
                 </TableRow>
               ))}
-              {financialAccounts.length === 0 && (
+              {accounts.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={4} className="text-center py-8 text-muted-foreground">
-                    Nenhuma conta financeira cadastrada.
+                    Nenhuma conta cadastrada.
                   </TableCell>
                 </TableRow>
               )}

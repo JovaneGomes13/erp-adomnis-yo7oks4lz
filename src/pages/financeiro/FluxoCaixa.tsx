@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useState, useEffect } from 'react'
 import { Calendar as CalendarIcon, ArrowDownRight, ArrowUpRight, Activity } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -9,67 +9,73 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Badge } from '@/components/ui/badge'
-import useFinancialStore from '@/stores/useFinancialStore'
+import {
+  getAccountsPayable,
+  getAccountsReceivable,
+  getBankTransactions,
+} from '@/services/financial'
 import { cn } from '@/lib/utils'
 
 export default function FluxoCaixa() {
-  const { movements } = useFinancialStore()
+  const [data, setData] = useState({
+    realizedIn: 0,
+    realizedOut: 0,
+    projectedIn: 0,
+    projectedOut: 0,
+    recent: [] as any[],
+  })
 
-  const { todayIn, todayOut, monthIn, monthOut, recentMovements } = useMemo(() => {
-    let tIn = 0,
-      tOut = 0,
-      mIn = 0,
-      mOut = 0
-    const todayDate = new Date().toLocaleDateString('pt-BR')
-    const monthPrefix = todayDate.substring(3) // '03/2026'
+  useEffect(() => {
+    const loadData = async () => {
+      try {
+        const [payables, receivables, bankTxs] = await Promise.all([
+          getAccountsPayable(),
+          getAccountsReceivable(),
+          getBankTransactions(),
+        ])
 
-    // Sort descending by ID or Date to get recent & Filter zero-value records for integrity
-    const sortedMovements = [...movements]
-      .filter((m) => m.val > 0)
-      .sort((a, b) => {
-        return (b.id as number) - (a.id as number)
-      })
+        let rIn = 0,
+          rOut = 0,
+          pIn = 0,
+          pOut = 0
 
-    sortedMovements.forEach((m) => {
-      if (m.status === 'Cancelado') return
-      const mDateStr = m.date.split(' ')[0]
+        // Realized based on Bank Transactions directly (truth)
+        bankTxs.forEach((t) => {
+          if (t.type === 'Entrada') rIn += t.amount
+          else rOut += t.amount
+        })
 
-      // Check month (e.g., ends with '03/2026' or includes it)
-      if (mDateStr.endsWith(monthPrefix) || mDateStr.includes('/03/2026')) {
-        if (m.type === 'in') mIn += m.val
-        if (m.type === 'out') mOut += m.val
-      }
+        // Projected based on pending accounts
+        payables.forEach((p) => {
+          if (p.status === 'Pendente') pOut += p.amount
+        })
+        receivables.forEach((r) => {
+          if (r.status === 'Pendente') pIn += r.amount
+        })
 
-      // Check today (match today or mock's '18/03/2026')
-      if (mDateStr === todayDate || mDateStr === '18/03/2026') {
-        if (m.type === 'in') tIn += m.val
-        if (m.type === 'out') tOut += m.val
-      }
-    })
-
-    return {
-      todayIn: tIn,
-      todayOut: tOut,
-      monthIn: mIn,
-      monthOut: mOut,
-      recentMovements: sortedMovements.slice(0, 10),
+        setData({
+          realizedIn: rIn,
+          realizedOut: rOut,
+          projectedIn: pIn,
+          projectedOut: pOut,
+          recent: bankTxs.slice(0, 10),
+        })
+      } catch (e) {}
     }
-  }, [movements])
+    loadData()
+  }, [])
 
-  const todayBalance = todayIn - todayOut
-  const monthBalance = monthIn - monthOut
+  const realizedBalance = data.realizedIn - data.realizedOut
+  const projectedBalance = data.projectedIn - data.projectedOut
 
   return (
     <div className="space-y-6 animate-fade-in-up">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#024756] flex items-center gap-2">
-            <Activity className="w-6 h-6" /> Fluxo de Caixa Diário
+            <Activity className="w-6 h-6" /> Fluxo de Caixa Profissional
           </h1>
-          <p className="text-muted-foreground">
-            Acompanhamento de entradas e saídas em tempo real.
-          </p>
+          <p className="text-muted-foreground">Visão analítica de saldo realizado e projetado.</p>
         </div>
       </div>
 
@@ -77,58 +83,51 @@ export default function FluxoCaixa() {
         <Card
           className={cn(
             'border-[#e6e6e6] shadow-sm',
-            todayBalance < 0 ? 'bg-rose-50/20' : 'bg-[#fdfdfd]',
+            realizedBalance < 0 ? 'bg-rose-50/20' : 'bg-[#fdfdfd]',
           )}
         >
           <CardHeader className="pb-2 border-b border-[#e6e6e6]">
             <CardTitle className="text-sm font-semibold text-muted-foreground flex items-center gap-2">
-              <CalendarIcon className="w-4 h-4" /> Resumo de Hoje (Liquidez)
+              <CalendarIcon className="w-4 h-4" /> Realizado (Contas Bancárias)
             </CardTitle>
           </CardHeader>
           <CardContent className="pt-5">
             <div className="text-3xl font-bold mb-4 flex items-center gap-2">
-              <span className={todayBalance < 0 ? 'text-rose-600' : 'text-[#024756]'}>
-                R$ {todayBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+              <span className={realizedBalance < 0 ? 'text-rose-600' : 'text-[#024756]'}>
+                R$ {realizedBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
               </span>
             </div>
             <div className="flex justify-between text-sm font-medium">
               <span className="flex items-center text-emerald-600 bg-emerald-50 px-2 py-1 rounded-md">
                 <ArrowUpRight className="h-4 w-4 mr-1" /> R${' '}
-                {todayIn.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                {data.realizedIn.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
               </span>
               <span className="flex items-center text-rose-600 bg-rose-50 px-2 py-1 rounded-md">
                 <ArrowDownRight className="h-4 w-4 mr-1" /> R${' '}
-                {todayOut.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                {data.realizedOut.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
               </span>
             </div>
           </CardContent>
         </Card>
 
-        <Card
-          className={cn(
-            'border-[#e6e6e6] shadow-sm',
-            monthBalance < 0 ? 'bg-rose-50/20' : 'bg-[#fdfdfd]',
-          )}
-        >
+        <Card className="border-[#e6e6e6] shadow-sm bg-[#fdfdfd]">
           <CardHeader className="pb-2 border-b border-[#e6e6e6]">
             <CardTitle className="text-sm font-semibold text-muted-foreground flex items-center gap-2">
-              <CalendarIcon className="w-4 h-4" /> Acumulado do Mês
+              <CalendarIcon className="w-4 h-4" /> Projetado (Títulos Pendentes)
             </CardTitle>
           </CardHeader>
           <CardContent className="pt-5">
-            <div className="text-3xl font-bold mb-4 flex items-center gap-2">
-              <span className={monthBalance < 0 ? 'text-rose-600' : 'text-[#024756]'}>
-                R$ {monthBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-              </span>
+            <div className="text-3xl font-bold mb-4 flex items-center gap-2 text-muted-foreground">
+              R$ {projectedBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
             </div>
             <div className="flex justify-between text-sm font-medium">
-              <span className="flex items-center text-emerald-600 bg-emerald-50 px-2 py-1 rounded-md">
+              <span className="flex items-center text-emerald-600/70 bg-emerald-50/50 px-2 py-1 rounded-md">
                 <ArrowUpRight className="h-4 w-4 mr-1" /> R${' '}
-                {monthIn.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                {data.projectedIn.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
               </span>
-              <span className="flex items-center text-rose-600 bg-rose-50 px-2 py-1 rounded-md">
+              <span className="flex items-center text-rose-600/70 bg-rose-50/50 px-2 py-1 rounded-md">
                 <ArrowDownRight className="h-4 w-4 mr-1" /> R${' '}
-                {monthOut.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                {data.projectedOut.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
               </span>
             </div>
           </CardContent>
@@ -138,59 +137,43 @@ export default function FluxoCaixa() {
       <Card className="border-[#e6e6e6] shadow-sm">
         <CardHeader className="bg-[#fdfdfd] border-b border-[#e6e6e6]">
           <CardTitle className="text-lg font-semibold text-[#024756]">
-            Últimas Movimentações Processadas
+            Últimas Movimentações Reais
           </CardTitle>
         </CardHeader>
         <CardContent className="p-0">
           <Table>
             <TableHeader className="bg-muted/30">
               <TableRow>
-                <TableHead>Data/Hora</TableHead>
+                <TableHead>Data</TableHead>
+                <TableHead>Conta</TableHead>
                 <TableHead>Descrição</TableHead>
-                <TableHead>Categoria</TableHead>
-                <TableHead>Pagamento</TableHead>
                 <TableHead className="text-right">Valor</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {recentMovements.map((mov) => (
+              {data.recent.map((mov) => (
                 <TableRow key={mov.id}>
                   <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
-                    {mov.date}
+                    {new Date(mov.date).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}
                   </TableCell>
-                  <TableCell className="font-medium text-sm">{mov.desc}</TableCell>
-                  <TableCell>
-                    <Badge variant="outline" className="font-normal bg-slate-50 text-xs">
-                      {mov.accountName}
-                    </Badge>
+                  <TableCell className="text-xs text-muted-foreground">
+                    {mov.expand?.bank_account_id?.name}
                   </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">{mov.method}</TableCell>
+                  <TableCell className="font-medium text-sm">{mov.description}</TableCell>
                   <TableCell className="text-right">
                     <div className="flex justify-end items-center gap-1.5 font-medium">
-                      {mov.type === 'in' ? (
+                      {mov.type === 'Entrada' ? (
                         <>
                           <ArrowUpRight className="w-3.5 h-3.5 text-emerald-500" />
-                          <span
-                            className={
-                              mov.status === 'Cancelado'
-                                ? 'line-through text-muted-foreground'
-                                : 'text-emerald-600'
-                            }
-                          >
-                            R$ {mov.val.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                          <span className="text-emerald-600">
+                            R$ {mov.amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                           </span>
                         </>
                       ) : (
                         <>
                           <ArrowDownRight className="w-3.5 h-3.5 text-rose-500" />
-                          <span
-                            className={
-                              mov.status === 'Cancelado'
-                                ? 'line-through text-muted-foreground'
-                                : 'text-rose-600'
-                            }
-                          >
-                            - R$ {mov.val.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                          <span className="text-rose-600">
+                            - R$ {mov.amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                           </span>
                         </>
                       )}
@@ -198,10 +181,10 @@ export default function FluxoCaixa() {
                   </TableCell>
                 </TableRow>
               ))}
-              {recentMovements.length === 0 && (
+              {data.recent.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
-                    Nenhuma movimentação registrada no caixa.
+                  <TableCell colSpan={4} className="text-center py-8 text-muted-foreground">
+                    Nenhuma movimentação bancária registrada.
                   </TableCell>
                 </TableRow>
               )}

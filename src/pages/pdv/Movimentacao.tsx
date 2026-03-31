@@ -1,4 +1,4 @@
-import { ArrowDownCircle, ArrowUpCircle, Search, Filter } from 'lucide-react'
+import { useState, useEffect } from 'react'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import {
   Table,
@@ -8,8 +8,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Badge } from '@/components/ui/badge'
-import { Input } from '@/components/ui/input'
+import { getSaleItems } from '@/services/sales'
 import {
   Select,
   SelectContent,
@@ -17,135 +16,93 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { useToast } from '@/hooks/use-toast'
-import { cn } from '@/lib/utils'
-import { NovaMovimentacaoModal } from '@/components/pdv/NovaMovimentacaoModal'
-import useFinancialStore, { addMovement } from '@/stores/useFinancialStore'
+import { ShoppingBag } from 'lucide-react'
 
 export default function Movimentacao() {
-  const { movements } = useFinancialStore()
-  const { toast } = useToast()
+  const [items, setItems] = useState<any[]>([])
+  const [filter, setFilter] = useState('all')
 
-  const handleSaveMovimentacao = (novoMov: any) => {
-    addMovement(novoMov)
-    toast({
-      title: 'Movimentação Registrada',
-      description: 'Registro adicionado ao fluxo do caixa com sucesso.',
-      className: 'bg-emerald-50 border-emerald-200',
-    })
+  const loadData = async () => {
+    try {
+      const data = await getSaleItems()
+      setItems(data)
+    } catch (e) {}
   }
 
-  const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'Confirmado':
-        return (
-          <Badge className="bg-emerald-500 hover:bg-emerald-600 text-white border-transparent">
-            Confirmado
-          </Badge>
-        )
-      case 'Pendente':
-        return (
-          <Badge className="bg-amber-500 hover:bg-amber-600 text-white border-transparent">
-            Pendente
-          </Badge>
-        )
-      case 'Cancelado':
-        return <Badge variant="destructive">Cancelado</Badge>
-      default:
-        return <Badge variant="outline">{status}</Badge>
-    }
-  }
+  useEffect(() => {
+    loadData()
+  }, [])
+
+  const filtered =
+    filter === 'all' ? items : items.filter((i) => i.expand?.sale_id?.status === filter)
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#024756]">
-            Movimentação de Caixa
+            Relatório de Vendas (PDV)
           </h1>
           <p className="text-muted-foreground">
-            Acompanhe entradas e saídas e conciliação contábil.
+            Analise as operações e saídas por produto do terminal de vendas.
           </p>
         </div>
-        <NovaMovimentacaoModal onSave={handleSaveMovimentacao} />
       </div>
 
       <Card className="border-[#e6e6e6]">
-        <CardHeader className="bg-[#fdfdfd] border-b border-[#e6e6e6] py-4">
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div className="relative flex-1 max-w-sm">
-              <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-              <Input placeholder="Buscar por descrição..." className="pl-9 border-[#e6e6e6]" />
-            </div>
-            <div className="flex gap-2">
-              <Select defaultValue="diario">
-                <SelectTrigger className="w-[180px] border-[#e6e6e6]">
-                  <Filter className="w-4 h-4 mr-2 text-muted-foreground" />
-                  <SelectValue placeholder="Período" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="diario">Hoje</SelectItem>
-                  <SelectItem value="semanal">Últimos 7 dias</SelectItem>
-                  <SelectItem value="mensal">Este mês</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+        <CardHeader className="bg-[#fdfdfd] border-b border-[#e6e6e6] flex flex-row items-center justify-between py-4">
+          <div className="flex items-center gap-2 font-medium text-[#024756]">
+            <ShoppingBag className="w-5 h-5" /> Itens Vendidos
           </div>
+          <Select value={filter} onValueChange={setFilter}>
+            <SelectTrigger className="w-[180px]">
+              <SelectValue placeholder="Status da Venda" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Todas Operações</SelectItem>
+              <SelectItem value="Finalizada">Vendas Padrão</SelectItem>
+              <SelectItem value="Cancelada">Cancelamentos/Devoluções</SelectItem>
+            </SelectContent>
+          </Select>
         </CardHeader>
         <CardContent className="p-0">
           <Table>
-            <TableHeader className="bg-[#fdfdfd]">
+            <TableHeader className="bg-muted/30">
               <TableRow>
-                <TableHead>Data / Hora</TableHead>
-                <TableHead>Descrição</TableHead>
-                <TableHead>Conta (Plano)</TableHead>
-                <TableHead>Pagamento</TableHead>
-                <TableHead className="text-right">Valor</TableHead>
-                <TableHead>Status</TableHead>
+                <TableHead>Data</TableHead>
+                <TableHead>Produto</TableHead>
+                <TableHead className="text-center">Quantidade</TableHead>
+                <TableHead className="text-right">Preço Unit.</TableHead>
+                <TableHead className="text-right">Total</TableHead>
+                <TableHead>Pgto / Status</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {movements.map((mov) => (
-                <TableRow key={mov.id}>
-                  <TableCell className="text-muted-foreground whitespace-nowrap">
-                    {mov.date}
+              {filtered.map((i) => (
+                <TableRow key={i.id}>
+                  <TableCell>{new Date(i.created).toLocaleString('pt-BR')}</TableCell>
+                  <TableCell className="font-medium">
+                    {i.expand?.product_id?.name || 'Desconhecido'}
                   </TableCell>
-                  <TableCell className="font-medium">{mov.desc}</TableCell>
-                  <TableCell>
-                    <Badge variant="outline" className="font-normal border-[#e6e6e6] bg-slate-50">
-                      {mov.accountId ? `${mov.accountId} - ` : ''}
-                      {mov.accountName}
-                    </Badge>
+                  <TableCell className="text-center">{i.quantity}</TableCell>
+                  <TableCell className="text-right text-muted-foreground">
+                    R$ {i.unit_price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </TableCell>
-                  <TableCell className="text-muted-foreground">{mov.method}</TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex justify-end items-center gap-2 font-medium">
-                      {mov.type === 'in' ? (
-                        <>
-                          <ArrowUpCircle className="w-4 h-4 text-emerald-500" />{' '}
-                          <span
-                            className={cn(
-                              mov.status === 'Cancelado'
-                                ? 'line-through text-muted-foreground'
-                                : 'text-emerald-600',
-                            )}
-                          >
-                            R$ {mov.val.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <ArrowDownCircle className="w-4 h-4 text-rose-500" />{' '}
-                          <span className="text-rose-600">
-                            - R$ {mov.val.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                          </span>
-                        </>
-                      )}
-                    </div>
+                  <TableCell className="text-right font-semibold">
+                    R$ {i.total_price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </TableCell>
-                  <TableCell>{getStatusBadge(mov.status)}</TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    {i.expand?.sale_id?.payment_method} - {i.expand?.sale_id?.status}
+                  </TableCell>
                 </TableRow>
               ))}
+              {filtered.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={6} className="text-center py-6 text-muted-foreground">
+                    Nenhum registro de venda encontrado.
+                  </TableCell>
+                </TableRow>
+              )}
             </TableBody>
           </Table>
         </CardContent>

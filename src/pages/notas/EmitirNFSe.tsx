@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { CheckCircle2, ChevronRight, Receipt } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -14,67 +14,66 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Combobox } from '@/components/ui/combobox'
 import { useToast } from '@/hooks/use-toast'
-import useContactStore from '@/stores/useContactStore'
-import useFiscalStore, { addInvoice } from '@/stores/useFiscalStore'
-import { addReceivable } from '@/stores/useFinancialStore'
+import pb from '@/lib/pocketbase/client'
+import { useAuth } from '@/hooks/use-auth'
+import { createAccountReceivable } from '@/services/financial'
 
 export default function EmitirNFSe() {
   const [step, setStep] = useState(1)
   const { toast } = useToast()
+  const { user } = useAuth()
 
-  const { customers } = useContactStore()
+  const [customers, setCustomers] = useState<any[]>([])
   const [customerId, setCustomerId] = useState('')
   const [serviceData, setServiceData] = useState({
     code: '1.05 - Licenciamento de programas',
-    description: 'Serviços de desenvolvimento e licenciamento de software prestados no período.',
+    description: 'Serviços de desenvolvimento e licenciamento prestados.',
     value: 0,
     iss: 2.0,
   })
 
+  useEffect(() => {
+    pb.collection('customers')
+      .getFullList()
+      .then(setCustomers)
+      .catch(() => {})
+  }, [])
+
   const customerOptions = customers.map((c) => ({
     value: c.id,
-    label: `${c.nome} (${c.documento})`,
+    label: `${c.name} (${c.document})`,
   }))
   const selectedCustomerData = customers.find((c) => c.id === customerId)
 
-  const handleEmit = () => {
+  const handleEmit = async () => {
     if (!selectedCustomerData || serviceData.value <= 0) return
 
     const nextInvoiceNum = `00${Math.floor(Math.random() * 1000) + 1000}`
-
-    addInvoice({
-      type: 'NFSe',
-      numero: nextInvoiceNum,
-      clienteId: selectedCustomerData.id,
-      clienteNome: selectedCustomerData.nome,
-      data: new Date().toLocaleDateString('pt-BR'),
-      valor: serviceData.value,
-      status: 'Autorizada',
-    })
-
     const dueDate = new Date()
-    dueDate.setDate(dueDate.getDate() + 15) // Mock 15 days due date for services
+    dueDate.setDate(dueDate.getDate() + 15)
 
-    addReceivable({
-      id: `rec_nfse_${Date.now()}`,
-      description: `NFSe ${nextInvoiceNum} - ${selectedCustomerData.nome}`,
-      clienteName: selectedCustomerData.nome,
-      value: serviceData.value,
-      dueDate: dueDate.toISOString().split('T')[0],
-      accountId: '1.2',
-      accountName: 'Serviços Prestados',
-      status: 'Pendente',
-    })
+    try {
+      await createAccountReceivable({
+        user_id: user?.id,
+        customer_id: selectedCustomerData.id,
+        description: `NFSe ${nextInvoiceNum} - Serviço: ${serviceData.code}`,
+        amount: serviceData.value,
+        due_date: dueDate.toISOString(),
+        status: 'Pendente',
+      })
 
-    toast({
-      title: 'NFSe Emitida!',
-      description: 'A nota de serviço foi enviada para a prefeitura e o financeiro atualizado.',
-      className: 'bg-emerald-50 border-emerald-200',
-    })
+      toast({
+        title: 'NFSe Emitida com Sucesso!',
+        description: `Nota Fiscal nº ${nextInvoiceNum} enviada e lançada no financeiro a receber.`,
+        className: 'bg-emerald-50 border-emerald-200',
+      })
 
-    setStep(1)
-    setCustomerId('')
-    setServiceData({ ...serviceData, value: 0 })
+      setStep(1)
+      setCustomerId('')
+      setServiceData({ ...serviceData, value: 0 })
+    } catch (e: any) {
+      toast({ title: 'Erro', description: 'Falha ao lançar NFSe.', variant: 'destructive' })
+    }
   }
 
   const issValue = serviceData.value * (serviceData.iss / 100)
@@ -109,34 +108,30 @@ export default function EmitirNFSe() {
             {step === 3 && 'Resumo para Emissão'}
           </CardTitle>
           <CardDescription>
-            {step === 2 && 'Preencha os detalhes do serviço prestado e impostos municipais.'}
+            {step === 2 && 'Preencha os detalhes do serviço prestado e impostos.'}
           </CardDescription>
         </CardHeader>
         <CardContent className="pt-6">
           {step === 1 && (
             <div className="space-y-4">
               <div className="space-y-2">
-                <Label>Buscar Tomador Cadastrado</Label>
+                <Label>Buscar Cliente</Label>
                 <Combobox
                   options={customerOptions}
                   value={customerId}
                   onChange={setCustomerId}
-                  placeholder="Selecione o tomador do serviço..."
+                  placeholder="Selecione o tomador..."
                 />
               </div>
               {selectedCustomerData && (
                 <div className="grid grid-cols-2 gap-4 mt-4 p-4 bg-muted/30 rounded-lg border border-[#e6e6e6]">
                   <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">Razão Social / Nome</Label>
-                    <p className="font-medium">{selectedCustomerData.nome}</p>
+                    <Label className="text-xs text-muted-foreground">Razão Social</Label>
+                    <p className="font-medium">{selectedCustomerData.name}</p>
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs text-muted-foreground">CNPJ/CPF</Label>
-                    <p className="font-medium">{selectedCustomerData.documento}</p>
-                  </div>
-                  <div className="space-y-1 col-span-2">
-                    <Label className="text-xs text-muted-foreground">Município de Prestação</Label>
-                    <p className="font-medium">{selectedCustomerData.cidade}</p>
+                    <p className="font-medium">{selectedCustomerData.document}</p>
                   </div>
                 </div>
               )}
@@ -146,11 +141,10 @@ export default function EmitirNFSe() {
           {step === 2 && (
             <div className="space-y-5">
               <div className="space-y-2">
-                <Label>Código do Serviço (LC 116/2003)</Label>
+                <Label>Código do Serviço</Label>
                 <Input
                   value={serviceData.code}
                   onChange={(e) => setServiceData({ ...serviceData, code: e.target.value })}
-                  placeholder="Ex: 1.05 - Licenciamento de programas..."
                 />
               </div>
               <div className="space-y-2">
@@ -158,7 +152,6 @@ export default function EmitirNFSe() {
                 <Textarea
                   value={serviceData.description}
                   onChange={(e) => setServiceData({ ...serviceData, description: e.target.value })}
-                  placeholder="Descreva detalhadamente o serviço prestado..."
                   className="h-24 resize-none"
                 />
               </div>
@@ -185,7 +178,7 @@ export default function EmitirNFSe() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label>Valor ISS Retido</Label>
+                  <Label>Valor ISS</Label>
                   <Input
                     disabled
                     value={`R$ ${issValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`}
@@ -197,33 +190,28 @@ export default function EmitirNFSe() {
           )}
 
           {step === 3 && (
-            <div className="space-y-6">
-              <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-6 border border-[#e6e6e6] rounded-lg bg-blue-50/50">
-                <div className="flex items-center gap-4 mb-4 sm:mb-0">
-                  <div className="p-3 bg-blue-100 rounded-full">
-                    <Receipt className="h-8 w-8 text-blue-600" />
-                  </div>
-                  <div>
-                    <p className="font-bold text-lg text-[#024756]">NFSe Pronta</p>
-                    <p className="text-sm text-muted-foreground mt-1">
-                      Prefeitura de emissão: São Paulo - SP
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                      Tomador:{' '}
-                      <span className="font-medium text-foreground">
-                        {selectedCustomerData?.nome}
-                      </span>
-                    </p>
-                  </div>
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-6 border border-[#e6e6e6] rounded-lg bg-blue-50/50">
+              <div className="flex items-center gap-4 mb-4 sm:mb-0">
+                <div className="p-3 bg-blue-100 rounded-full">
+                  <Receipt className="h-8 w-8 text-blue-600" />
                 </div>
-                <div className="text-left sm:text-right bg-white p-4 rounded-lg shadow-sm border border-blue-100 w-full sm:w-auto">
-                  <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    Valor Líquido
-                  </p>
-                  <p className="text-3xl font-bold text-[#024756] mt-1">
-                    R$ {serviceData.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                <div>
+                  <p className="font-bold text-lg text-[#024756]">NFSe Pronta</p>
+                  <p className="text-sm text-muted-foreground">
+                    Tomador:{' '}
+                    <span className="font-medium text-foreground">
+                      {selectedCustomerData?.name}
+                    </span>
                   </p>
                 </div>
+              </div>
+              <div className="bg-white p-4 rounded-lg shadow-sm border border-blue-100 w-full sm:w-auto text-right">
+                <p className="text-xs font-semibold text-muted-foreground uppercase">
+                  Valor Líquido
+                </p>
+                <p className="text-3xl font-bold text-[#024756] mt-1">
+                  R$ {serviceData.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                </p>
               </div>
             </div>
           )}
@@ -249,7 +237,7 @@ export default function EmitirNFSe() {
               onClick={handleEmit}
               className="bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-8"
             >
-              Emitir NFSe (Prefeitura)
+              Gerar NFSe
             </Button>
           )}
         </CardFooter>

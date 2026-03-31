@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useEffect } from 'react'
 import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -6,9 +6,7 @@ import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
@@ -20,195 +18,113 @@ import {
   SheetTrigger,
   SheetDescription,
 } from '@/components/ui/sheet'
-import { Combobox } from '@/components/ui/combobox'
-import { CadastroRapidoModal } from './CadastroRapidoModal'
-import useFinancialStore, {
-  CHART_OF_ACCOUNTS,
-  FORMAS_PAGAMENTO,
-  FORNECEDORES_MOCK_OPTIONS,
-} from '@/stores/useFinancialStore'
+import { useAuth } from '@/hooks/use-auth'
+import pb from '@/lib/pocketbase/client'
+import { createAccountPayable } from '@/services/financial'
+import { useToast } from '@/hooks/use-toast'
 
-export function NovaContaPagarModal({ onSave }: { onSave: (d: any) => void }) {
+export function NovaContaPagarModal() {
   const [open, setOpen] = useState(false)
-  const [cadastroOpen, setCadastroOpen] = useState(false)
-  const [fornecedores, setFornecedores] = useState(FORNECEDORES_MOCK_OPTIONS)
-  const [fornecedor, setFornecedor] = useState('')
-  const [condicao, setCondicao] = useState('a_vista')
-  const [accountId, setAccountId] = useState('')
+  const { user } = useAuth()
+  const { toast } = useToast()
+  const [suppliers, setSuppliers] = useState<any[]>([])
 
-  const { financialAccounts } = useFinancialStore()
+  useEffect(() => {
+    pb.collection('suppliers')
+      .getFullList()
+      .then(setSuppliers)
+      .catch(() => {})
+  }, [])
 
-  const accounts = useMemo(
-    () =>
-      CHART_OF_ACCOUNTS.map((g) => ({
-        ...g,
-        accounts: g.accounts.filter((a) => a.type === 'out' || a.type === 'both'),
-      })).filter((g) => g.accounts.length > 0),
-    [],
-  )
-
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const fd = new FormData(e.currentTarget)
-    let accName = ''
-    accounts.forEach((g) =>
-      g.accounts.forEach((a) => {
-        if (a.id === accountId) accName = a.name
-      }),
-    )
-
-    onSave({
-      id: Date.now().toString(),
-      description: fd.get('description'),
-      value: parseFloat(fd.get('value') as string),
-      dueDate: condicao === 'a_prazo' ? fd.get('dueDate') : fd.get('competenceDate'),
-      paymentDate: condicao === 'a_vista' ? fd.get('competenceDate') : '',
-      accountId,
-      accountName: accName,
-      status: condicao === 'a_vista' ? 'Pago' : 'Pendente',
-      fornecedorName: fornecedores.find((f) => f.value === fornecedor)?.label,
-    })
-    setOpen(false)
+    try {
+      await createAccountPayable({
+        user_id: user?.id,
+        supplier_id: fd.get('supplier_id') || null,
+        description: fd.get('description'),
+        amount: parseFloat(fd.get('amount') as string),
+        due_date: fd.get('due_date') + ' 12:00:00.000Z',
+        status: (e.nativeEvent as any).submitter.name === 'pay' ? 'Pago' : 'Pendente',
+        category: fd.get('category') || 'Consumo',
+      })
+      toast({ title: 'Sucesso', description: 'Conta a pagar registrada com sucesso.' })
+      setOpen(false)
+    } catch (err: any) {
+      toast({ title: 'Erro', description: err.message, variant: 'destructive' })
+    }
   }
 
   return (
-    <>
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetTrigger asChild>
-          <Button className="bg-rose-600 hover:bg-rose-700 text-white">
-            <Plus className="mr-2 h-4 w-4" /> Nova Conta a Pagar
-          </Button>
-        </SheetTrigger>
-        <SheetContent className="sm:max-w-[500px] overflow-y-auto">
-          <SheetHeader>
-            <SheetTitle>Nova Conta a Pagar</SheetTitle>
-            <SheetDescription>Registre uma nova obrigação financeira (Despesa).</SheetDescription>
-          </SheetHeader>
-          <form onSubmit={handleSubmit} className="space-y-4 mt-6">
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger asChild>
+        <Button className="bg-rose-600 hover:bg-rose-700 text-white">
+          <Plus className="mr-2 h-4 w-4" /> Nova Conta a Pagar
+        </Button>
+      </SheetTrigger>
+      <SheetContent className="sm:max-w-[500px] overflow-y-auto">
+        <SheetHeader>
+          <SheetTitle>Nova Conta a Pagar</SheetTitle>
+          <SheetDescription>Registre uma nova obrigação financeira.</SheetDescription>
+        </SheetHeader>
+        <form onSubmit={handleSubmit} className="space-y-4 mt-6">
+          <div className="space-y-2">
+            <Label>Fornecedor (Opcional)</Label>
+            <Select name="supplier_id">
+              <SelectTrigger>
+                <SelectValue placeholder="Selecione..." />
+              </SelectTrigger>
+              <SelectContent>
+                {suppliers.map((s) => (
+                  <SelectItem key={s.id} value={s.id}>
+                    {s.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-2">
+            <Label>Descrição</Label>
+            <Input name="description" required placeholder="Ex: Conta de Luz" />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>Fornecedor</Label>
-              <Combobox
-                options={fornecedores}
-                value={fornecedor}
-                onChange={setFornecedor}
-                onCreateNew={() => setCadastroOpen(true)}
-                placeholder="Buscar fornecedor..."
-                createLabel="Cadastrar Novo Fornecedor"
-              />
-              <input type="hidden" name="fornecedor" value={fornecedor} required />
+              <Label>Data de Vencimento</Label>
+              <Input name="due_date" type="date" required />
             </div>
-
             <div className="space-y-2">
-              <Label>Descrição da Despesa</Label>
-              <Input name="description" required placeholder="Ex: Compra de materiais..." />
+              <Label>Valor (R$)</Label>
+              <Input name="amount" type="number" step="0.01" required placeholder="0.00" />
             </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Data de Competência</Label>
-                <Input name="competenceDate" type="date" required />
-              </div>
-              <div className="space-y-2">
-                <Label>Valor (R$)</Label>
-                <Input name="value" type="number" step="0.01" required placeholder="0.00" />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Condições de Pagamento</Label>
-                <Select name="condicao" value={condicao} onValueChange={setCondicao}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="a_vista">À vista</SelectItem>
-                    <SelectItem value="a_prazo">A Prazo</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              {condicao === 'a_prazo' && (
-                <div className="space-y-2 animate-in fade-in zoom-in slide-in-from-top-2">
-                  <Label>Data de Vencimento</Label>
-                  <Input name="dueDate" type="date" required />
-                </div>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Forma de Pagamento</Label>
-                <Select name="formaPagamento" required defaultValue={FORMAS_PAGAMENTO[0]}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {FORMAS_PAGAMENTO.map((fp) => (
-                      <SelectItem key={fp} value={fp}>
-                        {fp}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label>Conta de Pagamento</Label>
-                <Select
-                  name="contaPagamento"
-                  required
-                  defaultValue={financialAccounts[0]?.id || ''}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {financialAccounts.map((cp) => (
-                      <SelectItem key={cp.id} value={cp.id}>
-                        {cp.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label>Categoria (Plano de Contas)</Label>
-              <Select name="accountId" value={accountId} onValueChange={setAccountId} required>
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione a classificação..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {accounts.map((g) => (
-                    <SelectGroup key={g.group}>
-                      <SelectLabel className="bg-muted/50 py-1 text-xs">{g.group}</SelectLabel>
-                      {g.accounts.map((a) => (
-                        <SelectItem key={a.id} value={a.id}>
-                          {a.name}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <Button type="submit" className="w-full bg-rose-600 hover:bg-rose-700 text-white mt-4">
-              Salvar Conta a Pagar
+          </div>
+          <div className="space-y-2">
+            <Label>Categoria</Label>
+            <Select name="category" defaultValue="Consumo">
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="Mercadorias para Revenda">Mercadorias</SelectItem>
+                <SelectItem value="Matéria Prima">Matéria Prima</SelectItem>
+                <SelectItem value="Consumo">Consumo / Despesa</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex gap-4 pt-4">
+            <Button type="submit" name="save" variant="outline" className="flex-1">
+              Salvar (Pendente)
             </Button>
-          </form>
-        </SheetContent>
-      </Sheet>
-
-      <CadastroRapidoModal
-        open={cadastroOpen}
-        onOpenChange={setCadastroOpen}
-        type="fornecedor"
-        onSave={(f) => {
-          setFornecedores((prev) => [...prev, f])
-          setFornecedor(f.value)
-        }}
-      />
-    </>
+            <Button
+              type="submit"
+              name="pay"
+              className="flex-1 bg-rose-600 hover:bg-rose-700 text-white"
+            >
+              Salvar e Pagar
+            </Button>
+          </div>
+        </form>
+      </SheetContent>
+    </Sheet>
   )
 }

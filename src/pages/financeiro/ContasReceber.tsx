@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Filter, MoreHorizontal } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { Filter, Check, Trash } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -13,47 +13,66 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { useToast } from '@/hooks/use-toast'
-import useFinancialStore, { addReceivable } from '@/stores/useFinancialStore'
+import {
+  getAccountsReceivable,
+  updateAccountReceivable,
+  deleteAccountReceivable,
+} from '@/services/financial'
 import { NovaContaReceberModal } from '@/components/financeiro/NovaContaReceberModal'
+import { useRealtime } from '@/hooks/use-realtime'
 
 export default function ContasReceber() {
   const { toast } = useToast()
-  const { receivables } = useFinancialStore()
+  const [receivables, setReceivables] = useState<any[]>([])
   const [searchTerm, setSearchTerm] = useState('')
 
-  const handleSave = (data: any) => {
-    addReceivable(data)
-    toast({
-      title: 'Recebimento Registrado',
-      description: 'O lançamento foi adicionado com sucesso.',
-      className: 'bg-emerald-50 border-emerald-200',
-    })
+  const loadData = async () => {
+    try {
+      const data = await getAccountsReceivable()
+      setReceivables(data)
+    } catch (e) {}
+  }
+
+  useEffect(() => {
+    loadData()
+  }, [])
+  useRealtime('accounts_receivable', loadData)
+
+  const handleAction = async (id: string, action: 'receive' | 'delete') => {
+    try {
+      if (action === 'receive') {
+        await updateAccountReceivable(id, { status: 'Recebido' })
+        toast({
+          title: 'Baixado',
+          description: 'Conta marcada como recebida.',
+          className: 'bg-emerald-50 border-emerald-200',
+        })
+      } else {
+        await deleteAccountReceivable(id)
+        toast({ title: 'Excluído', description: 'Registro removido com sucesso.' })
+      }
+    } catch (e) {}
   }
 
   const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'Recebido':
-        return (
-          <Badge className="bg-emerald-500 hover:bg-emerald-600 text-white border-transparent">
-            Recebido
-          </Badge>
-        )
-      case 'Atrasado':
-        return <Badge variant="destructive">Atrasado</Badge>
-      default:
-        return (
-          <Badge className="bg-amber-500 hover:bg-amber-600 text-white border-transparent">
-            Aguardando
-          </Badge>
-        )
-    }
+    if (status === 'Recebido')
+      return (
+        <Badge className="bg-emerald-500 hover:bg-emerald-600 text-white border-transparent">
+          Recebido
+        </Badge>
+      )
+    if (status === 'Cancelado') return <Badge variant="secondary">Cancelado</Badge>
+    return (
+      <Badge className="bg-amber-500 hover:bg-amber-600 text-white border-transparent">
+        Pendente
+      </Badge>
+    )
   }
 
-  const filteredReceivables = receivables.filter(
+  const filtered = receivables.filter(
     (r) =>
-      r.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      r.accountName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      r.clienteName?.toLowerCase().includes(searchTerm.toLowerCase()),
+      r.description?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      r.expand?.customer_id?.name?.toLowerCase().includes(searchTerm.toLowerCase()),
   )
 
   return (
@@ -65,8 +84,7 @@ export default function ContasReceber() {
             Acompanhe as entradas previstas no caixa (Receitas/Entradas).
           </p>
         </div>
-
-        <NovaContaReceberModal onSave={handleSave} />
+        <NovaContaReceberModal />
       </div>
 
       <Card className="border-[#e6e6e6]">
@@ -74,62 +92,69 @@ export default function ContasReceber() {
           <div className="flex items-center gap-4 p-4 border-b border-[#e6e6e6] bg-[#fdfdfd]">
             <div className="relative flex-1 max-w-sm">
               <Input
-                placeholder="Buscar por cliente, origem ou categoria..."
+                placeholder="Buscar por descrição ou cliente..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="border-[#e6e6e6]"
               />
             </div>
-            <Button variant="outline" size="icon" className="border-[#e6e6e6]">
-              <Filter className="h-4 w-4" />
-            </Button>
           </div>
           <Table>
             <TableHeader className="bg-muted/30">
               <TableRow>
-                <TableHead>Origem / Cliente</TableHead>
-                <TableHead>Plano de Contas</TableHead>
-                <TableHead>Previsão</TableHead>
+                <TableHead>Descrição / Cliente</TableHead>
+                <TableHead>Vencimento</TableHead>
                 <TableHead className="text-right">Valor</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead className="w-[50px]"></TableHead>
+                <TableHead className="text-right">Ações</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredReceivables.map((conta) => (
+              {filtered.map((conta) => (
                 <TableRow key={conta.id}>
                   <TableCell className="font-medium">
                     <div className="flex flex-col">
                       <span>{conta.description}</span>
-                      {conta.clienteName && (
+                      {conta.expand?.customer_id && (
                         <span className="text-xs text-muted-foreground font-normal">
-                          {conta.clienteName}
+                          {conta.expand.customer_id.name}
                         </span>
                       )}
                     </div>
                   </TableCell>
-                  <TableCell className="text-muted-foreground">
-                    <Badge variant="outline" className="font-normal border-[#e6e6e6] bg-slate-50">
-                      {conta.accountId} - {conta.accountName}
-                    </Badge>
-                  </TableCell>
                   <TableCell>
-                    {new Date(conta.dueDate).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}
+                    {new Date(conta.due_date).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}
                   </TableCell>
                   <TableCell className="text-right font-medium text-emerald-600">
-                    R$ {conta.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    R$ {conta.amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </TableCell>
                   <TableCell>{getStatusBadge(conta.status)}</TableCell>
-                  <TableCell>
-                    <Button variant="ghost" size="icon">
-                      <MoreHorizontal className="h-4 w-4" />
-                    </Button>
+                  <TableCell className="text-right">
+                    <div className="flex justify-end gap-2">
+                      {conta.status === 'Pendente' && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleAction(conta.id, 'receive')}
+                        >
+                          <Check className="h-4 w-4 mr-1 text-emerald-600" /> Receber
+                        </Button>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleAction(conta.id, 'delete')}
+                        className="text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                      >
+                        <Trash className="h-4 w-4" />
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
-              {filteredReceivables.length === 0 && (
+              {filtered.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center py-6 text-muted-foreground">
+                  <TableCell colSpan={5} className="text-center py-6 text-muted-foreground">
                     Nenhuma conta a receber encontrada.
                   </TableCell>
                 </TableRow>

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Filter, MoreHorizontal } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { Filter, Check, Edit, Trash } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -13,47 +13,66 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { useToast } from '@/hooks/use-toast'
-import useFinancialStore, { addPayable } from '@/stores/useFinancialStore'
+import {
+  getAccountsPayable,
+  updateAccountPayable,
+  deleteAccountPayable,
+} from '@/services/financial'
 import { NovaContaPagarModal } from '@/components/financeiro/NovaContaPagarModal'
+import { useRealtime } from '@/hooks/use-realtime'
 
 export default function ContasPagar() {
   const { toast } = useToast()
-  const { payables } = useFinancialStore()
+  const [payables, setPayables] = useState<any[]>([])
   const [searchTerm, setSearchTerm] = useState('')
 
-  const handleSave = (data: any) => {
-    addPayable(data)
-    toast({
-      title: 'Conta Registrada',
-      description: 'A conta a pagar foi adicionada com sucesso.',
-      className: 'bg-emerald-50 border-emerald-200',
-    })
+  const loadData = async () => {
+    try {
+      const data = await getAccountsPayable()
+      setPayables(data)
+    } catch (e) {}
+  }
+
+  useEffect(() => {
+    loadData()
+  }, [])
+  useRealtime('accounts_payable', loadData)
+
+  const handleAction = async (id: string, action: 'pay' | 'delete') => {
+    try {
+      if (action === 'pay') {
+        await updateAccountPayable(id, { status: 'Pago' })
+        toast({
+          title: 'Baixado',
+          description: 'Conta marcada como paga.',
+          className: 'bg-emerald-50 border-emerald-200',
+        })
+      } else {
+        await deleteAccountPayable(id)
+        toast({ title: 'Excluído', description: 'Registro removido com sucesso.' })
+      }
+    } catch (e) {}
   }
 
   const getStatusBadge = (status: string) => {
-    switch (status) {
-      case 'Pago':
-        return (
-          <Badge className="bg-emerald-500 hover:bg-emerald-600 text-white border-transparent">
-            Pago
-          </Badge>
-        )
-      case 'Atrasado':
-        return <Badge variant="destructive">Atrasado</Badge>
-      default:
-        return (
-          <Badge className="bg-amber-500 hover:bg-amber-600 text-white border-transparent">
-            Pendente
-          </Badge>
-        )
-    }
+    if (status === 'Pago')
+      return (
+        <Badge className="bg-emerald-500 hover:bg-emerald-600 text-white border-transparent">
+          Pago
+        </Badge>
+      )
+    if (status === 'Cancelado') return <Badge variant="secondary">Cancelado</Badge>
+    return (
+      <Badge className="bg-amber-500 hover:bg-amber-600 text-white border-transparent">
+        Pendente
+      </Badge>
+    )
   }
 
-  const filteredPayables = payables.filter(
+  const filtered = payables.filter(
     (p) =>
-      p.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.accountName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.fornecedorName?.toLowerCase().includes(searchTerm.toLowerCase()),
+      p.description?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      p.expand?.supplier_id?.name?.toLowerCase().includes(searchTerm.toLowerCase()),
   )
 
   return (
@@ -65,8 +84,7 @@ export default function ContasPagar() {
             Gerencie suas obrigações financeiras (Despesas/Saídas).
           </p>
         </div>
-
-        <NovaContaPagarModal onSave={handleSave} />
+        <NovaContaPagarModal />
       </div>
 
       <Card className="border-[#e6e6e6]">
@@ -74,62 +92,69 @@ export default function ContasPagar() {
           <div className="flex items-center gap-4 p-4 border-b border-[#e6e6e6] bg-[#fdfdfd]">
             <div className="relative flex-1 max-w-sm">
               <Input
-                placeholder="Filtrar por descrição, fornecedor ou categoria..."
+                placeholder="Filtrar por descrição ou fornecedor..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="border-[#e6e6e6]"
               />
             </div>
-            <Button variant="outline" size="icon" className="border-[#e6e6e6]">
-              <Filter className="h-4 w-4" />
-            </Button>
           </div>
           <Table>
             <TableHeader className="bg-muted/30">
               <TableRow>
                 <TableHead>Descrição</TableHead>
-                <TableHead>Plano de Contas</TableHead>
                 <TableHead>Vencimento</TableHead>
                 <TableHead className="text-right">Valor</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead className="w-[50px]"></TableHead>
+                <TableHead className="text-right">Ações</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredPayables.map((conta) => (
+              {filtered.map((conta) => (
                 <TableRow key={conta.id}>
                   <TableCell className="font-medium">
                     <div className="flex flex-col">
                       <span>{conta.description}</span>
-                      {conta.fornecedorName && (
+                      {conta.expand?.supplier_id && (
                         <span className="text-xs text-muted-foreground font-normal">
-                          {conta.fornecedorName}
+                          {conta.expand.supplier_id.name}
                         </span>
                       )}
                     </div>
                   </TableCell>
-                  <TableCell className="text-muted-foreground">
-                    <Badge variant="outline" className="font-normal border-[#e6e6e6] bg-slate-50">
-                      {conta.accountId} - {conta.accountName}
-                    </Badge>
-                  </TableCell>
                   <TableCell>
-                    {new Date(conta.dueDate).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}
+                    {new Date(conta.due_date).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}
                   </TableCell>
                   <TableCell className="text-right font-medium text-rose-600">
-                    R$ {conta.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    R$ {conta.amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </TableCell>
                   <TableCell>{getStatusBadge(conta.status)}</TableCell>
-                  <TableCell>
-                    <Button variant="ghost" size="icon">
-                      <MoreHorizontal className="h-4 w-4" />
-                    </Button>
+                  <TableCell className="text-right">
+                    <div className="flex justify-end gap-2">
+                      {conta.status === 'Pendente' && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleAction(conta.id, 'pay')}
+                        >
+                          <Check className="h-4 w-4 mr-1 text-emerald-600" /> Pagar
+                        </Button>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleAction(conta.id, 'delete')}
+                        className="text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                      >
+                        <Trash className="h-4 w-4" />
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}
-              {filteredPayables.length === 0 && (
+              {filtered.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center py-6 text-muted-foreground">
+                  <TableCell colSpan={5} className="text-center py-6 text-muted-foreground">
                     Nenhuma conta a pagar encontrada.
                   </TableCell>
                 </TableRow>
