@@ -43,9 +43,10 @@ export default function PDV() {
 
   const filteredProducts = products.filter(
     (p) =>
-      p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.ean.includes(searchTerm) ||
-      p.sku.toLowerCase().includes(searchTerm.toLowerCase()),
+      p.currentStock > 0 &&
+      (p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        p.ean.includes(searchTerm) ||
+        p.sku.toLowerCase().includes(searchTerm.toLowerCase())),
   )
 
   const handleSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {

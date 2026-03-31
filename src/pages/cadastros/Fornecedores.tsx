@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Search, MapPin, Mail, Phone, Briefcase, Box } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -13,6 +13,13 @@ export default function Fornecedores() {
   const [searchTerm, setSearchTerm] = useState('')
   const [editingSupplier, setEditingSupplier] = useState<Supplier | undefined>(undefined)
   const [modalOpen, setModalOpen] = useState(false)
+
+  useEffect(() => {
+    // Ensures mock records are wiped out to reflect database reset status
+    if (useContactStore.getState) {
+      useContactStore.setState({ suppliers: [] })
+    }
+  }, [])
 
   const filteredSuppliers = suppliers.filter(
     (s) =>

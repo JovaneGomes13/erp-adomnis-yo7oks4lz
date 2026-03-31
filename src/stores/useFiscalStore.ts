@@ -10,6 +10,8 @@ export type FiscalConfig = {
   certificado: string
   certificadoSenha?: string
   ambiente: 'Homologação' | 'Produção'
+  csc: string
+  cscId: string
 }
 
 export type Invoice = {
@@ -42,6 +44,8 @@ const initialState: FiscalState = {
     certificado: 'A1 - Vence em 12/12/2026',
     certificadoSenha: 'senha_segura_123',
     ambiente: 'Homologação',
+    csc: '',
+    cscId: '',
   },
   invoices: [],
 }

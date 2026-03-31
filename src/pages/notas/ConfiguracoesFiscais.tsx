@@ -249,6 +249,33 @@ export default function ConfiguracoesFiscais() {
               </div>
             </div>
 
+            <div className="space-y-4 pt-4 border-t border-[#e6e6e6]">
+              <Label className="text-base font-semibold text-[#024756]">
+                Credenciais NFC-e (Consumidor Final)
+              </Label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label>ID do Token (CSC)</Label>
+                  <Input
+                    name="cscId"
+                    value={formData.cscId || ''}
+                    onChange={handleChange}
+                    placeholder="Ex: 000001"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Código Alfanumérico (CSC)</Label>
+                  <Input
+                    name="csc"
+                    value={formData.csc || ''}
+                    onChange={handleChange}
+                    type="password"
+                    placeholder="******"
+                  />
+                </div>
+              </div>
+            </div>
+
             <div className="pt-6 flex flex-col sm:flex-row justify-between items-center border-t border-[#e6e6e6] gap-4">
               <Button
                 variant="outline"

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Download, FileText, Printer, XCircle, Search, AlertCircle } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -29,6 +29,12 @@ export default function HistoricoNotas() {
   const { toast } = useToast()
   const [searchTerm, setSearchTerm] = useState('')
   const [typeFilter, setTypeFilter] = useState('Todos')
+
+  useEffect(() => {
+    if (useFiscalStore.getState) {
+      useFiscalStore.setState({ invoices: [] })
+    }
+  }, [])
 
   const filteredInvoices = invoices.filter((inv) => {
     const matchesSearch =
