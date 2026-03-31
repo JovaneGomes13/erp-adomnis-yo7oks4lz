@@ -22,7 +22,7 @@ import {
 } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/hooks/use-auth'
-import { getBankAccounts, createBankAccount } from '@/services/financial'
+import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
 
 export default function ContasFinanceiras() {
@@ -33,7 +33,7 @@ export default function ContasFinanceiras() {
 
   const loadData = async () => {
     try {
-      const data = await getBankAccounts()
+      const data = await pb.collection('bank_accounts').getFullList()
       setAccounts(data)
     } catch (e) {
       console.error(e)
@@ -49,11 +49,13 @@ export default function ContasFinanceiras() {
     e.preventDefault()
     const fd = new FormData(e.currentTarget)
     try {
-      await createBankAccount({
+      await pb.collection('bank_accounts').create({
         user_id: user?.id,
         name: fd.get('name'),
         bank_name: fd.get('bank_name'),
-        current_balance: parseFloat(fd.get('balance') as string),
+        agency: fd.get('agency'),
+        account_number: fd.get('account_number'),
+        current_balance: parseFloat(fd.get('balance') as string) || 0,
       })
       toast({ title: 'Sucesso', description: 'Conta financeira adicionada.' })
       setOpen(false)
@@ -91,6 +93,16 @@ export default function ContasFinanceiras() {
                 <Label>Instituição Financeira</Label>
                 <Input name="bank_name" placeholder="Ex: Itaú" />
               </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label>Agência</Label>
+                  <Input name="agency" placeholder="Ex: 0001" />
+                </div>
+                <div className="space-y-2">
+                  <Label>Número da Conta</Label>
+                  <Input name="account_number" placeholder="Ex: 12345-6" />
+                </div>
+              </div>
               <div className="space-y-2">
                 <Label>Saldo Inicial (R$)</Label>
                 <Input name="balance" type="number" step="0.01" required defaultValue="0.00" />
@@ -100,7 +112,7 @@ export default function ContasFinanceiras() {
                   Cancelar
                 </Button>
                 <Button type="submit" className="bg-[#024756] hover:bg-[#024756]/90 text-white">
-                  Salvar Conta
+                  Salvar
                 </Button>
               </DialogFooter>
             </form>
@@ -136,6 +148,7 @@ export default function ContasFinanceiras() {
               <TableRow>
                 <TableHead>Nome da Conta</TableHead>
                 <TableHead>Instituição</TableHead>
+                <TableHead>Agência / Conta</TableHead>
                 <TableHead className="text-right">Saldo Atual</TableHead>
                 <TableHead className="w-[100px]"></TableHead>
               </TableRow>
@@ -145,6 +158,9 @@ export default function ContasFinanceiras() {
                 <TableRow key={conta.id}>
                   <TableCell className="font-medium text-[#024756]">{conta.name}</TableCell>
                   <TableCell className="text-muted-foreground">{conta.bank_name || '-'}</TableCell>
+                  <TableCell className="text-muted-foreground text-sm">
+                    {conta.agency || '-'} / {conta.account_number || '-'}
+                  </TableCell>
                   <TableCell className="text-right font-bold text-lg text-foreground">
                     R$ {conta.current_balance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </TableCell>
@@ -157,7 +173,7 @@ export default function ContasFinanceiras() {
               ))}
               {accounts.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={4} className="text-center py-8 text-muted-foreground">
+                  <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
                     Nenhuma conta cadastrada.
                   </TableCell>
                 </TableRow>

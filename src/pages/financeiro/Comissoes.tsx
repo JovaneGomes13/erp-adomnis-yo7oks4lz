@@ -1,5 +1,5 @@
-import { useState, useMemo } from 'react'
-import { Percent, Calendar as CalendarIcon } from 'lucide-react'
+import { useState, useEffect, useMemo } from 'react'
+import { Percent } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Table,
@@ -9,84 +9,64 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import useFinancialStore from '@/stores/useFinancialStore'
+import pb from '@/lib/pocketbase/client'
+import { useRealtime } from '@/hooks/use-realtime'
 
 export default function Comissoes() {
-  const { receivables } = useFinancialStore()
-  const [rate, setRate] = useState<number>(5)
-  const [period, setPeriod] = useState('mensal')
+  const [sales, setSales] = useState<any[]>([])
+
+  const loadData = async () => {
+    try {
+      const data = await pb.collection('sales').getFullList({ expand: 'seller_id' })
+      setSales(data)
+    } catch (e) {
+      console.error(e)
+    }
+  }
+
+  useEffect(() => {
+    loadData()
+  }, [])
+  useRealtime('sales', loadData)
+  useRealtime('sellers', loadData)
 
   const commissionData = useMemo(() => {
-    // Apenas títulos recebidos contam para comissão (regime de caixa)
-    const receivedSales = receivables.filter((r) => r.status === 'Recebido' && r.vendedor)
+    const groups: Record<string, any> = {}
 
-    const groups: Record<string, { vendas: number; valorTotal: number }> = {}
-
-    receivedSales.forEach((sale) => {
-      if (!sale.vendedor) return
-      if (!groups[sale.vendedor]) {
-        groups[sale.vendedor] = { vendas: 0, valorTotal: 0 }
+    sales.forEach((sale) => {
+      if (sale.seller_id && sale.expand?.seller_id) {
+        const seller = sale.expand.seller_id
+        if (!groups[seller.id]) {
+          groups[seller.id] = {
+            id: seller.id,
+            vendedor: seller.name,
+            vendas: 0,
+            valorTotal: 0,
+            comissao: 0,
+            rate: seller.commission_percentage || 0,
+          }
+        }
+        groups[seller.id].vendas += 1
+        groups[seller.id].valorTotal += sale.total
+        groups[seller.id].comissao += sale.total * ((seller.commission_percentage || 0) / 100)
       }
-      groups[sale.vendedor].vendas += 1
-      groups[sale.vendedor].valorTotal += sale.value
     })
 
-    return Object.entries(groups)
-      .map(([vendedor, data]) => ({
-        vendedor,
-        vendas: data.vendas,
-        valorTotal: data.valorTotal,
-        comissao: data.valorTotal * (rate / 100),
-      }))
-      .sort((a, b) => b.valorTotal - a.valorTotal)
-  }, [receivables, rate, period])
+    return Object.values(groups).sort((a, b) => b.valorTotal - a.valorTotal)
+  }, [sales])
 
   const totalComissions = commissionData.reduce((acc, curr) => acc + curr.comissao, 0)
   const totalSalesVal = commissionData.reduce((acc, curr) => acc + curr.valorTotal, 0)
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-fade-in-up">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Comissões de Vendas</h1>
           <p className="text-muted-foreground">
-            Apuração de comissionamento sobre vendas recebidas.
+            Apuração de comissionamento sobre vendas reais do sistema.
           </p>
-        </div>
-
-        <div className="flex items-center gap-3 bg-white p-2 rounded-lg border shadow-sm">
-          <div className="space-y-1">
-            <Label className="text-xs text-muted-foreground px-1">Período</Label>
-            <Select value={period} onValueChange={setPeriod}>
-              <SelectTrigger className="h-8 w-[140px] text-sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="diario">Hoje</SelectItem>
-                <SelectItem value="semanal">Últimos 7 dias</SelectItem>
-                <SelectItem value="mensal">Mês Atual</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <Label className="text-xs text-muted-foreground px-1">Taxa Padrão (%)</Label>
-            <Input
-              type="number"
-              className="h-8 w-24 text-sm"
-              value={rate}
-              onChange={(e) => setRate(Number(e.target.value))}
-            />
-          </div>
         </div>
       </div>
 
@@ -106,7 +86,7 @@ export default function Comissoes() {
         <Card className="border-[#e6e6e6]">
           <CardHeader className="py-4 border-b border-[#e6e6e6]">
             <CardTitle className="text-sm font-medium text-muted-foreground">
-              Base de Cálculo (Recebimentos)
+              Base de Cálculo (Faturamento)
             </CardTitle>
           </CardHeader>
           <CardContent className="pt-4">
@@ -123,20 +103,22 @@ export default function Comissoes() {
             <TableHeader className="bg-muted/30">
               <TableRow>
                 <TableHead>Vendedor</TableHead>
-                <TableHead className="text-center">Títulos Recebidos</TableHead>
-                <TableHead className="text-right">Total Vendido e Recebido</TableHead>
+                <TableHead className="text-center">Vendas Concluídas</TableHead>
+                <TableHead className="text-right">Faturamento</TableHead>
+                <TableHead className="text-right">Taxa</TableHead>
                 <TableHead className="text-right">Comissão Calculada</TableHead>
                 <TableHead className="w-[100px]"></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {commissionData.map((data, idx) => (
-                <TableRow key={idx}>
+              {commissionData.map((data) => (
+                <TableRow key={data.id}>
                   <TableCell className="font-medium text-[#024756]">{data.vendedor}</TableCell>
                   <TableCell className="text-center">{data.vendas}</TableCell>
                   <TableCell className="text-right">
                     R$ {data.valorTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </TableCell>
+                  <TableCell className="text-right text-muted-foreground">{data.rate}%</TableCell>
                   <TableCell className="text-right font-bold text-rose-600">
                     R$ {data.comissao.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </TableCell>
@@ -149,8 +131,8 @@ export default function Comissoes() {
               ))}
               {commissionData.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
-                    Nenhuma venda comissionável recebida neste período.
+                  <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                    Nenhuma venda comissionável localizada.
                   </TableCell>
                 </TableRow>
               )}

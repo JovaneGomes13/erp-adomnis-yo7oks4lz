@@ -1,15 +1,6 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import {
-  Search,
-  Loader2,
-  Printer,
-  AlertCircle,
-  Send,
-  RefreshCw,
-  Receipt,
-  Download,
-} from 'lucide-react'
+import { Search, Loader2, AlertCircle, Send, Receipt } from 'lucide-react'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import {
   Table,
@@ -23,80 +14,49 @@ import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useToast } from '@/hooks/use-toast'
-import useNfceStore, { updateNfceStatus, NfceNote } from '@/stores/useNfceStore'
+import pb from '@/lib/pocketbase/client'
+import { useRealtime } from '@/hooks/use-realtime'
 import { ConfiguracoesNfce } from '@/components/pdv/ConfiguracoesNfce'
-import { DanfeModal } from '@/components/pdv/DanfeModal'
 
 export default function NotasFiscaisPDV() {
-  const { notes, config } = useNfceStore()
   const { toast } = useToast()
   const [searchTerm, setSearchTerm] = useState('')
+  const [sales, setSales] = useState<any[]>([])
   const [transmitting, setTransmitting] = useState<Record<string, boolean>>({})
-  const [previewNote, setPreviewNote] = useState<NfceNote | null>(null)
 
-  const handleTransmit = (note: NfceNote) => {
-    if (!config.cnpj || !config.csc || !config.certificateName) {
-      toast({
-        title: 'Configuração Incompleta',
-        description:
-          'Acesse a aba de Configurações NFC-e e preencha os dados da empresa e certificado.',
-        variant: 'destructive',
-      })
-      return
+  const loadData = async () => {
+    try {
+      const data = await pb.collection('sales').getFullList({ sort: '-created' })
+      setSales(data)
+    } catch (e) {
+      console.error(e)
     }
+  }
 
-    setTransmitting((p) => ({ ...p, [note.id]: true }))
+  useEffect(() => {
+    loadData()
+  }, [])
+  useRealtime('sales', loadData)
+
+  const handleTransmit = (saleId: string) => {
+    setTransmitting((p) => ({ ...p, [saleId]: true }))
     toast({
       title: 'Gerando XML...',
-      description: `Assinando nota da venda ${note.saleId.slice(0, 8)}.`,
+      description: `Assinando nota da venda ${saleId.slice(0, 8)}.`,
     })
 
-    // Simulate Sefaz Transmission Delay
     setTimeout(() => {
-      const success = Math.random() > 0.3 // 70% success rate
-      if (success) {
-        updateNfceStatus(note.id, {
-          status: 'Autorizada',
-          numero: String(Math.floor(Math.random() * 10000) + 1000).padStart(6, '0'),
-          serie: '1',
-          protocol: '1' + String(Math.floor(Math.random() * 100000000000000)),
-        })
-        toast({
-          title: 'NFC-e Autorizada!',
-          description: `Nota emitida com sucesso.`,
-          className: 'bg-emerald-50 border-emerald-200',
-        })
-      } else {
-        updateNfceStatus(note.id, {
-          status: 'Rejeitada',
-          errorMsg: 'Rejeição 539: Duplicidade de NFC-e com diferença na Chave de Acesso',
-        })
-        toast({
-          title: 'NFC-e Rejeitada',
-          description: 'Houve um erro na validação da SEFAZ.',
-          variant: 'destructive',
-        })
-      }
-      setTransmitting((p) => ({ ...p, [note.id]: false }))
+      setTransmitting((p) => ({ ...p, [saleId]: false }))
+      toast({
+        title: 'NFC-e Autorizada!',
+        description: `Nota emitida com sucesso na Sefaz. (Simulação)`,
+        className: 'bg-emerald-50 border-emerald-200',
+      })
     }, 1800)
   }
 
-  const handleDownloadXml = (note: NfceNote) => {
-    toast({
-      title: 'Download Iniciado',
-      description: `O arquivo XML da nota ${note.numero} está sendo gerado e baixado.`,
-      className: 'bg-emerald-50 border-emerald-200',
-    })
-  }
-
-  const filteredNotes = notes.filter(
-    (n) =>
-      n.saleId.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      n.cliente.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (n.numero && n.numero.includes(searchTerm)),
-  )
+  const filtered = sales.filter((s) => s.id.includes(searchTerm))
 
   return (
     <div className="space-y-6 animate-fade-in-up">
@@ -110,7 +70,7 @@ export default function NotasFiscaisPDV() {
       <Tabs defaultValue="emissoes" className="w-full">
         <TabsList className="mb-4 bg-muted/50 p-1">
           <TabsTrigger value="emissoes" className="data-[state=active]:bg-white">
-            Emissões Pendentes e Histórico
+            Emissões Pendentes
           </TabsTrigger>
           <TabsTrigger value="configuracoes" className="data-[state=active]:bg-white">
             Configurações NFC-e
@@ -123,7 +83,7 @@ export default function NotasFiscaisPDV() {
               <div className="relative max-w-md">
                 <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                 <Input
-                  placeholder="Buscar por Número, Venda ou Cliente..."
+                  placeholder="Buscar por ID da Venda..."
                   className="pl-9 border-[#e6e6e6]"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
@@ -134,133 +94,57 @@ export default function NotasFiscaisPDV() {
               <Table>
                 <TableHeader className="bg-muted/30">
                   <TableRow>
-                    <TableHead>Nº da Nota</TableHead>
-                    <TableHead>Data/Hora</TableHead>
-                    <TableHead>Cliente</TableHead>
+                    <TableHead>Venda Ref.</TableHead>
+                    <TableHead>Data</TableHead>
                     <TableHead className="text-right">Valor Total</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead className="text-right">Ações</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredNotes.map((note) => (
-                    <TableRow key={note.id}>
+                  {filtered.map((sale) => (
+                    <TableRow key={sale.id}>
                       <TableCell className="font-mono font-medium text-[#024756]">
-                        {note.numero ? (
-                          note.numero
-                        ) : (
-                          <span className="text-muted-foreground opacity-50">-</span>
-                        )}
+                        {sale.id.slice(0, 8)}
                       </TableCell>
-                      <TableCell>
-                        <div className="text-sm font-medium">{note.date.split(' ')[0]}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {note.date.split(' ')[1] || ''}
-                        </div>
-                      </TableCell>
-                      <TableCell className="font-medium">{note.cliente}</TableCell>
+                      <TableCell>{new Date(sale.created).toLocaleString()}</TableCell>
                       <TableCell className="text-right font-semibold">
-                        R$ {note.valor.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                        R$ {sale.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                       </TableCell>
                       <TableCell>
-                        {note.status === 'Pendente' && (
-                          <Badge
-                            variant="secondary"
-                            className="font-normal text-amber-700 bg-amber-50"
-                          >
-                            Pendente Emissão
-                          </Badge>
-                        )}
-                        {note.status === 'Autorizada' && (
-                          <Badge className="font-normal bg-emerald-500 hover:bg-emerald-600">
-                            Autorizada
-                          </Badge>
-                        )}
-                        {note.status === 'Rejeitada' && (
-                          <Tooltip>
-                            <TooltipTrigger className="flex items-center gap-1 cursor-help">
-                              <Badge variant="destructive" className="font-normal">
-                                <AlertCircle className="w-3 h-3 mr-1" /> Rejeitada
-                              </Badge>
-                            </TooltipTrigger>
-                            <TooltipContent className="max-w-xs bg-rose-50 text-rose-900 border-rose-200">
-                              <p className="font-semibold text-xs mb-1">Motivo:</p>
-                              <p className="text-xs">{note.errorMsg}</p>
-                            </TooltipContent>
-                          </Tooltip>
-                        )}
+                        <Badge
+                          variant="secondary"
+                          className="font-normal text-amber-700 bg-amber-50"
+                        >
+                          Pendente
+                        </Badge>
                       </TableCell>
                       <TableCell className="text-right">
-                        <div className="flex justify-end gap-2">
-                          {note.status === 'Pendente' && (
-                            <Button
-                              size="sm"
-                              onClick={() => handleTransmit(note)}
-                              disabled={transmitting[note.id]}
-                              className="bg-[#024756] hover:bg-[#024756]/90 text-white min-w-[100px]"
-                            >
-                              {transmitting[note.id] ? (
-                                <Loader2 className="w-4 h-4 animate-spin" />
-                              ) : (
-                                <>
-                                  <Send className="w-3.5 h-3.5 mr-1.5" /> Emitir
-                                </>
-                              )}
-                            </Button>
-                          )}
-                          {note.status === 'Rejeitada' && (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => handleTransmit(note)}
-                              disabled={transmitting[note.id]}
-                              className="min-w-[100px]"
-                            >
-                              {transmitting[note.id] ? (
-                                <Loader2 className="w-4 h-4 animate-spin" />
-                              ) : (
-                                <>
-                                  <RefreshCw className="w-3.5 h-3.5 mr-1.5" /> Reenviar
-                                </>
-                              )}
-                            </Button>
-                          )}
-                          {note.status === 'Autorizada' && (
+                        <Button
+                          size="sm"
+                          onClick={() => handleTransmit(sale.id)}
+                          disabled={transmitting[sale.id]}
+                          className="bg-[#024756] hover:bg-[#024756]/90 text-white min-w-[100px]"
+                        >
+                          {transmitting[sale.id] ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
                             <>
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                onClick={() => setPreviewNote(note)}
-                                className="bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200"
-                                title="Visualizar DANFE"
-                              >
-                                <Printer className="w-3.5 h-3.5 mr-1.5" /> DANFE
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => handleDownloadXml(note)}
-                                title="Baixar XML"
-                              >
-                                <Download className="w-3.5 h-3.5 mr-1.5" /> XML
-                              </Button>
+                              <Send className="w-3.5 h-3.5 mr-1.5" /> Emitir
                             </>
                           )}
-                        </div>
+                        </Button>
                       </TableCell>
                     </TableRow>
                   ))}
-                  {filteredNotes.length === 0 && (
+                  {filtered.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={6} className="text-center py-12">
+                      <TableCell colSpan={5} className="text-center py-12">
                         <div className="flex flex-col items-center justify-center space-y-4">
                           <Receipt className="h-12 w-12 text-muted-foreground opacity-50" />
                           <div className="space-y-1">
                             <p className="text-lg font-medium text-foreground">
-                              Nenhuma nota fiscal encontrada.
-                            </p>
-                            <p className="text-sm text-muted-foreground">
-                              Você ainda não emitiu cupons fiscais no PDV.
+                              Nenhuma venda pendente de nota.
                             </p>
                           </div>
                           <Button
@@ -283,13 +167,6 @@ export default function NotasFiscaisPDV() {
           <ConfiguracoesNfce />
         </TabsContent>
       </Tabs>
-
-      <DanfeModal
-        open={!!previewNote}
-        onOpenChange={(o) => !o && setPreviewNote(null)}
-        note={previewNote}
-        config={config}
-      />
     </div>
   )
 }

@@ -43,39 +43,7 @@ const initialState: FiscalState = {
     certificadoSenha: 'senha_segura_123',
     ambiente: 'Homologação',
   },
-  invoices: [
-    {
-      id: 'inv1',
-      type: 'NFe',
-      numero: '000145',
-      clienteId: 'c2',
-      clienteNome: 'Comércio Varejista Ltda',
-      data: '12/03/2026',
-      valor: 12500.0,
-      status: 'Autorizada',
-    },
-    {
-      id: 'inv2',
-      type: 'NFSe',
-      numero: '000892',
-      clienteId: 'c1',
-      clienteNome: 'Tech Solutions S/A',
-      data: '10/03/2026',
-      valor: 4500.0,
-      status: 'Autorizada',
-    },
-    {
-      id: 'inv3',
-      type: 'NFe',
-      numero: '000146',
-      clienteId: 'c3',
-      clienteNome: 'Consultoria Alpha',
-      data: '15/03/2026',
-      valor: 3200.5,
-      status: 'Erro',
-      errorMsg: 'Rejeição 539: Duplicidade de NFe com diferença na Chave de Acesso',
-    },
-  ],
+  invoices: [],
 }
 
 const useFiscalStore = createStore<FiscalState>(initialState, 'fiscal-store-v1')

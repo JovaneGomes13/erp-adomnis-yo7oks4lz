@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Search, Filter, TrendingUp } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -19,75 +19,103 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useToast } from '@/hooks/use-toast'
+import { useAuth } from '@/hooks/use-auth'
+import pb from '@/lib/pocketbase/client'
+import { useRealtime } from '@/hooks/use-realtime'
 import { NovaVendaModal } from '@/components/pdv/NovaVendaModal'
-import { registerSaleInInventory } from '@/stores/useInventoryStore'
-import { addMovement } from '@/stores/useFinancialStore'
-import { formatDate } from '@/stores/main'
-
-const MOCK_VENDAS = [
-  { id: 1, nome: 'João Silva', qtd: 45, total: 4520.5, ticket: 100.45 },
-  { id: 2, nome: 'Maria Santos', qtd: 38, total: 3890.0, ticket: 102.36 },
-  { id: 3, nome: 'Pedro Costa', qtd: 12, total: 1150.0, ticket: 95.83 },
-  { id: 4, nome: 'Ana Oliveira', qtd: 64, total: 7200.0, ticket: 112.5 },
-]
 
 export default function VendasVendedor() {
-  const [vendas, setVendas] = useState(MOCK_VENDAS)
+  const { user } = useAuth()
   const { toast } = useToast()
+  const [sales, setSales] = useState<any[]>([])
+  const [sellers, setSellers] = useState<any[]>([])
+  const [products, setProducts] = useState<any[]>([])
 
-  const handleSaveVenda = (novaVenda: any) => {
-    const updatedVendas = vendas.map((v) => {
-      if (v.id === 1) {
-        return {
-          ...v,
-          qtd: v.qtd + novaVenda.qtd,
-          total: v.total + novaVenda.total,
-          ticket: (v.total + novaVenda.total) / (v.qtd + novaVenda.qtd),
+  const loadData = async () => {
+    try {
+      const [sData, selData, pData] = await Promise.all([
+        pb.collection('sales').getFullList({ expand: 'seller_id' }),
+        pb.collection('sellers').getFullList(),
+        pb.collection('products').getFullList(),
+      ])
+      setSales(sData)
+      setSellers(selData)
+      setProducts(pData)
+    } catch (e) {
+      console.error(e)
+    }
+  }
+
+  useEffect(() => {
+    loadData()
+  }, [])
+  useRealtime('sales', loadData)
+  useRealtime('sellers', loadData)
+  useRealtime('products', loadData)
+
+  const handleSaveVenda = async (novaVenda: any) => {
+    try {
+      const sale = await pb.collection('sales').create({
+        user_id: user?.id,
+        total: novaVenda.total,
+        payment_method: novaVenda.paymentMethod,
+        status: 'Concluída',
+        seller_id: novaVenda.sellerId || null,
+      })
+      for (const item of novaVenda.items) {
+        await pb.collection('sale_items').create({
+          user_id: user?.id,
+          sale_id: sale.id,
+          product_id: item.productId || null,
+          quantity: item.qty,
+          unit_price: item.price,
+          total_price: item.qty * item.price,
+        })
+        if (item.productId) {
+          try {
+            const p = await pb.collection('products').getOne(item.productId)
+            await pb.collection('products').update(item.productId, {
+              stock: p.stock - item.qty,
+            })
+          } catch (e) {}
         }
       }
-      return v
-    })
-
-    setVendas(updatedVendas)
-
-    const itemsForKardex = novaVenda.items.map((i: any) => ({
-      productId: i.productId,
-      qty: i.qty,
-      document: `Venda Vendedor`,
-    }))
-    registerSaleInInventory(itemsForKardex)
-
-    addMovement({
-      id: Date.now(),
-      date: formatDate(new Date()),
-      desc: 'Venda por Vendedor',
-      accountName: 'Vendas de Produtos',
-      method: 'Múltiplos',
-      val: novaVenda.total,
-      type: 'in',
-      status: 'Confirmado',
-    })
-
-    toast({
-      title: 'Venda Lançada e Computada',
-      description: 'A venda foi registrada e o estoque deduzido.',
-      className: 'bg-emerald-50 border-emerald-200',
-    })
+      toast({ title: 'Venda registrada', className: 'bg-emerald-50 border-emerald-200' })
+    } catch (e: any) {
+      toast({ title: 'Erro', description: e.message, variant: 'destructive' })
+    }
   }
+
+  const vendas = useMemo(() => {
+    const groups: Record<string, any> = {}
+    sellers.forEach((s) => {
+      groups[s.id] = { id: s.id, nome: s.name, qtd: 0, total: 0, ticket: 0 }
+    })
+    sales.forEach((sale) => {
+      if (sale.seller_id && groups[sale.seller_id]) {
+        groups[sale.seller_id].qtd += 1
+        groups[sale.seller_id].total += sale.total
+      }
+    })
+    return Object.values(groups)
+      .map((g) => ({
+        ...g,
+        ticket: g.qtd > 0 ? g.total / g.qtd : 0,
+      }))
+      .sort((a, b) => b.total - a.total)
+  }, [sales, sellers])
 
   const totalGeral = vendas.reduce((acc, v) => acc + v.total, 0)
   const totalQtd = vendas.reduce((acc, v) => acc + v.qtd, 0)
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-fade-in-up">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Vendas por Vendedor</h1>
-          <p className="text-muted-foreground">
-            Relatório de volume e desempenho da equipe comercial.
-          </p>
+          <p className="text-muted-foreground">Relatório de volume e desempenho da equipe.</p>
         </div>
-        <NovaVendaModal onSave={handleSaveVenda} />
+        <NovaVendaModal onSave={handleSaveVenda} sellers={sellers} products={products} />
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -121,30 +149,9 @@ export default function VendasVendedor() {
       </div>
 
       <Card className="border-[#e6e6e6]">
-        <CardHeader className="bg-[#fdfdfd] border-b border-[#e6e6e6] py-4">
-          <div className="flex flex-col sm:flex-row gap-4">
-            <div className="relative flex-1 max-w-sm">
-              <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-              <Input placeholder="Buscar vendedor..." className="pl-9 border-[#e6e6e6]" />
-            </div>
-            <div className="flex gap-2">
-              <Select defaultValue="semanal">
-                <SelectTrigger className="w-[180px] border-[#e6e6e6]">
-                  <Filter className="w-4 h-4 mr-2 text-muted-foreground" />
-                  <SelectValue placeholder="Período" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="diario">Hoje</SelectItem>
-                  <SelectItem value="semanal">Últimos 7 dias</SelectItem>
-                  <SelectItem value="mensal">Este mês</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-        </CardHeader>
         <CardContent className="p-0">
           <Table>
-            <TableHeader className="bg-[#fdfdfd]">
+            <TableHeader className="bg-muted/30">
               <TableRow>
                 <TableHead>Vendedor</TableHead>
                 <TableHead className="text-center">Qtd. Vendas</TableHead>
@@ -161,8 +168,9 @@ export default function VendasVendedor() {
                         <AvatarFallback className="bg-[#e6e6e6] text-[#024756] text-xs font-semibold">
                           {vendedor.nome
                             .split(' ')
-                            .map((n) => n[0])
-                            .join('')}
+                            .map((n: string) => n[0])
+                            .join('')
+                            .substring(0, 2)}
                         </AvatarFallback>
                       </Avatar>
                       <p className="font-medium text-[#024756]">{vendedor.nome}</p>
@@ -177,6 +185,13 @@ export default function VendasVendedor() {
                   </TableCell>
                 </TableRow>
               ))}
+              {vendas.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={4} className="text-center py-8 text-muted-foreground">
+                    Nenhum dado encontrado.
+                  </TableCell>
+                </TableRow>
+              )}
             </TableBody>
           </Table>
         </CardContent>

@@ -27,16 +27,24 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import useInventoryStore from '@/stores/useInventoryStore'
 import { useToast } from '@/hooks/use-toast'
 
-export function NovaVendaModal({ onSave }: { onSave: (venda: any) => void }) {
+export function NovaVendaModal({
+  onSave,
+  sellers = [],
+  products = [],
+}: {
+  onSave: (venda: any) => void
+  sellers?: any[]
+  products?: any[]
+}) {
   const [open, setOpen] = useState(false)
   const [cart, setCart] = useState<any[]>([])
   const [barcode, setBarcode] = useState('')
+  const [sellerId, setSellerId] = useState<string>('none')
+  const [paymentMethod, setPaymentMethod] = useState('pix')
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const { products } = useInventoryStore()
   const { toast } = useToast()
 
   const handleAdd = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -45,11 +53,11 @@ export function NovaVendaModal({ onSave }: { onSave: (venda: any) => void }) {
       if (!barcode.trim()) return
 
       const prod = products.find(
-        (p) => p.ean === barcode || p.name.toLowerCase().includes(barcode.toLowerCase()),
+        (p) => p.sku === barcode || p.name.toLowerCase().includes(barcode.toLowerCase()),
       )
 
       if (prod) {
-        if (prod.currentStock <= 0) {
+        if (prod.stock <= 0) {
           toast({
             title: 'Produto sem estoque',
             description: 'Não há saldo para vender este item.',
@@ -63,7 +71,7 @@ export function NovaVendaModal({ onSave }: { onSave: (venda: any) => void }) {
               productId: prod.id,
               name: prod.name,
               qty: 1,
-              price: prod.sellPrice,
+              price: prod.price,
             },
           ])
         }
@@ -93,7 +101,6 @@ export function NovaVendaModal({ onSave }: { onSave: (venda: any) => void }) {
   const total = cart.reduce((acc, item) => acc + item.qty * item.price, 0)
 
   const handleSubmit = () => {
-    // Transaction Validation Safety Lock
     if (cart.length === 0 || total <= 0) {
       toast({
         title: 'Operação bloqueada',
@@ -108,6 +115,8 @@ export function NovaVendaModal({ onSave }: { onSave: (venda: any) => void }) {
       total,
       ticket: total / cart.length,
       items: cart,
+      sellerId: sellerId === 'none' ? null : sellerId,
+      paymentMethod,
     })
     setOpen(false)
     setCart([])
@@ -121,21 +130,19 @@ export function NovaVendaModal({ onSave }: { onSave: (venda: any) => void }) {
           <Plus className="mr-2 h-4 w-4" /> Nova Venda
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-[700px] border-[#e6e6e6]">
+      <DialogContent className="sm:max-w-[750px] border-[#e6e6e6]">
         <DialogHeader>
           <DialogTitle className="text-[#024756] flex items-center gap-2 text-xl">
-            <ShoppingCart className="w-5 h-5" />
-            Registro de Venda Rápida
+            <ShoppingCart className="w-5 h-5" /> Registro de Venda Rápida
           </DialogTitle>
           <DialogDescription className="sr-only">
-            Adicione produtos ao carrinho usando código de barras ou nome para realizar uma venda
-            rápida.
+            Adicione produtos ao carrinho e registre a venda.
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-5 py-4">
-          <div className="flex gap-4 items-end">
+          <div className="flex flex-col sm:flex-row gap-4 items-end">
             <div className="flex-1 space-y-2">
-              <Label>Código de Barras (EAN/GTIN) ou Nome</Label>
+              <Label>Código de Barras (SKU) ou Nome</Label>
               <div className="relative">
                 <Barcode className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
                 <Input
@@ -149,17 +156,33 @@ export function NovaVendaModal({ onSave }: { onSave: (venda: any) => void }) {
                 />
               </div>
             </div>
-            <div className="w-[200px] space-y-2">
-              <Label>Forma de Pagamento</Label>
-              <Select defaultValue="pix">
+            <div className="w-full sm:w-[160px] space-y-2">
+              <Label>Vendedor</Label>
+              <Select value={sellerId} onValueChange={setSellerId}>
+                <SelectTrigger className="border-[#e6e6e6]">
+                  <SelectValue placeholder="Selecione..." />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Nenhum</SelectItem>
+                  {sellers.map((s) => (
+                    <SelectItem key={s.id} value={s.id}>
+                      {s.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="w-full sm:w-[160px] space-y-2">
+              <Label>Forma Pagto.</Label>
+              <Select value={paymentMethod} onValueChange={setPaymentMethod}>
                 <SelectTrigger className="border-[#e6e6e6]">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="pix">PIX</SelectItem>
-                  <SelectItem value="cartao">Cartão de Crédito</SelectItem>
-                  <SelectItem value="debito">Cartão de Débito</SelectItem>
-                  <SelectItem value="dinheiro">Dinheiro</SelectItem>
+                  <SelectItem value="PIX">PIX</SelectItem>
+                  <SelectItem value="Cartão de Crédito">Cartão de Crédito</SelectItem>
+                  <SelectItem value="Cartão de Débito">Cartão de Débito</SelectItem>
+                  <SelectItem value="Dinheiro">Dinheiro</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -180,7 +203,7 @@ export function NovaVendaModal({ onSave }: { onSave: (venda: any) => void }) {
                 {cart.length === 0 && (
                   <TableRow>
                     <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
-                      Nenhum item adicionado. Escaneie um produto acima.
+                      Nenhum item adicionado.
                     </TableCell>
                   </TableRow>
                 )}

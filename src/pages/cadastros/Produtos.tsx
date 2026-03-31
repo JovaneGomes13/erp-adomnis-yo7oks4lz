@@ -1,6 +1,5 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Search, Box, Barcode } from 'lucide-react'
-import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
   Table,
@@ -11,46 +10,55 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Card, CardContent } from '@/components/ui/card'
+import pb from '@/lib/pocketbase/client'
+import { useRealtime } from '@/hooks/use-realtime'
+import { useAuth } from '@/hooks/use-auth'
 import { useToast } from '@/hooks/use-toast'
 import { NovoProdutoModal } from '@/components/cadastros/NovoProdutoModal'
 import { ImportXMLProdutosModal } from '@/components/cadastros/ImportXMLProdutosModal'
-import { EditarProdutoModal } from '@/components/cadastros/EditarProdutoModal'
-import { ExcluirProdutoDialog } from '@/components/cadastros/ExcluirProdutoDialog'
-import useInventoryStore, { addProduct } from '@/stores/useInventoryStore'
 
 export default function Produtos() {
-  const { products } = useInventoryStore()
+  const { user } = useAuth()
   const { toast } = useToast()
   const [searchTerm, setSearchTerm] = useState('')
+  const [products, setProducts] = useState<any[]>([])
 
-  const handleSaveProduto = (data: any) => {
-    addProduct({
-      sku: data.sku || `PRD-${Math.floor(Math.random() * 1000)}`,
-      ean: data.ean || '-',
-      name: data.nome,
-      unit: 'UN',
-      currentStock: data.estoque,
-      minStock: data.minStock,
-      costPrice: data.costPrice,
-      sellPrice: data.preco,
-      ncm: data.ncm || '0000.00.00',
-      cfop: data.cfop,
-      csosn: data.csosn,
-      pisCofins: data.pisCofins,
-    })
+  const loadData = async () => {
+    try {
+      const data = await pb.collection('products').getFullList({ sort: '-created' })
+      setProducts(data)
+    } catch (e) {
+      console.error(e)
+    }
+  }
 
-    toast({
-      title: 'Produto Cadastrado',
-      description: 'Produto salvo com as informações tributárias para NFe.',
-      className: 'bg-emerald-50 border-emerald-200',
-    })
+  useEffect(() => {
+    loadData()
+  }, [])
+  useRealtime('products', loadData)
+
+  const handleSaveProduto = async (data: any) => {
+    try {
+      await pb.collection('products').create({
+        user_id: user?.id,
+        sku: data.sku || `PRD-${Math.floor(Math.random() * 1000)}`,
+        name: data.nome,
+        stock: data.estoque || 0,
+        cost_price: data.costPrice || 0,
+        price: data.preco || 0,
+        ncm: data.ncm || '0000.00.00',
+        description: data.ean || '',
+      })
+      toast({ title: 'Produto Cadastrado', className: 'bg-emerald-50 border-emerald-200' })
+    } catch (e) {
+      toast({ title: 'Erro', variant: 'destructive' })
+    }
   }
 
   const filteredProducts = products.filter(
     (p) =>
       p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.sku.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.ean.includes(searchTerm),
+      (p.sku && p.sku.toLowerCase().includes(searchTerm.toLowerCase())),
   )
 
   return (
@@ -75,7 +83,7 @@ export default function Produtos() {
               <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
               <Input
                 className="pl-9 border-[#e6e6e6]"
-                placeholder="Buscar produto por nome, SKU ou EAN..."
+                placeholder="Buscar produto por nome ou SKU..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
@@ -86,8 +94,7 @@ export default function Produtos() {
               <TableRow>
                 <TableHead>SKU</TableHead>
                 <TableHead>Descrição</TableHead>
-                <TableHead>EAN / GTIN</TableHead>
-                <TableHead>NCM / CFOP</TableHead>
+                <TableHead>NCM</TableHead>
                 <TableHead className="text-right">Estoque</TableHead>
                 <TableHead className="text-right">Preço Base</TableHead>
                 <TableHead className="w-[120px] text-right">Ações</TableHead>
@@ -102,30 +109,17 @@ export default function Produtos() {
                   <TableCell className="font-medium flex items-center gap-2">
                     <Box className="h-4 w-4 text-accent" /> {prod.name}
                   </TableCell>
-                  <TableCell className="text-muted-foreground font-mono text-xs">
-                    {prod.ean !== '-' && <Barcode className="inline h-3 w-3 mr-1" />}
-                    {prod.ean}
-                  </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
-                    {prod.ncm} / {prod.cfop || '-'}
-                  </TableCell>
-                  <TableCell className="text-right font-medium">
-                    {prod.currentStock} {prod.unit}
-                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">{prod.ncm}</TableCell>
+                  <TableCell className="text-right font-medium">{prod.stock || 0}</TableCell>
                   <TableCell className="text-right font-semibold text-[#024756]">
-                    R$ {prod.sellPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    R$ {prod.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </TableCell>
-                  <TableCell>
-                    <div className="flex items-center justify-end gap-1">
-                      <EditarProdutoModal produto={prod} />
-                      <ExcluirProdutoDialog produto={prod} />
-                    </div>
-                  </TableCell>
+                  <TableCell className="text-right">-</TableCell>
                 </TableRow>
               ))}
               {filteredProducts.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+                  <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
                     Nenhum produto encontrado.
                   </TableCell>
                 </TableRow>

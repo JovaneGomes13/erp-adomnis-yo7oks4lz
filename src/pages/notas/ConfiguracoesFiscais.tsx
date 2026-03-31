@@ -199,7 +199,7 @@ export default function ConfiguracoesFiscais() {
 
             <div className="space-y-4 pt-4 border-t border-[#e6e6e6]">
               <Label className="text-base font-semibold text-[#024756]">
-                Certificado Digital A1
+                Certificado Digital A1/A3
               </Label>
               <div className="bg-muted/50 p-4 rounded-lg flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border border-[#e6e6e6]">
                 <div>
@@ -216,7 +216,7 @@ export default function ConfiguracoesFiscais() {
                   onChange={handleFileChange}
                 />
                 <Button variant="outline" onClick={() => fileInputRef.current?.click()}>
-                  Substituir Certificado A1
+                  Substituir Certificado A1/A3
                 </Button>
               </div>
 

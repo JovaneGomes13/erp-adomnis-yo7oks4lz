@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { BarChart3 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -10,28 +10,48 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
-import useInventoryStore from '@/stores/useInventoryStore'
+import pb from '@/lib/pocketbase/client'
+import { useRealtime } from '@/hooks/use-realtime'
 
 export default function CurvaABC() {
-  const { products } = useInventoryStore()
+  const [products, setProducts] = useState<any[]>([])
+  const [saleItems, setSaleItems] = useState<any[]>([])
 
-  // Generate ABC data based on mock sales (sellPrice * mock_qty)
+  const loadData = async () => {
+    try {
+      const [pData, sData] = await Promise.all([
+        pb.collection('products').getFullList(),
+        pb.collection('sale_items').getFullList(),
+      ])
+      setProducts(pData)
+      setSaleItems(sData)
+    } catch (e) {
+      console.error(e)
+    }
+  }
+
+  useEffect(() => {
+    loadData()
+  }, [])
+  useRealtime('products', loadData)
+  useRealtime('sale_items', loadData)
+
   const abcData = useMemo(() => {
-    // Adicionando um fator de venda simulado aos produtos do inventário para o relatório
-    const rawData = products
-      .map((p) => {
-        // Mock qty sold based on ID to have varied data
-        const mockQtySold = p.id === '1' ? 45 : p.id === '2' ? 120 : p.id === '3' ? 12 : 250
-        const revenue = p.sellPrice * mockQtySold
-        return {
-          id: p.id,
-          name: p.name,
-          qty: mockQtySold,
-          revenue,
-        }
-      })
-      .sort((a, b) => b.revenue - a.revenue) // Sort descending by revenue
+    const revs: Record<string, any> = {}
+    products.forEach((p) => {
+      revs[p.id] = { id: p.id, name: p.name, sku: p.sku, qty: 0, revenue: 0 }
+    })
 
+    saleItems.forEach((item) => {
+      if (item.product_id && revs[item.product_id]) {
+        revs[item.product_id].qty += item.quantity
+        revs[item.product_id].revenue += item.total_price
+      }
+    })
+
+    const rawData = Object.values(revs)
+      .filter((r) => r.revenue > 0)
+      .sort((a, b) => b.revenue - a.revenue)
     const totalRevenue = rawData.reduce((acc, curr) => acc + curr.revenue, 0)
     let cumulativeRevenue = 0
 
@@ -44,14 +64,9 @@ export default function CurvaABC() {
       if (cumulativePerc <= 80) curve = 'A'
       else if (cumulativePerc <= 95) curve = 'B'
 
-      return {
-        ...item,
-        perc,
-        cumulativePerc,
-        curve,
-      }
+      return { ...item, perc, cumulativePerc, curve }
     })
-  }, [products])
+  }, [products, saleItems])
 
   const getCurveBadge = (curve: string) => {
     switch (curve) {
@@ -69,12 +84,12 @@ export default function CurvaABC() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 animate-fade-in-up">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Relatório Curva ABC</h1>
           <p className="text-muted-foreground">
-            Classificação estratégica de produtos por faturamento.
+            Classificação estratégica de produtos por faturamento real.
           </p>
         </div>
       </div>
@@ -133,7 +148,10 @@ export default function CurvaABC() {
             <TableBody>
               {abcData.map((item) => (
                 <TableRow key={item.id}>
-                  <TableCell className="font-medium">{item.name}</TableCell>
+                  <TableCell className="font-medium">
+                    {item.name}{' '}
+                    <span className="text-xs text-muted-foreground ml-2 block">{item.sku}</span>
+                  </TableCell>
                   <TableCell className="text-center">{item.qty}</TableCell>
                   <TableCell className="text-right font-medium text-[#024756]">
                     R$ {item.revenue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
@@ -145,6 +163,13 @@ export default function CurvaABC() {
                   <TableCell className="text-center">{getCurveBadge(item.curve)}</TableCell>
                 </TableRow>
               ))}
+              {abcData.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                    Nenhuma venda de produto registrada para gerar a curva.
+                  </TableCell>
+                </TableRow>
+              )}
             </TableBody>
           </Table>
         </CardContent>

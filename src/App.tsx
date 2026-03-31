@@ -22,6 +22,7 @@ import Produtos from './pages/cadastros/Produtos'
 import Estoque from './pages/estoque/Estoque'
 import PDV from './pages/pdv/PDV'
 import Movimentacao from './pages/pdv/Movimentacao'
+import Vendedores from './pages/pdv/Vendedores'
 import VendasVendedor from './pages/pdv/VendasVendedor'
 import NotasFiscaisPDV from './pages/pdv/NotasFiscais'
 import CurvaABC from './pages/relatorios/CurvaABC'
@@ -54,6 +55,7 @@ const App = () => (
             <Route path="/estoque" element={<Estoque />} />
             <Route path="/pdv" element={<PDV />} />
             <Route path="/pdv/movimentacao" element={<Movimentacao />} />
+            <Route path="/pdv/vendedores" element={<Vendedores />} />
             <Route path="/pdv/vendas-vendedor" element={<VendasVendedor />} />
             <Route path="/pdv/notas-fiscais" element={<NotasFiscaisPDV />} />
             <Route path="/relatorios/curva-abc" element={<CurvaABC />} />
