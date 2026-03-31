@@ -77,7 +77,9 @@ export default function VendasVendedor() {
             await pb.collection('products').update(item.productId, {
               stock: p.stock - item.qty,
             })
-          } catch (e) {}
+          } catch (e) {
+            console.error(e)
+          }
         }
       }
       toast({ title: 'Venda registrada', className: 'bg-emerald-50 border-emerald-200' })
