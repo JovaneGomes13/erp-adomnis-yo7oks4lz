@@ -26,7 +26,9 @@ export default function Movimentacao() {
     try {
       const data = await getSaleItems()
       setItems(data)
-    } catch (e) {}
+    } catch (e) {
+      console.error(e)
+    }
   }
 
   useEffect(() => {

@@ -87,7 +87,9 @@ export default function Index() {
         salesToday: sT,
         lowStock,
       })
-    } catch (e) {}
+    } catch (e) {
+      console.error(e)
+    }
   }
 
   useEffect(() => {

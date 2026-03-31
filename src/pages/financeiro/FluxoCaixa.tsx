@@ -60,7 +60,9 @@ export default function FluxoCaixa() {
           projectedOut: pOut,
           recent: bankTxs.slice(0, 10),
         })
-      } catch (e) {}
+      } catch (e) {
+        console.error(e)
+      }
     }
     loadData()
   }, [])

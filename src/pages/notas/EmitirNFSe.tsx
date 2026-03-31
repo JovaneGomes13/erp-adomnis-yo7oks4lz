@@ -36,7 +36,7 @@ export default function EmitirNFSe() {
     pb.collection('customers')
       .getFullList()
       .then(setCustomers)
-      .catch(() => {})
+      .catch((e) => console.error(e))
   }, [])
 
   const customerOptions = customers.map((c) => ({

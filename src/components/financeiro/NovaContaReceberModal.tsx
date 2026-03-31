@@ -33,7 +33,7 @@ export function NovaContaReceberModal() {
     pb.collection('customers')
       .getFullList()
       .then(setCustomers)
-      .catch(() => {})
+      .catch((e) => console.error(e))
   }, [])
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {

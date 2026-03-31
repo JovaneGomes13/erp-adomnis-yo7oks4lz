@@ -30,7 +30,9 @@ export default function ContasPagar() {
     try {
       const data = await getAccountsPayable()
       setPayables(data)
-    } catch (e) {}
+    } catch (e) {
+      console.error(e)
+    }
   }
 
   useEffect(() => {
@@ -51,7 +53,9 @@ export default function ContasPagar() {
         await deleteAccountPayable(id)
         toast({ title: 'Excluído', description: 'Registro removido com sucesso.' })
       }
-    } catch (e) {}
+    } catch (e) {
+      console.error(e)
+    }
   }
 
   const getStatusBadge = (status: string) => {

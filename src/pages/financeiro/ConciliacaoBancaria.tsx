@@ -35,7 +35,9 @@ export default function ConciliacaoBancaria() {
       const [acc, tx] = await Promise.all([getBankAccounts(), getBankTransactions()])
       setAccounts(acc)
       setTransactions(tx)
-    } catch (e) {}
+    } catch (e) {
+      console.error(e)
+    }
   }
 
   useEffect(() => {
@@ -91,7 +93,7 @@ export default function ConciliacaoBancaria() {
         })
         imported++
       } catch (err) {
-        // likely duplicate ofx_id, ignore
+        console.error('Ignored error, likely duplicate ofx_id', err)
       }
     }
 

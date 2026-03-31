@@ -33,7 +33,7 @@ export function NovaContaPagarModal() {
     pb.collection('suppliers')
       .getFullList()
       .then(setSuppliers)
-      .catch(() => {})
+      .catch((e) => console.error(e))
   }, [])
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {

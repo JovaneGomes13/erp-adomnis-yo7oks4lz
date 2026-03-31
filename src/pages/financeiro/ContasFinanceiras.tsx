@@ -35,7 +35,9 @@ export default function ContasFinanceiras() {
     try {
       const data = await getBankAccounts()
       setAccounts(data)
-    } catch (e) {}
+    } catch (e) {
+      console.error(e)
+    }
   }
 
   useEffect(() => {
