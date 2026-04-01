@@ -23,8 +23,10 @@ export function createStore<T extends object>(initialState: T, storageKey?: stri
 
   const getSnapshot = () => state
 
-  const setState = (updater: (prev: T) => T) => {
-    state = updater(state)
+  const setState = (updater: Partial<T> | ((prev: T) => T)) => {
+    const nextState =
+      typeof updater === 'function' ? (updater as (prev: T) => T)(state) : { ...state, ...updater }
+    state = nextState
     if (storageKey) {
       try {
         localStorage.setItem(storageKey, JSON.stringify(state))
