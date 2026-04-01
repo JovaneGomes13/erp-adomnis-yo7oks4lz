@@ -100,7 +100,9 @@ export default function ContasFinanceiras() {
     try {
       const data = await pb.collection('bank_accounts').getFullList({ sort: '-created' })
       setAccounts(data)
-    } catch (e) {}
+    } catch (e) {
+      console.error(e)
+    }
   }
 
   useEffect(() => {
