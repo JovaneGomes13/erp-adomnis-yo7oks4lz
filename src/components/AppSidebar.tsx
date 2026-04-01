@@ -131,6 +131,14 @@ export function AppSidebar() {
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/financeiro/extrato')}>
+                  <Link to="/financeiro/extrato">
+                    <FileText />
+                    <span>Extrato de movimentações</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
                 <SidebarMenuButton asChild isActive={isActive('/financeiro/pagar')}>
                   <Link to="/financeiro/pagar">
                     <ArrowDownToLine className="text-rose-400" />

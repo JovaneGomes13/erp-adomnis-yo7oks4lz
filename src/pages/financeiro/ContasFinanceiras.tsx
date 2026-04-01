@@ -1,5 +1,16 @@
 import { useState, useEffect } from 'react'
-import { Plus, Landmark, ArrowRight } from 'lucide-react'
+import {
+  Plus,
+  Landmark,
+  ArrowRight,
+  Archive,
+  CreditCard,
+  TrendingUp,
+  PiggyBank,
+  DollarSign,
+  Database,
+  Briefcase,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -24,20 +35,72 @@ import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/hooks/use-auth'
 import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
+import { cn } from '@/lib/utils'
+
+const ACCOUNT_TYPES = [
+  {
+    id: 'conta_corrente',
+    title: 'Conta corrente',
+    desc: 'Conecte sua conta bancária para manter o fluxo de caixa.',
+    icon: Landmark,
+  },
+  {
+    id: 'caixinha',
+    title: 'Conta Caixinha',
+    desc: 'Registre entradas e saídas em dinheiro físico.',
+    icon: Archive,
+  },
+  {
+    id: 'cartao_credito',
+    title: 'Cartão de crédito',
+    desc: 'Centralize faturas e despesas do cartão.',
+    icon: CreditCard,
+  },
+  {
+    id: 'investimento',
+    title: 'Investimento',
+    desc: 'Acompanhe aplicações e rendimentos.',
+    icon: TrendingUp,
+  },
+  {
+    id: 'poupanca',
+    title: 'Conta poupança',
+    desc: 'Controle depósitos e resgates separados.',
+    icon: PiggyBank,
+  },
+  {
+    id: 'recebimento',
+    title: 'Conta recebimento',
+    desc: 'Controle recebíveis de PagBank, Stone, etc.',
+    icon: DollarSign,
+  },
+  {
+    id: 'aplicacao',
+    title: 'Aplicação automática',
+    desc: 'Aplicações automáticas entre contas.',
+    icon: Database,
+  },
+  {
+    id: 'outros',
+    title: 'Outras contas',
+    desc: 'Movimentos específicos como empréstimos.',
+    icon: Briefcase,
+  },
+]
 
 export default function ContasFinanceiras() {
   const { user } = useAuth()
   const { toast } = useToast()
   const [open, setOpen] = useState(false)
+  const [step, setStep] = useState(1)
+  const [selectedType, setSelectedType] = useState<string | null>(null)
   const [accounts, setAccounts] = useState<any[]>([])
 
   const loadData = async () => {
     try {
-      const data = await pb.collection('bank_accounts').getFullList()
+      const data = await pb.collection('bank_accounts').getFullList({ sort: '-created' })
       setAccounts(data)
-    } catch (e) {
-      console.error(e)
-    }
+    } catch (e) {}
   }
 
   useEffect(() => {
@@ -52,19 +115,25 @@ export default function ContasFinanceiras() {
       await pb.collection('bank_accounts').create({
         user_id: user?.id,
         name: fd.get('name'),
-        bank_name: fd.get('bank_name'),
-        agency: fd.get('agency'),
-        account_number: fd.get('account_number'),
+        type: selectedType,
+        bank_name: fd.get('bank_name') || '',
+        agency: fd.get('agency') || '',
+        account_number: fd.get('account_number') || '',
         current_balance: parseFloat(fd.get('balance') as string) || 0,
       })
       toast({ title: 'Sucesso', description: 'Conta financeira adicionada.' })
       setOpen(false)
+      setTimeout(() => {
+        setStep(1)
+        setSelectedType(null)
+      }, 300)
     } catch (e: any) {
       toast({ title: 'Erro', description: e.message, variant: 'destructive' })
     }
   }
 
   const totalBalance = accounts.reduce((acc, account) => acc + account.current_balance, 0)
+  const isCaixinha = selectedType === 'caixinha'
 
   return (
     <div className="space-y-6 animate-fade-in-up">
@@ -74,48 +143,151 @@ export default function ContasFinanceiras() {
           <p className="text-muted-foreground">Gerencie o saldo de suas contas e caixa.</p>
         </div>
 
-        <Dialog open={open} onOpenChange={setOpen}>
+        <Dialog
+          open={open}
+          onOpenChange={(o) => {
+            setOpen(o)
+            if (!o)
+              setTimeout(() => {
+                setStep(1)
+                setSelectedType(null)
+              }, 300)
+          }}
+        >
           <DialogTrigger asChild>
             <Button className="bg-[#024756] hover:bg-[#024756]/90 text-white shadow-sm">
               <Plus className="mr-2 h-4 w-4" /> Nova Conta
             </Button>
           </DialogTrigger>
-          <DialogContent className="sm:max-w-[425px]">
-            <DialogHeader>
-              <DialogTitle>Nova Conta</DialogTitle>
-            </DialogHeader>
-            <form onSubmit={handleSubmit} className="space-y-4 pt-4">
-              <div className="space-y-2">
-                <Label>Nome (Apelido)</Label>
-                <Input name="name" required placeholder="Ex: Conta Itaú Principal" />
-              </div>
-              <div className="space-y-2">
-                <Label>Instituição Financeira</Label>
-                <Input name="bank_name" placeholder="Ex: Itaú" />
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label>Agência</Label>
-                  <Input name="agency" placeholder="Ex: 0001" />
+          <DialogContent className="sm:max-w-[700px] p-0 overflow-hidden">
+            {step === 1 ? (
+              <div className="p-6 space-y-6">
+                <DialogHeader>
+                  <DialogTitle>Escolha o tipo de conta</DialogTitle>
+                </DialogHeader>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {ACCOUNT_TYPES.slice(0, 3).map((t) => (
+                    <div
+                      key={t.id}
+                      onClick={() => setSelectedType(t.id)}
+                      className={cn(
+                        'border rounded-md p-4 cursor-pointer transition-colors flex flex-col gap-2',
+                        selectedType === t.id
+                          ? 'border-[#024756] bg-blue-50/50'
+                          : 'hover:border-gray-300',
+                      )}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2 font-medium">
+                          <div
+                            className={cn(
+                              'w-4 h-4 rounded-full border flex items-center justify-center',
+                              selectedType === t.id ? 'border-[#024756]' : 'border-gray-300',
+                            )}
+                          >
+                            {selectedType === t.id && (
+                              <div className="w-2 h-2 bg-[#024756] rounded-full" />
+                            )}
+                          </div>
+                          {t.title}
+                        </div>
+                        <t.icon className="w-5 h-5 text-muted-foreground" />
+                      </div>
+                      <p className="text-xs text-muted-foreground">{t.desc}</p>
+                    </div>
+                  ))}
                 </div>
-                <div className="space-y-2">
-                  <Label>Número da Conta</Label>
-                  <Input name="account_number" placeholder="Ex: 12345-6" />
+                <div className="space-y-3">
+                  <p className="text-sm font-medium">Outras opções:</p>
+                  <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+                    {ACCOUNT_TYPES.slice(3).map((t) => (
+                      <div
+                        key={t.id}
+                        onClick={() => setSelectedType(t.id)}
+                        className={cn(
+                          'border rounded-md p-3 cursor-pointer transition-colors',
+                          selectedType === t.id
+                            ? 'border-[#024756] bg-blue-50/50'
+                            : 'hover:border-gray-300',
+                        )}
+                      >
+                        <div className="flex items-center gap-2 mb-1">
+                          <div
+                            className={cn(
+                              'w-3 h-3 rounded-full border flex items-center justify-center',
+                              selectedType === t.id ? 'border-[#024756]' : 'border-gray-300',
+                            )}
+                          >
+                            {selectedType === t.id && (
+                              <div className="w-1.5 h-1.5 bg-[#024756] rounded-full" />
+                            )}
+                          </div>
+                          <span className="text-sm font-medium">{t.title}</span>
+                        </div>
+                        <p className="text-[10px] text-muted-foreground leading-tight">{t.desc}</p>
+                      </div>
+                    ))}
+                  </div>
                 </div>
+                <DialogFooter className="border-t pt-4">
+                  <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+                    Cancelar
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={!selectedType}
+                    onClick={() => setStep(2)}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                  >
+                    Continuar
+                  </Button>
+                </DialogFooter>
               </div>
-              <div className="space-y-2">
-                <Label>Saldo Inicial (R$)</Label>
-                <Input name="balance" type="number" step="0.01" required defaultValue="0.00" />
-              </div>
-              <DialogFooter className="pt-4">
-                <Button type="button" variant="outline" onClick={() => setOpen(false)}>
-                  Cancelar
-                </Button>
-                <Button type="submit" className="bg-[#024756] hover:bg-[#024756]/90 text-white">
-                  Salvar
-                </Button>
-              </DialogFooter>
-            </form>
+            ) : (
+              <form onSubmit={handleSubmit} className="p-6 space-y-4">
+                <DialogHeader>
+                  <DialogTitle>
+                    Detalhes da Conta: {ACCOUNT_TYPES.find((t) => t.id === selectedType)?.title}
+                  </DialogTitle>
+                </DialogHeader>
+                <div className="space-y-4 pt-4">
+                  <div className="space-y-2">
+                    <Label>Nome (Apelido)</Label>
+                    <Input name="name" required placeholder="Ex: Conta Principal" />
+                  </div>
+                  {!isCaixinha && (
+                    <>
+                      <div className="space-y-2">
+                        <Label>Instituição Financeira</Label>
+                        <Input name="bank_name" placeholder="Ex: Itaú, Nubank" />
+                      </div>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div className="space-y-2">
+                          <Label>Agência</Label>
+                          <Input name="agency" placeholder="Ex: 0001" />
+                        </div>
+                        <div className="space-y-2">
+                          <Label>Número da Conta</Label>
+                          <Input name="account_number" placeholder="Ex: 12345-6" />
+                        </div>
+                      </div>
+                    </>
+                  )}
+                  <div className="space-y-2">
+                    <Label>Saldo Inicial (R$)</Label>
+                    <Input name="balance" type="number" step="0.01" required defaultValue="0.00" />
+                  </div>
+                </div>
+                <DialogFooter className="pt-4 border-t">
+                  <Button type="button" variant="outline" onClick={() => setStep(1)}>
+                    Voltar
+                  </Button>
+                  <Button type="submit" className="bg-[#024756] hover:bg-[#024756]/90 text-white">
+                    Salvar Conta
+                  </Button>
+                </DialogFooter>
+              </form>
+            )}
           </DialogContent>
         </Dialog>
       </div>
@@ -147,8 +319,8 @@ export default function ContasFinanceiras() {
             <TableHeader className="bg-muted/30">
               <TableRow>
                 <TableHead>Nome da Conta</TableHead>
+                <TableHead>Tipo</TableHead>
                 <TableHead>Instituição</TableHead>
-                <TableHead>Agência / Conta</TableHead>
                 <TableHead className="text-right">Saldo Atual</TableHead>
                 <TableHead className="w-[100px]"></TableHead>
               </TableRow>
@@ -157,9 +329,11 @@ export default function ContasFinanceiras() {
               {accounts.map((conta) => (
                 <TableRow key={conta.id}>
                   <TableCell className="font-medium text-[#024756]">{conta.name}</TableCell>
-                  <TableCell className="text-muted-foreground">{conta.bank_name || '-'}</TableCell>
                   <TableCell className="text-muted-foreground text-sm">
-                    {conta.agency || '-'} / {conta.account_number || '-'}
+                    {ACCOUNT_TYPES.find((t) => t.id === conta.type)?.title || 'Conta'}
+                  </TableCell>
+                  <TableCell className="text-muted-foreground text-sm">
+                    {conta.type === 'caixinha' ? '-' : conta.bank_name || '-'}
                   </TableCell>
                   <TableCell className="text-right font-bold text-lg text-foreground">
                     R$ {conta.current_balance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}

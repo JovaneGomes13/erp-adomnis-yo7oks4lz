@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-04-01T19:18:57.286Z",
+  "generatedAt": "2026-04-01T19:50:10.722Z",
   "collections": [
     {
       "name": "users",
@@ -530,6 +530,22 @@
           "type": "text",
           "required": false,
           "system": false
+        },
+        {
+          "name": "type",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "conta_corrente",
+            "caixinha",
+            "cartao_credito",
+            "investimento",
+            "poupanca",
+            "recebimento",
+            "aplicacao",
+            "outros"
+          ]
         }
       ],
       "indexes": []

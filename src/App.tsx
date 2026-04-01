@@ -11,6 +11,7 @@ import FluxoCaixa from './pages/financeiro/FluxoCaixa'
 import DRE from './pages/financeiro/DRE'
 import ContasFinanceiras from './pages/financeiro/ContasFinanceiras'
 import ConciliacaoBancaria from './pages/financeiro/ConciliacaoBancaria'
+import ExtratoMovimentacoes from './pages/financeiro/ExtratoMovimentacoes'
 import Comissoes from './pages/financeiro/Comissoes'
 import EmitirNFe from './pages/notas/EmitirNFe'
 import EmitirNFSe from './pages/notas/EmitirNFSe'
@@ -44,6 +45,7 @@ const App = () => (
             <Route path="/financeiro/dre" element={<DRE />} />
             <Route path="/financeiro/contas" element={<ContasFinanceiras />} />
             <Route path="/financeiro/conciliacao" element={<ConciliacaoBancaria />} />
+            <Route path="/financeiro/extrato" element={<ExtratoMovimentacoes />} />
             <Route path="/financeiro/comissoes" element={<Comissoes />} />
             <Route path="/notas/nfe" element={<EmitirNFe />} />
             <Route path="/notas/nfse" element={<EmitirNFSe />} />
