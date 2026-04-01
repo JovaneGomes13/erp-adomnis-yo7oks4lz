@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Filter, Check, Edit, Trash } from 'lucide-react'
+import { Plus, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -13,18 +13,28 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { useToast } from '@/hooks/use-toast'
-import {
-  getAccountsPayable,
-  updateAccountPayable,
-  deleteAccountPayable,
-} from '@/services/financial'
-import { NovaContaPagarModal } from '@/components/financeiro/NovaContaPagarModal'
+import { getAccountsPayable } from '@/services/financial'
 import { useRealtime } from '@/hooks/use-realtime'
+import { ContasPagarSummary } from '@/components/financeiro/ContasPagarSummary'
+import { ContasPagarRowActions } from '@/components/financeiro/ContasPagarRowActions'
+import { ContasPagarActionModals } from '@/components/financeiro/ContasPagarActionModals'
+import { ContaPagarFormSheet } from '@/components/financeiro/ContaPagarFormSheet'
 
 export default function ContasPagar() {
   const { toast } = useToast()
   const [payables, setPayables] = useState<any[]>([])
   const [searchTerm, setSearchTerm] = useState('')
+  const [scheduledIds, setScheduledIds] = useState<Set<string>>(new Set())
+
+  const [formModal, setFormModal] = useState<{
+    open: boolean
+    mode: 'create' | 'edit' | 'clone'
+    record?: any
+  }>({ open: false, mode: 'create' })
+  const [actionModal, setActionModal] = useState<{
+    type: 'pay' | 'details' | 'delete' | null
+    record?: any
+  }>({ type: null })
 
   const loadData = async () => {
     try {
@@ -40,37 +50,21 @@ export default function ContasPagar() {
   }, [])
   useRealtime('accounts_payable', loadData)
 
-  const handleAction = async (id: string, action: 'pay' | 'delete') => {
-    try {
-      if (action === 'pay') {
-        await updateAccountPayable(id, { status: 'Pago' })
-        toast({
-          title: 'Baixado',
-          description: 'Conta marcada como paga.',
-          className: 'bg-emerald-50 border-emerald-200',
-        })
-      } else {
-        await deleteAccountPayable(id)
-        toast({ title: 'Excluído', description: 'Registro removido com sucesso.' })
-      }
-    } catch (e) {
-      console.error(e)
+  const handleAction = (action: string, record: any) => {
+    if (action === 'edit' || action === 'clone') {
+      setFormModal({ open: true, mode: action as any, record })
+    } else if (action === 'schedule') {
+      setScheduledIds((prev) => {
+        const next = new Set(prev)
+        next.add(record.id)
+        return next
+      })
+      toast({ title: 'Agendado', description: 'Lançamento marcado como agendado visualmente.' })
+    } else if (action === 'pay_ca') {
+      toast({ title: 'Aviso', description: 'Integração bancária em breve.' })
+    } else {
+      setActionModal({ type: action as any, record })
     }
-  }
-
-  const getStatusBadge = (status: string) => {
-    if (status === 'Pago')
-      return (
-        <Badge className="bg-emerald-500 hover:bg-emerald-600 text-white border-transparent">
-          Pago
-        </Badge>
-      )
-    if (status === 'Cancelado') return <Badge variant="secondary">Cancelado</Badge>
-    return (
-      <Badge className="bg-amber-500 hover:bg-amber-600 text-white border-transparent">
-        Pendente
-      </Badge>
-    )
   }
 
   const filtered = payables.filter(
@@ -79,87 +73,116 @@ export default function ContasPagar() {
       p.expand?.supplier_id?.name?.toLowerCase().includes(searchTerm.toLowerCase()),
   )
 
+  const formatDate = (dateStr: string) => {
+    if (!dateStr) return '-'
+    return new Date(dateStr).toLocaleDateString('pt-BR', { timeZone: 'UTC' })
+  }
+
+  const formatCurrency = (val: number) =>
+    val.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+  const getStatusBadge = (p: any) => {
+    if (p.status === 'Pago')
+      return (
+        <Badge className="bg-emerald-500 hover:bg-emerald-600 text-white border-transparent">
+          Pago
+        </Badge>
+      )
+    if (p.status === 'Cancelado') return <Badge variant="secondary">Cancelado</Badge>
+    if (scheduledIds.has(p.id))
+      return (
+        <Badge className="bg-blue-500 hover:bg-blue-600 text-white border-transparent">
+          Agendado
+        </Badge>
+      )
+    return (
+      <Badge className="bg-amber-100 hover:bg-amber-200 text-amber-800 border-transparent">
+        Em Aberto
+      </Badge>
+    )
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Contas a Pagar</h1>
-          <p className="text-muted-foreground">
-            Gerencie suas obrigações financeiras (Despesas/Saídas).
-          </p>
+          <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Contas a pagar</h1>
+          <p className="text-muted-foreground">Gerencie suas despesas e obrigações financeiras.</p>
         </div>
-        <NovaContaPagarModal />
+        <Button
+          onClick={() => setFormModal({ open: true, mode: 'create' })}
+          className="bg-rose-600 hover:bg-rose-700 text-white"
+        >
+          <Plus className="mr-2 h-4 w-4" /> Nova despesa
+        </Button>
       </div>
+
+      <ContasPagarSummary payables={filtered} />
 
       <Card className="border-[#e6e6e6]">
         <CardContent className="p-0">
           <div className="flex items-center gap-4 p-4 border-b border-[#e6e6e6] bg-[#fdfdfd]">
             <div className="relative flex-1 max-w-sm">
+              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Filtrar por descrição ou fornecedor..."
+                placeholder="Pesquisar lançamento..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="border-[#e6e6e6]"
+                className="pl-9 border-[#e6e6e6]"
               />
             </div>
           </div>
           <Table>
-            <TableHeader className="bg-muted/30">
+            <TableHeader className="bg-slate-50">
               <TableRow>
-                <TableHead>Descrição</TableHead>
                 <TableHead>Vencimento</TableHead>
-                <TableHead className="text-right">Valor</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">Ações</TableHead>
+                <TableHead>Pagamento</TableHead>
+                <TableHead>Resumo do lançamento</TableHead>
+                <TableHead className="text-right">Total (R$)</TableHead>
+                <TableHead className="text-right">A pagar (R$)</TableHead>
+                <TableHead>Situação</TableHead>
+                <TableHead className="w-[80px]">Ações</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {filtered.map((conta) => (
-                <TableRow key={conta.id}>
-                  <TableCell className="font-medium">
-                    <div className="flex flex-col">
-                      <span>{conta.description}</span>
-                      {conta.expand?.supplier_id && (
-                        <span className="text-xs text-muted-foreground font-normal">
-                          {conta.expand.supplier_id.name}
-                        </span>
-                      )}
-                    </div>
+                <TableRow key={conta.id} className={conta.status === 'Pago' ? 'opacity-80' : ''}>
+                  <TableCell className="font-medium whitespace-nowrap">
+                    {formatDate(conta.due_date)}
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap">
+                    {conta.status === 'Pago' ? formatDate(conta.updated) : '-'}
                   </TableCell>
                   <TableCell>
-                    {new Date(conta.due_date).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}
+                    <div className="flex flex-col max-w-[280px] sm:max-w-md truncate">
+                      <span
+                        className="font-medium text-slate-800 truncate"
+                        title={conta.description}
+                      >
+                        {conta.description}
+                      </span>
+                      <span className="text-xs text-muted-foreground truncate">
+                        {conta.category}{' '}
+                        {conta.expand?.supplier_id ? `• ${conta.expand.supplier_id.name}` : ''}
+                      </span>
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right font-medium">
+                    {formatCurrency(conta.amount)}
                   </TableCell>
                   <TableCell className="text-right font-medium text-rose-600">
-                    R$ {conta.amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    {formatCurrency(conta.status === 'Pago' ? 0 : conta.amount)}
                   </TableCell>
-                  <TableCell>{getStatusBadge(conta.status)}</TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex justify-end gap-2">
-                      {conta.status === 'Pendente' && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleAction(conta.id, 'pay')}
-                        >
-                          <Check className="h-4 w-4 mr-1 text-emerald-600" /> Pagar
-                        </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => handleAction(conta.id, 'delete')}
-                        className="text-rose-600 hover:bg-rose-50 hover:text-rose-700"
-                      >
-                        <Trash className="h-4 w-4" />
-                      </Button>
-                    </div>
+                  <TableCell>{getStatusBadge(conta)}</TableCell>
+                  <TableCell>
+                    <ContasPagarRowActions record={conta} onAction={handleAction} />
                   </TableCell>
                 </TableRow>
               ))}
               {filtered.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center py-6 text-muted-foreground">
-                    Nenhuma conta a pagar encontrada.
+                  <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+                    Nenhuma despesa encontrada.
                   </TableCell>
                 </TableRow>
               )}
@@ -167,6 +190,26 @@ export default function ContasPagar() {
           </Table>
         </CardContent>
       </Card>
+
+      <ContaPagarFormSheet
+        modal={formModal}
+        onClose={() => setFormModal({ open: false, mode: 'create' })}
+        onSuccess={() => {
+          setFormModal({ open: false, mode: 'create' })
+          loadData()
+        }}
+        toast={toast}
+      />
+
+      <ContasPagarActionModals
+        modal={actionModal}
+        onClose={() => setActionModal({ type: null })}
+        onSuccess={() => {
+          setActionModal({ type: null })
+          loadData()
+        }}
+        toast={toast}
+      />
     </div>
   )
 }

@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react'
-import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -15,63 +14,69 @@ import {
   SheetContent,
   SheetHeader,
   SheetTitle,
-  SheetTrigger,
   SheetDescription,
 } from '@/components/ui/sheet'
 import { useAuth } from '@/hooks/use-auth'
 import pb from '@/lib/pocketbase/client'
-import { createAccountPayable } from '@/services/financial'
-import { useToast } from '@/hooks/use-toast'
+import { createAccountPayable, updateAccountPayable } from '@/services/financial'
 
-export function NovaContaPagarModal() {
-  const [open, setOpen] = useState(false)
+export function ContaPagarFormSheet({ modal, onClose, onSuccess, toast }: any) {
   const { user } = useAuth()
-  const { toast } = useToast()
   const [suppliers, setSuppliers] = useState<any[]>([])
+  const { open, mode, record } = modal
 
   useEffect(() => {
-    pb.collection('suppliers')
-      .getFullList()
-      .then(setSuppliers)
-      .catch((e) => console.error(e))
-  }, [])
+    if (open) {
+      pb.collection('suppliers').getFullList().then(setSuppliers).catch(console.error)
+    }
+  }, [open])
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const fd = new FormData(e.currentTarget)
+    const data = {
+      user_id: user?.id,
+      supplier_id: fd.get('supplier_id') || null,
+      description: fd.get('description'),
+      amount: parseFloat(fd.get('amount') as string),
+      due_date: fd.get('due_date') + ' 12:00:00.000Z',
+      status: (e.nativeEvent as any).submitter.name === 'pay' ? 'Pago' : 'Pendente',
+      category: fd.get('category') || 'Consumo',
+    }
+
     try {
-      await createAccountPayable({
-        user_id: user?.id,
-        supplier_id: fd.get('supplier_id') || null,
-        description: fd.get('description'),
-        amount: parseFloat(fd.get('amount') as string),
-        due_date: fd.get('due_date') + ' 12:00:00.000Z',
-        status: (e.nativeEvent as any).submitter.name === 'pay' ? 'Pago' : 'Pendente',
-        category: fd.get('category') || 'Consumo',
-      })
-      toast({ title: 'Sucesso', description: 'Conta a pagar registrada com sucesso.' })
-      setOpen(false)
+      if (mode === 'edit') {
+        await updateAccountPayable(record.id, data)
+        toast({ title: 'Atualizado', description: 'Lançamento atualizado com sucesso.' })
+      } else {
+        await createAccountPayable(data)
+        toast({ title: 'Criado', description: 'Novo lançamento registrado com sucesso.' })
+      }
+      onSuccess()
     } catch (err: any) {
       toast({ title: 'Erro', description: err.message, variant: 'destructive' })
     }
   }
 
+  const defaultDate = record?.due_date ? record.due_date.split(' ')[0] : ''
+
   return (
-    <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger asChild>
-        <Button className="bg-rose-600 hover:bg-rose-700 text-white">
-          <Plus className="mr-2 h-4 w-4" /> Nova Conta a Pagar
-        </Button>
-      </SheetTrigger>
+    <Sheet open={open} onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="sm:max-w-[500px] overflow-y-auto">
         <SheetHeader>
-          <SheetTitle>Nova Conta a Pagar</SheetTitle>
-          <SheetDescription>Registre uma nova obrigação financeira.</SheetDescription>
+          <SheetTitle>
+            {mode === 'create'
+              ? 'Nova Despesa'
+              : mode === 'edit'
+                ? 'Editar Lançamento'
+                : 'Clonar Lançamento'}
+          </SheetTitle>
+          <SheetDescription>Preencha os dados da obrigação financeira.</SheetDescription>
         </SheetHeader>
         <form onSubmit={handleSubmit} className="space-y-4 mt-6">
           <div className="space-y-2">
             <Label>Fornecedor (Opcional)</Label>
-            <Select name="supplier_id">
+            <Select name="supplier_id" defaultValue={record?.supplier_id || undefined}>
               <SelectTrigger>
                 <SelectValue placeholder="Selecione..." />
               </SelectTrigger>
@@ -86,21 +91,33 @@ export function NovaContaPagarModal() {
           </div>
           <div className="space-y-2">
             <Label>Descrição</Label>
-            <Input name="description" required placeholder="Ex: Conta de Luz" />
+            <Input
+              name="description"
+              required
+              defaultValue={record?.description}
+              placeholder="Ex: Conta de Luz"
+            />
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>Data de Vencimento</Label>
-              <Input name="due_date" type="date" required />
+              <Label>Vencimento</Label>
+              <Input name="due_date" type="date" required defaultValue={defaultDate} />
             </div>
             <div className="space-y-2">
               <Label>Valor (R$)</Label>
-              <Input name="amount" type="number" step="0.01" required placeholder="0.00" />
+              <Input
+                name="amount"
+                type="number"
+                step="0.01"
+                required
+                defaultValue={record?.amount}
+                placeholder="0.00"
+              />
             </div>
           </div>
           <div className="space-y-2">
             <Label>Categoria</Label>
-            <Select name="category" defaultValue="Consumo">
+            <Select name="category" defaultValue={record?.category || 'Consumo'}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
@@ -113,15 +130,17 @@ export function NovaContaPagarModal() {
           </div>
           <div className="flex gap-4 pt-4">
             <Button type="submit" name="save" variant="outline" className="flex-1">
-              Salvar (Pendente)
+              {mode === 'edit' ? 'Salvar Alterações' : 'Salvar (Pendente)'}
             </Button>
-            <Button
-              type="submit"
-              name="pay"
-              className="flex-1 bg-rose-600 hover:bg-rose-700 text-white"
-            >
-              Salvar e Pagar
-            </Button>
+            {mode !== 'edit' && (
+              <Button
+                type="submit"
+                name="pay"
+                className="flex-1 bg-rose-600 hover:bg-rose-700 text-white"
+              >
+                Salvar e Pagar
+              </Button>
+            )}
           </div>
         </form>
       </SheetContent>
