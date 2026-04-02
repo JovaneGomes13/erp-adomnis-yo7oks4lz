@@ -1,33 +1,40 @@
 import { useState, useEffect } from 'react'
-import { Search, MapPin, Mail, Phone, Briefcase, Box } from 'lucide-react'
+import { Search, Mail, Phone, Box, MapPin } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import useContactStore, { Supplier } from '@/stores/useContactStore'
 import { FornecedorFormModal } from '@/components/cadastros/FornecedorFormModal'
+import { ImportXMLModal } from '@/components/cadastros/ImportXMLModal'
+import pb from '@/lib/pocketbase/client'
+import { useRealtime } from '@/hooks/use-realtime'
 
 export default function Fornecedores() {
-  const { suppliers } = useContactStore()
+  const [suppliers, setSuppliers] = useState<any[]>([])
   const [searchTerm, setSearchTerm] = useState('')
-  const [editingSupplier, setEditingSupplier] = useState<Supplier | undefined>(undefined)
+  const [editingSupplier, setEditingSupplier] = useState<any | undefined>(undefined)
   const [modalOpen, setModalOpen] = useState(false)
 
-  useEffect(() => {
-    // Ensures mock records are wiped out to reflect database reset status
-    if (useContactStore.getState) {
-      useContactStore.setState({ suppliers: [] })
+  const loadData = async () => {
+    try {
+      const data = await pb.collection('suppliers').getFullList({ sort: 'name' })
+      setSuppliers(data)
+    } catch (e) {
+      console.error(e)
     }
+  }
+
+  useEffect(() => {
+    loadData()
   }, [])
+  useRealtime('suppliers', loadData)
 
   const filteredSuppliers = suppliers.filter(
     (s) =>
-      s.razaoSocial.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      s.nomeFantasia.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      s.cnpj.includes(searchTerm),
+      s.name.toLowerCase().includes(searchTerm.toLowerCase()) || s.document.includes(searchTerm),
   )
 
-  const handleEdit = (supplier: Supplier) => {
+  const handleEdit = (supplier: any) => {
     setEditingSupplier(supplier)
     setModalOpen(true)
   }
@@ -51,10 +58,12 @@ export default function Fornecedores() {
           </p>
         </div>
         <div className="flex gap-2">
+          <ImportXMLModal onImported={loadData} />
           <FornecedorFormModal
             open={modalOpen}
             onOpenChange={handleOpenChange}
             supplier={editingSupplier}
+            onSaved={loadData}
           />
         </div>
       </div>
@@ -80,29 +89,25 @@ export default function Fornecedores() {
                 <div className="flex flex-col">
                   <CardTitle
                     className="text-base line-clamp-1 leading-tight"
-                    title={fornecedor.razaoSocial}
+                    title={fornecedor.name}
                   >
-                    {fornecedor.nomeFantasia || fornecedor.razaoSocial}
+                    {fornecedor.name}
                   </CardTitle>
-                  <span className="text-xs text-muted-foreground line-clamp-1 mt-0.5">
-                    {fornecedor.razaoSocial}
-                  </span>
                 </div>
               </div>
-              <Badge
-                variant={fornecedor.status === 'Ativo' ? 'default' : 'secondary'}
-                className={
-                  fornecedor.status === 'Ativo'
-                    ? 'bg-emerald-500 hover:bg-emerald-600 font-normal shrink-0'
-                    : 'font-normal shrink-0'
-                }
-              >
-                {fornecedor.status}
-              </Badge>
             </CardHeader>
             <CardContent className="space-y-2.5 text-sm pt-4">
               <div className="flex items-center text-muted-foreground">
-                <span className="font-mono text-foreground font-medium">{fornecedor.cnpj}</span>
+                <span className="font-mono text-foreground font-medium">{fornecedor.document}</span>
+              </div>
+              <div className="flex items-center text-muted-foreground">
+                <MapPin className="h-4 w-4 mr-2 shrink-0" />
+                <span className="truncate">
+                  {fornecedor.street
+                    ? `${fornecedor.street}, ${fornecedor.number}`
+                    : 'Endereço não informado'}
+                  {fornecedor.city ? ` - ${fornecedor.city}/${fornecedor.state}` : ''}
+                </span>
               </div>
               <div className="flex items-center text-muted-foreground">
                 <Mail className="h-4 w-4 mr-2 shrink-0" />
@@ -110,7 +115,7 @@ export default function Fornecedores() {
               </div>
               <div className="flex items-center text-muted-foreground">
                 <Phone className="h-4 w-4 mr-2 shrink-0" />
-                <span>{fornecedor.telefone || 'Não informado'}</span>
+                <span>{fornecedor.phone || 'Não informado'}</span>
               </div>
 
               <div className="pt-4 border-t border-[#e6e6e6] mt-4 flex gap-2">

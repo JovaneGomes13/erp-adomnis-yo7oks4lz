@@ -11,21 +11,16 @@ import {
   DialogTrigger,
   DialogFooter,
 } from '@/components/ui/dialog'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { addSupplier, updateSupplier, Supplier } from '@/stores/useContactStore'
 import { useToast } from '@/hooks/use-toast'
+import pb from '@/lib/pocketbase/client'
+import { useAuth } from '@/hooks/use-auth'
 
 type Props = {
-  supplier?: Supplier
+  supplier?: any
   trigger?: React.ReactNode
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  onSaved?: () => void
 }
 
 export function FornecedorFormModal({
@@ -33,7 +28,9 @@ export function FornecedorFormModal({
   trigger,
   open: controlledOpen,
   onOpenChange,
+  onSaved,
 }: Props) {
+  const { user } = useAuth()
   const [internalOpen, setInternalOpen] = useState(false)
   const isControlled = controlledOpen !== undefined
   const open = isControlled ? controlledOpen : internalOpen
@@ -41,15 +38,17 @@ export function FornecedorFormModal({
   const { toast } = useToast()
   const [loadingCnpj, setLoadingCnpj] = useState(false)
 
-  const [formData, setFormData] = useState<Partial<Supplier>>({
-    razaoSocial: '',
-    nomeFantasia: '',
-    cnpj: '',
-    contato: '',
+  const [formData, setFormData] = useState<any>({
+    name: '',
+    document: '',
     email: '',
-    telefone: '',
-    categoria: '',
-    status: 'Ativo',
+    phone: '',
+    zip_code: '',
+    street: '',
+    number: '',
+    complement: '',
+    city: '',
+    state: '',
   })
 
   useEffect(() => {
@@ -57,24 +56,26 @@ export function FornecedorFormModal({
       setFormData(supplier)
     } else if (!supplier && open) {
       setFormData({
-        razaoSocial: '',
-        nomeFantasia: '',
-        cnpj: '',
-        contato: '',
+        name: '',
+        document: '',
         email: '',
-        telefone: '',
-        categoria: '',
-        status: 'Ativo',
+        phone: '',
+        zip_code: '',
+        street: '',
+        number: '',
+        complement: '',
+        city: '',
+        state: '',
       })
     }
   }, [supplier, open])
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }))
+    setFormData((prev: any) => ({ ...prev, [e.target.name]: e.target.value }))
   }
 
   const handleCnpjLookup = async () => {
-    const cnpjClean = formData.cnpj?.replace(/\D/g, '')
+    const cnpjClean = formData.document?.replace(/\D/g, '')
     if (!cnpjClean || cnpjClean.length !== 14) {
       toast({
         title: 'CNPJ Inválido',
@@ -88,12 +89,17 @@ export function FornecedorFormModal({
       const res = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${cnpjClean}`)
       const data = await res.json()
       if (data.message) throw new Error(data.message)
-      setFormData((prev) => ({
+      setFormData((prev: any) => ({
         ...prev,
-        razaoSocial: data.razao_social,
-        nomeFantasia: data.nome_fantasia || data.razao_social,
+        name: data.nome_fantasia || data.razao_social,
         email: data.email || '',
-        telefone: data.ddd_telefone_1 || '',
+        phone: data.ddd_telefone_1 || '',
+        zip_code: data.cep || '',
+        street: data.logradouro || '',
+        number: data.numero || '',
+        complement: data.complemento || '',
+        city: data.municipio || '',
+        state: data.uf || '',
       }))
       toast({ title: 'Dados Carregados', description: 'Informações do CNPJ preenchidas.' })
     } catch (error: any) {
@@ -107,25 +113,30 @@ export function FornecedorFormModal({
     }
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!formData.razaoSocial || !formData.cnpj) return
+    if (!formData.name || !formData.document) return
 
-    if (supplier) {
-      updateSupplier(supplier.id, formData)
-      toast({
-        title: 'Fornecedor Atualizado',
-        description: 'Os dados do fornecedor foram salvos com sucesso.',
-      })
-    } else {
-      addSupplier(formData as Omit<Supplier, 'id'>)
-      toast({
-        title: 'Fornecedor Cadastrado',
-        description: 'O novo fornecedor foi adicionado à sua base.',
-        className: 'bg-emerald-50 border-emerald-200',
-      })
+    try {
+      if (supplier) {
+        await pb.collection('suppliers').update(supplier.id, formData)
+        toast({
+          title: 'Fornecedor Atualizado',
+          description: 'Os dados do fornecedor foram salvos com sucesso.',
+        })
+      } else {
+        await pb.collection('suppliers').create({ ...formData, user_id: user?.id })
+        toast({
+          title: 'Fornecedor Cadastrado',
+          description: 'O novo fornecedor foi adicionado à sua base.',
+          className: 'bg-emerald-50 border-emerald-200',
+        })
+      }
+      onSaved?.()
+      setOpen(false)
+    } catch (err: any) {
+      toast({ title: 'Erro', description: err.message, variant: 'destructive' })
     }
-    setOpen(false)
   }
 
   return (
@@ -139,40 +150,19 @@ export function FornecedorFormModal({
           </Button>
         </DialogTrigger>
       )}
-      <DialogContent className="sm:max-w-[600px]">
+      <DialogContent className="sm:max-w-[700px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>
-            {supplier ? 'Editar Fornecedor' : 'Registro Manual de Fornecedor'}
-          </DialogTitle>
+          <DialogTitle>{supplier ? 'Editar Fornecedor' : 'Registro de Fornecedor'}</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4 pt-4">
           <div className="grid grid-cols-2 gap-4">
-            <div className="col-span-2 space-y-2">
-              <Label>Razão Social *</Label>
-              <Input
-                name="razaoSocial"
-                required
-                value={formData.razaoSocial}
-                onChange={handleChange}
-                placeholder="Nome da empresa no CNPJ"
-              />
-            </div>
-            <div className="col-span-2 space-y-2">
-              <Label>Nome Fantasia</Label>
-              <Input
-                name="nomeFantasia"
-                value={formData.nomeFantasia}
-                onChange={handleChange}
-                placeholder="Nome conhecido"
-              />
-            </div>
             <div className="space-y-2">
               <Label>CNPJ *</Label>
               <div className="flex gap-2">
                 <Input
-                  name="cnpj"
+                  name="document"
                   required
-                  value={formData.cnpj}
+                  value={formData.document}
                   onChange={handleChange}
                   placeholder="00.000.000/0000-00"
                 />
@@ -191,50 +181,49 @@ export function FornecedorFormModal({
               </div>
             </div>
             <div className="space-y-2">
-              <Label>Status</Label>
-              <Select
-                value={formData.status}
-                onValueChange={(val) => setFormData((p) => ({ ...p, status: val as any }))}
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="Ativo">Ativo</SelectItem>
-                  <SelectItem value="Inativo">Inativo</SelectItem>
-                </SelectContent>
-              </Select>
+              <Label>Razão Social / Nome Fantasia *</Label>
+              <Input name="name" required value={formData.name} onChange={handleChange} />
             </div>
-            <div className="col-span-2 space-y-2">
-              <Label>Pessoa de Contato</Label>
-              <Input
-                name="contato"
-                value={formData.contato}
-                onChange={handleChange}
-                placeholder="Nome do representante / vendedor"
-              />
-            </div>
+
             <div className="space-y-2">
               <Label>E-mail</Label>
-              <Input
-                name="email"
-                type="email"
-                value={formData.email}
-                onChange={handleChange}
-                placeholder="vendas@fornecedor.com"
-              />
+              <Input name="email" type="email" value={formData.email} onChange={handleChange} />
             </div>
             <div className="space-y-2">
               <Label>Telefone</Label>
-              <Input
-                name="telefone"
-                value={formData.telefone}
-                onChange={handleChange}
-                placeholder="(00) 00000-0000"
-              />
+              <Input name="phone" value={formData.phone} onChange={handleChange} />
+            </div>
+
+            <div className="col-span-2 pt-2 border-t mt-2">
+              <h4 className="text-sm font-medium mb-3">Endereço</h4>
+            </div>
+
+            <div className="space-y-2">
+              <Label>CEP</Label>
+              <Input name="zip_code" value={formData.zip_code} onChange={handleChange} />
+            </div>
+            <div className="space-y-2">
+              <Label>Rua / Logradouro</Label>
+              <Input name="street" value={formData.street} onChange={handleChange} />
+            </div>
+            <div className="space-y-2">
+              <Label>Número</Label>
+              <Input name="number" value={formData.number} onChange={handleChange} />
+            </div>
+            <div className="space-y-2">
+              <Label>Complemento</Label>
+              <Input name="complement" value={formData.complement} onChange={handleChange} />
+            </div>
+            <div className="space-y-2">
+              <Label>Cidade</Label>
+              <Input name="city" value={formData.city} onChange={handleChange} />
+            </div>
+            <div className="space-y-2">
+              <Label>Estado (UF)</Label>
+              <Input name="state" value={formData.state} onChange={handleChange} />
             </div>
           </div>
-          <DialogFooter className="pt-4">
+          <DialogFooter className="pt-4 border-t mt-4">
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               Cancelar
             </Button>

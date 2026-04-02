@@ -13,6 +13,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { useToast } from '@/hooks/use-toast'
+import pb from '@/lib/pocketbase/client'
 import { getAccountsPayable } from '@/services/financial'
 import { useRealtime } from '@/hooks/use-realtime'
 import { ContasPagarSummary } from '@/components/financeiro/ContasPagarSummary'
@@ -50,7 +51,7 @@ export default function ContasPagar() {
   }, [])
   useRealtime('accounts_payable', loadData)
 
-  const handleAction = (action: string, record: any) => {
+  const handleAction = async (action: string, record: any) => {
     if (action === 'edit' || action === 'clone') {
       setFormModal({ open: true, mode: action as any, record })
     } else if (action === 'schedule') {
@@ -62,6 +63,28 @@ export default function ContasPagar() {
       toast({ title: 'Agendado', description: 'Lançamento marcado como agendado visualmente.' })
     } else if (action === 'pay_ca') {
       toast({ title: 'Aviso', description: 'Integração bancária em breve.' })
+    } else if (action === 'revert') {
+      try {
+        await pb.collection('accounts_payable').update(record.id, { status: 'Pendente' })
+
+        const txs = await pb
+          .collection('bank_transactions')
+          .getFullList({ filter: `payable_id = "${record.id}"` })
+        for (const tx of txs) {
+          if (tx.bank_account_id) {
+            const acc = await pb.collection('bank_accounts').getOne(tx.bank_account_id)
+            await pb
+              .collection('bank_accounts')
+              .update(acc.id, { current_balance: acc.current_balance + tx.amount })
+          }
+          await pb.collection('bank_transactions').delete(tx.id)
+        }
+
+        toast({ title: 'Revertido', description: 'Lançamento voltou para em aberto.' })
+        loadData()
+      } catch (e: any) {
+        toast({ title: 'Erro', description: e.message, variant: 'destructive' })
+      }
     } else {
       setActionModal({ type: action as any, record })
     }

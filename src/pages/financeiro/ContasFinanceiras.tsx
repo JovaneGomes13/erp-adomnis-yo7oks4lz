@@ -318,7 +318,7 @@ export default function ContasFinanceiras() {
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label>Data Inicial do Saldo</Label>
+                      <Label>Data Inicial do Saldo *</Label>
                       <Input
                         name="opening_balance_date"
                         type="date"

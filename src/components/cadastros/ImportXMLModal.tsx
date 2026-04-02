@@ -11,68 +11,85 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
-import useContactStore, { addSupplier, updateSupplier } from '@/stores/useContactStore'
+import pb from '@/lib/pocketbase/client'
+import { useAuth } from '@/hooks/use-auth'
+import { parseNFeXML } from '@/lib/xml-parser'
 
-export function ImportXMLModal() {
+export function ImportXMLModal({ onImported }: { onImported?: () => void }) {
+  const { user } = useAuth()
   const [open, setOpen] = useState(false)
   const [step, setStep] = useState<1 | 2>(1)
   const [parsedData, setParsedData] = useState<any>(null)
-  const { suppliers } = useContactStore()
   const { toast } = useToast()
 
-  const handleUploadClick = () => {
-    // Simulando leitura de XML de NFe
-    setTimeout(() => {
-      const mockParsedData = {
-        cnpj: '45.999.888/0001-22',
-        razaoSocial: 'Fornecedor Extraído do XML S/A',
-        nomeFantasia: 'Fornecedor XML',
-        endereco: 'Rua das Indústrias, 500',
-        telefone: '(11) 4000-5000',
-        email: 'nfe@fornecedorxml.com.br',
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+
+    try {
+      const text = await file.text()
+      const nfe = parseNFeXML(text)
+      if (!nfe) {
+        throw new Error('Não foi possível ler o XML da NFe.')
       }
-      setParsedData(mockParsedData)
+
+      setParsedData({
+        document: nfe.emitente.cnpj,
+        name: nfe.emitente.nome,
+        street: nfe.emitente.logradouro,
+        number: nfe.emitente.numero,
+        complement: nfe.emitente.complemento,
+        city: nfe.emitente.municipio,
+        state: nfe.emitente.uf,
+        zip_code: nfe.emitente.cep,
+        phone: nfe.emitente.fone,
+        email: nfe.emitente.email || '',
+      })
       setStep(2)
-    }, 800)
+    } catch (err: any) {
+      toast({ title: 'Erro', description: err.message, variant: 'destructive' })
+    }
   }
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (!parsedData) return
 
-    const existing = suppliers.find((s) => s.cnpj === parsedData.cnpj)
+    try {
+      let existing
+      try {
+        existing = await pb
+          .collection('suppliers')
+          .getFirstListItem(`document="${parsedData.document}"`)
+      } catch (e) {
+        // Not found
+      }
 
-    if (existing) {
-      updateSupplier(existing.id, {
-        razaoSocial: parsedData.razaoSocial,
-        telefone: parsedData.telefone,
-        email: parsedData.email,
-      })
-      toast({
-        title: 'Fornecedor Atualizado',
-        description: 'Os dados do fornecedor foram atualizados com as informações do XML.',
-        className: 'bg-emerald-50 border-emerald-200',
-      })
-    } else {
-      addSupplier({
-        razaoSocial: parsedData.razaoSocial,
-        nomeFantasia: parsedData.nomeFantasia,
-        cnpj: parsedData.cnpj,
-        contato: '-',
-        telefone: parsedData.telefone,
-        email: parsedData.email,
-        categoria: 'Geral',
-        status: 'Ativo',
-      })
-      toast({
-        title: 'Fornecedor Cadastrado',
-        description: 'Novo fornecedor criado a partir do XML da nota.',
-        className: 'bg-emerald-50 border-emerald-200',
-      })
+      if (existing) {
+        await pb.collection('suppliers').update(existing.id, parsedData)
+        toast({
+          title: 'Fornecedor Atualizado',
+          description: 'Os dados do fornecedor foram atualizados com as informações do XML.',
+          className: 'bg-emerald-50 border-emerald-200',
+        })
+      } else {
+        await pb.collection('suppliers').create({
+          ...parsedData,
+          user_id: user?.id,
+        })
+        toast({
+          title: 'Fornecedor Cadastrado',
+          description: 'Novo fornecedor criado a partir do XML da nota.',
+          className: 'bg-emerald-50 border-emerald-200',
+        })
+      }
+
+      onImported?.()
+      setStep(1)
+      setParsedData(null)
+      setOpen(false)
+    } catch (err: any) {
+      toast({ title: 'Erro', description: err.message, variant: 'destructive' })
     }
-
-    setStep(1)
-    setParsedData(null)
-    setOpen(false)
   }
 
   return (
@@ -105,7 +122,7 @@ export function ImportXMLModal() {
         </DialogHeader>
 
         {step === 1 && (
-          <div className="py-10 flex flex-col items-center justify-center border-2 border-dashed border-[#e6e6e6] rounded-lg mt-4 bg-slate-50/50">
+          <div className="py-10 flex flex-col items-center justify-center border-2 border-dashed border-[#e6e6e6] rounded-lg mt-4 bg-slate-50/50 relative">
             <div className="w-16 h-16 bg-white rounded-full shadow-sm flex items-center justify-center mb-4">
               <Upload className="h-8 w-8 text-muted-foreground" />
             </div>
@@ -113,7 +130,15 @@ export function ImportXMLModal() {
             <p className="text-sm text-muted-foreground mb-6">
               Apenas arquivos .xml são suportados
             </p>
-            <Button onClick={handleUploadClick}>Buscar Arquivo</Button>
+            <Button className="relative">
+              Buscar Arquivo
+              <input
+                type="file"
+                accept=".xml"
+                onChange={handleUpload}
+                className="absolute inset-0 opacity-0 cursor-pointer"
+              />
+            </Button>
           </div>
         )}
 
@@ -130,28 +155,19 @@ export function ImportXMLModal() {
             <div className="bg-muted/50 p-4 rounded-md space-y-3 text-sm">
               <div className="grid grid-cols-3 gap-2 border-b pb-2">
                 <span className="text-muted-foreground font-medium">CNPJ:</span>
-                <span className="col-span-2 font-mono">{parsedData.cnpj}</span>
+                <span className="col-span-2 font-mono">{parsedData.document}</span>
               </div>
               <div className="grid grid-cols-3 gap-2 border-b pb-2">
                 <span className="text-muted-foreground font-medium">Razão Social:</span>
-                <span className="col-span-2 font-medium">{parsedData.razaoSocial}</span>
+                <span className="col-span-2 font-medium">{parsedData.name}</span>
               </div>
               <div className="grid grid-cols-3 gap-2 border-b pb-2">
-                <span className="text-muted-foreground font-medium">Email:</span>
-                <span className="col-span-2">{parsedData.email}</span>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                <span className="text-muted-foreground font-medium">Telefone:</span>
-                <span className="col-span-2">{parsedData.telefone}</span>
+                <span className="text-muted-foreground font-medium">Cidade/UF:</span>
+                <span className="col-span-2">
+                  {parsedData.city}/{parsedData.state}
+                </span>
               </div>
             </div>
-
-            {suppliers.some((s) => s.cnpj === parsedData.cnpj) && (
-              <p className="text-sm text-amber-600 bg-amber-50 p-2 rounded px-3">
-                <span className="font-bold">Atenção:</span> Este fornecedor já existe na sua base.
-                Ao confirmar, os dados serão atualizados.
-              </p>
-            )}
 
             <DialogFooter className="pt-2">
               <Button variant="outline" onClick={() => setStep(1)}>

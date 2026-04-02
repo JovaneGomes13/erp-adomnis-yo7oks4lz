@@ -44,6 +44,11 @@ export function ContasPagarRowActions({ record, onAction }: Props) {
         <DropdownMenuItem onClick={() => onAction('clone', record)}>
           Clonar lançamento
         </DropdownMenuItem>
+        {(record.status === 'Pago' || record.status === 'Cancelado') && (
+          <DropdownMenuItem onClick={() => onAction('revert', record)}>
+            Voltar para em Aberto
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => onAction('details', record)}>
           Ver detalhes do lançamento
