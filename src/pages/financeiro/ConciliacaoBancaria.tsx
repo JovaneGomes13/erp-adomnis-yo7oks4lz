@@ -46,7 +46,7 @@ export default function ConciliacaoBancaria() {
   const { toast } = useToast()
   const [transactions, setTransactions] = useState<any[]>([])
   const [accounts, setAccounts] = useState<any[]>([])
-  const [selectedAccount, setSelectedAccount] = useState<string>('')
+  const [selectedAccount, setSelectedAccount] = useState<string>('all')
 
   const [payables, setPayables] = useState<any[]>([])
   const [receivables, setReceivables] = useState<any[]>([])
@@ -123,7 +123,7 @@ export default function ConciliacaoBancaria() {
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (!file || !selectedAccount) return
+    if (!file || !selectedAccount || selectedAccount === 'all') return
     const text = await file.text()
     const parsedTxs = parseOFX(text)
 
@@ -239,9 +239,10 @@ export default function ConciliacaoBancaria() {
     }
   }
 
-  const displayTxs = selectedAccount
-    ? transactions.filter((t) => t.bank_account_id === selectedAccount)
-    : transactions
+  const displayTxs =
+    selectedAccount && selectedAccount !== 'all'
+      ? transactions.filter((t) => t.bank_account_id === selectedAccount)
+      : transactions
 
   return (
     <div className="space-y-6">
@@ -261,18 +262,21 @@ export default function ConciliacaoBancaria() {
               <SelectValue placeholder="Selecione a conta bancária..." />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="">Todas as contas</SelectItem>
-              {accounts.map((a) => (
-                <SelectItem key={a.id} value={a.id}>
-                  {a.name}
-                </SelectItem>
-              ))}
+              <SelectItem value="all">Todas as contas</SelectItem>
+              {accounts.map((a) => {
+                if (!a.id) return null
+                return (
+                  <SelectItem key={a.id} value={a.id}>
+                    {a.name}
+                  </SelectItem>
+                )
+              })}
             </SelectContent>
           </Select>
 
           <Button
             className="relative bg-[#024756] hover:bg-[#024756]/90 text-white ml-auto"
-            disabled={!selectedAccount}
+            disabled={!selectedAccount || selectedAccount === 'all'}
           >
             <Upload className="w-4 h-4 mr-2" /> Importar OFX
             <input
@@ -280,7 +284,7 @@ export default function ConciliacaoBancaria() {
               accept=".ofx"
               onChange={handleUpload}
               className="absolute inset-0 opacity-0 cursor-pointer"
-              disabled={!selectedAccount}
+              disabled={!selectedAccount || selectedAccount === 'all'}
             />
           </Button>
         </CardContent>
@@ -410,11 +414,14 @@ export default function ConciliacaoBancaria() {
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
-                                {PLANO_DE_CONTAS.map((c) => (
-                                  <SelectItem key={c} value={c}>
-                                    {c}
-                                  </SelectItem>
-                                ))}
+                                {PLANO_DE_CONTAS.map((c) => {
+                                  if (!c) return null
+                                  return (
+                                    <SelectItem key={c} value={c}>
+                                      {c}
+                                    </SelectItem>
+                                  )
+                                })}
                               </SelectContent>
                             </Select>
                           </div>
@@ -425,11 +432,14 @@ export default function ConciliacaoBancaria() {
                                 <SelectValue placeholder="Nenhum" />
                               </SelectTrigger>
                               <SelectContent>
-                                {suppliers.map((s) => (
-                                  <SelectItem key={s.id} value={s.id}>
-                                    {s.name}
-                                  </SelectItem>
-                                ))}
+                                {suppliers.map((s) => {
+                                  if (!s.id) return null
+                                  return (
+                                    <SelectItem key={s.id} value={s.id}>
+                                      {s.name}
+                                    </SelectItem>
+                                  )
+                                })}
                               </SelectContent>
                             </Select>
                           </div>
