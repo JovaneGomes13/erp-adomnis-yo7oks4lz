@@ -18,6 +18,8 @@ import { AjusteEstoqueModal } from '@/components/estoque/AjusteEstoqueModal'
 export default function Estoque() {
   const [products, setProducts] = useState<any[]>([])
   const [searchTerm, setSearchTerm] = useState('')
+  const [pageSize, setPageSize] = useState(10)
+  const [currentPage, setCurrentPage] = useState(1)
 
   const loadData = async () => {
     try {
@@ -39,7 +41,17 @@ export default function Estoque() {
       (p.sku && p.sku.toLowerCase().includes(searchTerm.toLowerCase())),
   )
 
+  const totalPages = Math.ceil(filteredProducts.length / pageSize) || 1
+  const paginatedProducts = filteredProducts.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize,
+  )
+
   const totalValue = products.reduce((acc, p) => acc + (p.stock || 0) * (p.cost_price || 0), 0)
+  const totalPageValue = paginatedProducts.reduce(
+    (acc, p) => acc + (p.stock || 0) * (p.cost_price || 0),
+    0,
+  )
   const lowStockCount = products.filter((p) => (p.stock || 0) <= 5).length
 
   return (
@@ -101,14 +113,15 @@ export default function Estoque() {
               <TableRow>
                 <TableHead>SKU</TableHead>
                 <TableHead>Descrição do Produto</TableHead>
+                <TableHead>UM</TableHead>
                 <TableHead className="text-right">Estoque Atual</TableHead>
-                <TableHead className="text-right">Preço de Custo</TableHead>
+                <TableHead className="text-right">Custo Médio</TableHead>
                 <TableHead className="text-right">Preço de Venda</TableHead>
                 <TableHead className="text-right">Valor Total</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredProducts.map((prod) => {
+              {paginatedProducts.map((prod) => {
                 const isLowStock = (prod.stock || 0) <= 5
                 return (
                   <TableRow key={prod.id} className={isLowStock ? 'bg-rose-50/50' : ''}>
@@ -122,6 +135,9 @@ export default function Estoque() {
                         )}
                         {prod.name}
                       </div>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground text-xs">
+                      {prod.unit_of_measure || 'UN'}
                     </TableCell>
                     <TableCell className="text-right">
                       <span
@@ -148,13 +164,77 @@ export default function Estoque() {
               })}
               {filteredProducts.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                  <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
                     Nenhum produto encontrado.
                   </TableCell>
                 </TableRow>
               )}
             </TableBody>
           </Table>
+
+          <div className="p-4 border-t bg-muted/10">
+            <h4 className="font-semibold text-sm mb-2 text-[#024756]">Resumo dos produtos</h4>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-sm">
+              <div className="space-y-1">
+                <p className="text-muted-foreground flex justify-between gap-4">
+                  Custo total (R$) da página atual:
+                  <span className="font-medium text-foreground">
+                    R$ {totalPageValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                  </span>
+                </p>
+                <p className="text-muted-foreground flex justify-between gap-4">
+                  Custo total (R$) de todos os produtos em estoque:
+                  <span className="font-bold text-foreground">
+                    R$ {totalValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                  </span>
+                </p>
+              </div>
+
+              <div className="flex items-center gap-4">
+                <div className="flex items-center gap-2">
+                  <span className="text-muted-foreground">Linhas por página</span>
+                  <select
+                    className="h-8 rounded-md border border-input bg-transparent px-3 py-1 text-sm"
+                    value={pageSize.toString()}
+                    onChange={(e) => {
+                      setPageSize(Number(e.target.value))
+                      setCurrentPage(1)
+                    }}
+                  >
+                    <option value="10">10</option>
+                    <option value="25">25</option>
+                    <option value="50">50</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="text-muted-foreground">
+                    Página {currentPage} de {totalPages}
+                  </span>
+                  <div className="flex gap-1">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8 w-8 p-0"
+                      disabled={currentPage === 1}
+                      onClick={() => setCurrentPage((p) => p - 1)}
+                    >
+                      {'<'}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8 w-8 p-0"
+                      disabled={currentPage === totalPages}
+                      onClick={() => setCurrentPage((p) => p + 1)}
+                    >
+                      {'>'}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </CardContent>
       </Card>
     </div>

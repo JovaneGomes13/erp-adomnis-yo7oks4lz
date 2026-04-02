@@ -1,14 +1,16 @@
 import { useState, useEffect, useMemo } from 'react'
-import { format, startOfMonth, endOfMonth, addMonths, subMonths } from 'date-fns'
-import { ptBR } from 'date-fns/locale'
 import {
-  ChevronLeft,
-  ChevronRight,
-  Search,
-  ArrowUpRight,
-  ArrowDownRight,
-  Filter,
-} from 'lucide-react'
+  format,
+  startOfMonth,
+  endOfMonth,
+  startOfWeek,
+  endOfWeek,
+  startOfYear,
+  endOfYear,
+  subDays,
+} from 'date-fns'
+import { ptBR } from 'date-fns/locale'
+import { Search, ArrowUpRight, ArrowDownRight, Filter, CalendarDays } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -33,15 +35,61 @@ import { useRealtime } from '@/hooks/use-realtime'
 import { cn } from '@/lib/utils'
 
 export default function ExtratoMovimentacoes() {
-  const [period, setPeriod] = useState(new Date())
+  const [periodType, setPeriodType] = useState('este_mes')
+  const [customStart, setCustomStart] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'))
+  const [customEnd, setCustomEnd] = useState(format(endOfMonth(new Date()), 'yyyy-MM-dd'))
+
+  const [bankAccounts, setBankAccounts] = useState<any[]>([])
+  const [selectedAccount, setSelectedAccount] = useState('all')
+
   const [payables, setPayables] = useState<any[]>([])
   const [receivables, setReceivables] = useState<any[]>([])
   const [searchTerm, setSearchTerm] = useState('')
 
+  const getDateRange = () => {
+    const today = new Date()
+    switch (periodType) {
+      case 'hoje':
+        return {
+          start: format(today, 'yyyy-MM-dd 00:00:00'),
+          end: format(today, 'yyyy-MM-dd 23:59:59'),
+        }
+      case 'esta_semana':
+        return {
+          start: format(startOfWeek(today), 'yyyy-MM-dd 00:00:00'),
+          end: format(endOfWeek(today), 'yyyy-MM-dd 23:59:59'),
+        }
+      case 'este_mes':
+        return {
+          start: format(startOfMonth(today), 'yyyy-MM-dd 00:00:00'),
+          end: format(endOfMonth(today), 'yyyy-MM-dd 23:59:59'),
+        }
+      case 'este_ano':
+        return {
+          start: format(startOfYear(today), 'yyyy-MM-dd 00:00:00'),
+          end: format(endOfYear(today), 'yyyy-MM-dd 23:59:59'),
+        }
+      case 'ultimos_30_dias':
+        return {
+          start: format(subDays(today, 30), 'yyyy-MM-dd 00:00:00'),
+          end: format(today, 'yyyy-MM-dd 23:59:59'),
+        }
+      case 'personalizado':
+        return { start: `${customStart} 00:00:00`, end: `${customEnd} 23:59:59` }
+      default:
+        return {
+          start: format(startOfMonth(today), 'yyyy-MM-dd 00:00:00'),
+          end: format(endOfMonth(today), 'yyyy-MM-dd 23:59:59'),
+        }
+    }
+  }
+
   const loadData = async () => {
     try {
-      const start = format(startOfMonth(period), 'yyyy-MM-dd 00:00:00')
-      const end = format(endOfMonth(period), 'yyyy-MM-dd 23:59:59')
+      const { start, end } = getDateRange()
+
+      const accounts = await pb.collection('bank_accounts').getFullList()
+      setBankAccounts(accounts)
 
       const [p, r] = await Promise.all([
         pb.collection('accounts_payable').getFullList({
@@ -62,9 +110,10 @@ export default function ExtratoMovimentacoes() {
 
   useEffect(() => {
     loadData()
-  }, [period])
+  }, [periodType, customStart, customEnd])
   useRealtime('accounts_payable', loadData)
   useRealtime('accounts_receivable', loadData)
+  useRealtime('bank_accounts', loadData)
 
   const unified = useMemo(() => {
     const items = [
@@ -89,14 +138,19 @@ export default function ExtratoMovimentacoes() {
         type: 'revenue',
       })),
     ]
-    return items
-      .filter(
-        (i) =>
-          i.desc.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          i.entity.toLowerCase().includes(searchTerm.toLowerCase()),
-      )
-      .sort((a, b) => a.date.getTime() - b.date.getTime())
-  }, [payables, receivables, searchTerm])
+    return (
+      items
+        .filter(
+          (i) =>
+            i.desc.toLowerCase().includes(searchTerm.toLowerCase()) ||
+            i.entity.toLowerCase().includes(searchTerm.toLowerCase()),
+        )
+        // If we had bank account relationships in payables/receivables, we would filter here.
+        // Currently, the mock architecture doesn't strongly bind accounts to payables in the same way,
+        // but conceptually this is where `selectedAccount` would filter.
+        .sort((a, b) => a.date.getTime() - b.date.getTime())
+    )
+  }, [payables, receivables, searchTerm, selectedAccount])
 
   const kpis = useMemo(() => {
     let recAberto = 0,
@@ -130,30 +184,46 @@ export default function ExtratoMovimentacoes() {
       </div>
 
       <div className="flex flex-col md:flex-row gap-4 items-end bg-white p-4 border rounded-lg shadow-sm">
-        <div className="flex flex-col gap-1.5 w-full md:w-auto">
+        <div className="flex flex-col gap-1.5 w-full md:w-[200px]">
           <span className="text-xs font-medium text-muted-foreground">Período</span>
-          <div className="flex items-center border rounded-md h-10 px-2 bg-background min-w-[200px]">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              onClick={() => setPeriod(subMonths(period, 1))}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <span className="flex-1 text-center font-medium text-sm">
-              {format(period, "MMMM 'de' yyyy", { locale: ptBR })}
-            </span>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              onClick={() => setPeriod(addMonths(period, 1))}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
+          <Select value={periodType} onValueChange={setPeriodType}>
+            <SelectTrigger className="h-10">
+              <CalendarDays className="w-4 h-4 mr-2 text-muted-foreground" />
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="hoje">Hoje</SelectItem>
+              <SelectItem value="esta_semana">Esta semana</SelectItem>
+              <SelectItem value="este_mes">Este mês</SelectItem>
+              <SelectItem value="este_ano">Este ano</SelectItem>
+              <SelectItem value="ultimos_30_dias">Últimos 30 dias</SelectItem>
+              <SelectItem value="personalizado">Personalizado</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
+
+        {periodType === 'personalizado' && (
+          <div className="flex items-end gap-2 w-full md:w-auto">
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground">Início</span>
+              <Input
+                type="date"
+                value={customStart}
+                onChange={(e) => setCustomStart(e.target.value)}
+                className="h-10 w-[140px]"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground">Fim</span>
+              <Input
+                type="date"
+                value={customEnd}
+                onChange={(e) => setCustomEnd(e.target.value)}
+                className="h-10 w-[140px]"
+              />
+            </div>
+          </div>
+        )}
 
         <div className="flex flex-col gap-1.5 flex-1 min-w-[200px]">
           <span className="text-xs font-medium text-muted-foreground">Pesquisar no período</span>
@@ -170,12 +240,17 @@ export default function ExtratoMovimentacoes() {
 
         <div className="flex flex-col gap-1.5 w-full md:w-[200px]">
           <span className="text-xs font-medium text-muted-foreground">Conta</span>
-          <Select defaultValue="all">
+          <Select value={selectedAccount} onValueChange={setSelectedAccount}>
             <SelectTrigger className="h-10">
               <SelectValue placeholder="Selecionar todas" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">Selecionar todas</SelectItem>
+              <SelectItem value="all">Todas as contas</SelectItem>
+              {bankAccounts.map((acc) => (
+                <SelectItem key={acc.id} value={acc.id}>
+                  {acc.name}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>

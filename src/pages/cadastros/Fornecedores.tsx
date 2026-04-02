@@ -6,7 +6,6 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import useContactStore, { Supplier } from '@/stores/useContactStore'
 import { FornecedorFormModal } from '@/components/cadastros/FornecedorFormModal'
-import { ImportXMLModal } from '@/components/cadastros/ImportXMLModal'
 
 export default function Fornecedores() {
   const { suppliers } = useContactStore()
@@ -52,7 +51,6 @@ export default function Fornecedores() {
           </p>
         </div>
         <div className="flex gap-2">
-          <ImportXMLModal />
           <FornecedorFormModal
             open={modalOpen}
             onOpenChange={handleOpenChange}
@@ -105,10 +103,6 @@ export default function Fornecedores() {
             <CardContent className="space-y-2.5 text-sm pt-4">
               <div className="flex items-center text-muted-foreground">
                 <span className="font-mono text-foreground font-medium">{fornecedor.cnpj}</span>
-              </div>
-              <div className="flex items-center text-muted-foreground">
-                <Briefcase className="h-4 w-4 mr-2 shrink-0" />
-                <span className="truncate">{fornecedor.categoria || 'Não categorizado'}</span>
               </div>
               <div className="flex items-center text-muted-foreground">
                 <Mail className="h-4 w-4 mr-2 shrink-0" />

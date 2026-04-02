@@ -12,6 +12,13 @@ import {
   DialogFooter,
   DialogDescription,
 } from '@/components/ui/dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 
 export function NovoProdutoModal({ onSave }: { onSave: (data: any) => void }) {
   const [open, setOpen] = useState(false)
@@ -23,6 +30,8 @@ export function NovoProdutoModal({ onSave }: { onSave: (data: any) => void }) {
       nome: formData.get('nome'),
       ean: formData.get('ean'),
       sku: formData.get('sku'),
+      um: formData.get('um'),
+      status: formData.get('status'),
       estoque: parseInt(formData.get('estoque') as string) || 0,
       minStock: parseInt(formData.get('minStock') as string) || 5,
       costPrice: parseFloat(formData.get('costPrice') as string) || 0,
@@ -65,6 +74,36 @@ export function NovoProdutoModal({ onSave }: { onSave: (data: any) => void }) {
             <div className="space-y-2">
               <Label>SKU / Referência Interna</Label>
               <Input name="sku" required placeholder="PRD-000" />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label>Unidade de Medida (UM)</Label>
+              <Select name="um" defaultValue="UN">
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="UN">Unidade (UN)</SelectItem>
+                  <SelectItem value="KG">Quilo (KG)</SelectItem>
+                  <SelectItem value="M">Metro (M)</SelectItem>
+                  <SelectItem value="CX">Caixa (CX)</SelectItem>
+                  <SelectItem value="PCT">Pacote (PCT)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Situação</Label>
+              <Select name="status" defaultValue="Ativo">
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Ativo">Ativo</SelectItem>
+                  <SelectItem value="Inativo">Inativo</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
 

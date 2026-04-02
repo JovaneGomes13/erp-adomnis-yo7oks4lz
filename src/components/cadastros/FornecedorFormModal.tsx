@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Plus, Save } from 'lucide-react'
+import { Plus, Save, Search, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -39,6 +39,7 @@ export function FornecedorFormModal({
   const open = isControlled ? controlledOpen : internalOpen
   const setOpen = isControlled ? onOpenChange! : setInternalOpen
   const { toast } = useToast()
+  const [loadingCnpj, setLoadingCnpj] = useState(false)
 
   const [formData, setFormData] = useState<Partial<Supplier>>({
     razaoSocial: '',
@@ -70,6 +71,40 @@ export function FornecedorFormModal({
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }))
+  }
+
+  const handleCnpjLookup = async () => {
+    const cnpjClean = formData.cnpj?.replace(/\D/g, '')
+    if (!cnpjClean || cnpjClean.length !== 14) {
+      toast({
+        title: 'CNPJ Inválido',
+        description: 'Digite os 14 dígitos do CNPJ.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setLoadingCnpj(true)
+    try {
+      const res = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${cnpjClean}`)
+      const data = await res.json()
+      if (data.message) throw new Error(data.message)
+      setFormData((prev) => ({
+        ...prev,
+        razaoSocial: data.razao_social,
+        nomeFantasia: data.nome_fantasia || data.razao_social,
+        email: data.email || '',
+        telefone: data.ddd_telefone_1 || '',
+      }))
+      toast({ title: 'Dados Carregados', description: 'Informações do CNPJ preenchidas.' })
+    } catch (error: any) {
+      toast({
+        title: 'Erro ao buscar CNPJ',
+        description: error.message || 'Não foi possível buscar os dados.',
+        variant: 'destructive',
+      })
+    } finally {
+      setLoadingCnpj(false)
+    }
   }
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -132,14 +167,28 @@ export function FornecedorFormModal({
               />
             </div>
             <div className="space-y-2">
-              <Label>CNPJ / CPF *</Label>
-              <Input
-                name="cnpj"
-                required
-                value={formData.cnpj}
-                onChange={handleChange}
-                placeholder="00.000.000/0000-00"
-              />
+              <Label>CNPJ *</Label>
+              <div className="flex gap-2">
+                <Input
+                  name="cnpj"
+                  required
+                  value={formData.cnpj}
+                  onChange={handleChange}
+                  placeholder="00.000.000/0000-00"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={handleCnpjLookup}
+                  disabled={loadingCnpj}
+                >
+                  {loadingCnpj ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Search className="w-4 h-4" />
+                  )}
+                </Button>
+              </div>
             </div>
             <div className="space-y-2">
               <Label>Status</Label>
@@ -182,15 +231,6 @@ export function FornecedorFormModal({
                 value={formData.telefone}
                 onChange={handleChange}
                 placeholder="(00) 00000-0000"
-              />
-            </div>
-            <div className="col-span-2 space-y-2">
-              <Label>Categoria do Fornecedor</Label>
-              <Input
-                name="categoria"
-                value={formData.categoria}
-                onChange={handleChange}
-                placeholder="Ex: Serviços, Mercadorias, Tecnologia..."
               />
             </div>
           </div>

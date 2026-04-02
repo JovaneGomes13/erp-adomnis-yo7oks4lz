@@ -2,8 +2,9 @@ import { useState, useEffect } from 'react'
 import {
   Plus,
   Landmark,
-  ArrowRight,
   Archive,
+  Edit,
+  Trash,
   CreditCard,
   TrendingUp,
   PiggyBank,
@@ -95,6 +96,7 @@ export default function ContasFinanceiras() {
   const [step, setStep] = useState(1)
   const [selectedType, setSelectedType] = useState<string | null>(null)
   const [accounts, setAccounts] = useState<any[]>([])
+  const [editingId, setEditingId] = useState<string | null>(null)
 
   const loadData = async () => {
     try {
@@ -114,7 +116,7 @@ export default function ContasFinanceiras() {
     e.preventDefault()
     const fd = new FormData(e.currentTarget)
     try {
-      await pb.collection('bank_accounts').create({
+      const data = {
         user_id: user?.id,
         name: fd.get('name'),
         type: selectedType,
@@ -122,15 +124,42 @@ export default function ContasFinanceiras() {
         agency: fd.get('agency') || '',
         account_number: fd.get('account_number') || '',
         current_balance: parseFloat(fd.get('balance') as string) || 0,
-      })
-      toast({ title: 'Sucesso', description: 'Conta financeira adicionada.' })
+        opening_balance_date: fd.get('opening_balance_date') || new Date().toISOString(),
+      }
+
+      if (editingId) {
+        await pb.collection('bank_accounts').update(editingId, data)
+        toast({ title: 'Sucesso', description: 'Conta financeira atualizada.' })
+      } else {
+        await pb.collection('bank_accounts').create(data)
+        toast({ title: 'Sucesso', description: 'Conta financeira adicionada.' })
+      }
+
       setOpen(false)
       setTimeout(() => {
         setStep(1)
         setSelectedType(null)
+        setEditingId(null)
       }, 300)
     } catch (e: any) {
       toast({ title: 'Erro', description: e.message, variant: 'destructive' })
+    }
+  }
+
+  const handleEdit = (account: any) => {
+    setEditingId(account.id)
+    setSelectedType(account.type)
+    setStep(2)
+    setOpen(true)
+  }
+
+  const handleDelete = async (id: string) => {
+    if (!confirm('Deseja excluir esta conta?')) return
+    try {
+      await pb.collection('bank_accounts').delete(id)
+      toast({ title: 'Sucesso', description: 'Conta financeira excluída.' })
+    } catch (e: any) {
+      toast({ title: 'Erro', description: 'Erro ao excluir conta.', variant: 'destructive' })
     }
   }
 
@@ -275,14 +304,46 @@ export default function ContasFinanceiras() {
                       </div>
                     </>
                   )}
-                  <div className="space-y-2">
-                    <Label>Saldo Inicial (R$)</Label>
-                    <Input name="balance" type="number" step="0.01" required defaultValue="0.00" />
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-2">
+                      <Label>Saldo Inicial (R$)</Label>
+                      <Input
+                        name="balance"
+                        type="number"
+                        step="0.01"
+                        required
+                        defaultValue={
+                          editingId ? accounts.find((a) => a.id === editingId)?.current_balance : 0
+                        }
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>Data Inicial do Saldo</Label>
+                      <Input
+                        name="opening_balance_date"
+                        type="date"
+                        required
+                        defaultValue={
+                          editingId
+                            ? accounts
+                                .find((a) => a.id === editingId)
+                                ?.opening_balance_date?.substring(0, 10)
+                            : new Date().toISOString().substring(0, 10)
+                        }
+                      />
+                    </div>
                   </div>
                 </div>
                 <DialogFooter className="pt-4 border-t">
-                  <Button type="button" variant="outline" onClick={() => setStep(1)}>
-                    Voltar
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setStep(1)
+                      if (editingId) setOpen(false)
+                    }}
+                  >
+                    {editingId ? 'Cancelar' : 'Voltar'}
                   </Button>
                   <Button type="submit" className="bg-[#024756] hover:bg-[#024756]/90 text-white">
                     Salvar Conta
@@ -341,9 +402,24 @@ export default function ContasFinanceiras() {
                     R$ {conta.current_balance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
                   </TableCell>
                   <TableCell>
-                    <Button variant="ghost" size="icon" className="text-muted-foreground">
-                      <ArrowRight className="w-4 h-4" />
-                    </Button>
+                    <div className="flex justify-end gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="text-muted-foreground hover:text-blue-600"
+                        onClick={() => handleEdit(conta)}
+                      >
+                        <Edit className="w-4 h-4" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="text-muted-foreground hover:text-rose-600"
+                        onClick={() => handleDelete(conta.id)}
+                      >
+                        <Trash className="w-4 h-4" />
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}

@@ -153,9 +153,17 @@ export default function ImportarXML() {
           }
 
           if (product) {
+            const currentStock = product.stock || 0
+            const currentCost = product.cost_price || 0
+            const newTotalQty = currentStock + prod.qCom
+            const newCost =
+              newTotalQty > 0
+                ? (currentStock * currentCost + prod.qCom * prod.vUnCom) / newTotalQty
+                : prod.vUnCom
+
             await pb.collection('products').update(product.id, {
-              stock: (product.stock || 0) + prod.qCom,
-              cost_price: prod.vUnCom,
+              stock: newTotalQty,
+              cost_price: newCost,
               ncm: prod.ncm,
             })
             adjustStock(product.id, prod.qCom, 'in', `NF ${parsedData.nfeKey.slice(-9)}`)
@@ -177,7 +185,8 @@ export default function ImportarXML() {
               cost_price: prod.vUnCom,
               stock: prod.qCom,
               ncm: prod.ncm,
-              // No unit field provided to avoid PocketBase validation error (400) since it's not in schema
+              unit_of_measure: prod.uCom || 'UN',
+              status: 'Ativo',
             })
             addProduct({
               name: prod.xProd,
