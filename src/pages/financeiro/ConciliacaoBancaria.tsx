@@ -61,7 +61,9 @@ export default function ConciliacaoBancaria() {
 
       pb.collection('suppliers').getFullList().then(setSuppliers)
       pb.collection('customers').getFullList().then(setCustomers)
-    } catch (e) {}
+    } catch (e) {
+      console.error(e)
+    }
   }
 
   useEffect(() => {
@@ -116,7 +118,9 @@ export default function ConciliacaoBancaria() {
           ...t,
         })
         imported++
-      } catch (err) {}
+      } catch (err) {
+        console.error(err)
+      }
     }
     toast({ title: 'Importação concluída', description: `${imported} transações OFX importadas.` })
     loadData()

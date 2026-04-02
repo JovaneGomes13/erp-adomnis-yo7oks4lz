@@ -48,7 +48,9 @@ export default function CategoriasFinanceiras() {
     try {
       const data = await getFinancialCategories()
       setCategories(data)
-    } catch (e) {}
+    } catch (e) {
+      console.error(e)
+    }
   }
 
   useEffect(() => {
