@@ -24,28 +24,21 @@ import {
   createBankTransaction,
 } from '@/services/financial'
 
-const PLANO_DE_CONTAS = [
-  'Despesas com Pessoal',
-  'Impostos e Taxas',
-  'Despesas Administrativas',
-  'Despesas com Vendas',
-  'Despesas Financeiras',
-  'Custo da Mercadoria Vendida (CMV)',
-  'Matéria Prima',
-  'Consumo',
-  'Outras Despesas',
-]
-
 export function ContaPagarFormSheet({ modal, onClose, onSuccess, toast }: any) {
   const { user } = useAuth()
   const [suppliers, setSuppliers] = useState<any[]>([])
   const [bankAccounts, setBankAccounts] = useState<any[]>([])
+  const [categories, setCategories] = useState<any[]>([])
   const { open, mode, record } = modal
 
   useEffect(() => {
     if (open) {
       pb.collection('suppliers').getFullList().then(setSuppliers).catch(console.error)
       pb.collection('bank_accounts').getFullList().then(setBankAccounts).catch(console.error)
+      pb.collection('financial_categories')
+        .getFullList({ filter: "type='Despesa'" })
+        .then(setCategories)
+        .catch(console.error)
     }
   }, [open])
 
@@ -66,7 +59,7 @@ export function ContaPagarFormSheet({ modal, onClose, onSuccess, toast }: any) {
         ? fd.get('competence_date') + ' 12:00:00.000Z'
         : null,
       status,
-      category: fd.get('category') || 'Outras Despesas',
+      category_id: fd.get('category_id') || null,
     }
 
     try {
@@ -168,14 +161,14 @@ export function ContaPagarFormSheet({ modal, onClose, onSuccess, toast }: any) {
             </div>
             <div className="space-y-2">
               <Label>Categoria *</Label>
-              <Select name="category" defaultValue={record?.category || 'Outras Despesas'}>
+              <Select name="category_id" defaultValue={record?.category_id || undefined}>
                 <SelectTrigger>
-                  <SelectValue />
+                  <SelectValue placeholder="Selecione..." />
                 </SelectTrigger>
                 <SelectContent>
-                  {PLANO_DE_CONTAS.map((cat) => (
-                    <SelectItem key={cat} value={cat}>
-                      {cat}
+                  {categories.map((cat) => (
+                    <SelectItem key={cat.id} value={cat.id}>
+                      {cat.name}
                     </SelectItem>
                   ))}
                 </SelectContent>

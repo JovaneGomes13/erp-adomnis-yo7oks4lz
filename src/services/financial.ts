@@ -3,7 +3,7 @@ import pb from '@/lib/pocketbase/client'
 export const getAccountsPayable = () =>
   pb
     .collection('accounts_payable')
-    .getFullList({ sort: '-created', expand: 'supplier_id,bank_account_id' })
+    .getFullList({ sort: '-created', expand: 'supplier_id,bank_account_id,category_id' })
 export const createAccountPayable = (data: any) => pb.collection('accounts_payable').create(data)
 export const updateAccountPayable = (id: string, data: any) =>
   pb.collection('accounts_payable').update(id, data)
@@ -12,7 +12,7 @@ export const deleteAccountPayable = (id: string) => pb.collection('accounts_paya
 export const getAccountsReceivable = () =>
   pb
     .collection('accounts_receivable')
-    .getFullList({ sort: '-created', expand: 'customer_id,bank_account_id' })
+    .getFullList({ sort: '-created', expand: 'customer_id,bank_account_id,category_id,sale_id' })
 export const createAccountReceivable = (data: any) =>
   pb.collection('accounts_receivable').create(data)
 export const updateAccountReceivable = (id: string, data: any) =>
@@ -31,3 +31,12 @@ export const getBankTransactions = () =>
     .collection('bank_transactions')
     .getFullList({ sort: '-date', expand: 'bank_account_id,payable_id,receivable_id' })
 export const createBankTransaction = (data: any) => pb.collection('bank_transactions').create(data)
+
+export const getFinancialCategories = () =>
+  pb.collection('financial_categories').getFullList({ sort: 'type,name' })
+export const createFinancialCategory = (data: any) =>
+  pb.collection('financial_categories').create(data)
+export const updateFinancialCategory = (id: string, data: any) =>
+  pb.collection('financial_categories').update(id, data)
+export const deleteFinancialCategory = (id: string) =>
+  pb.collection('financial_categories').delete(id)

@@ -119,11 +119,10 @@ export default function ContasReceber() {
                   <TableCell className="font-medium">
                     <div className="flex flex-col">
                       <span>{conta.description}</span>
-                      {conta.expand?.customer_id && (
-                        <span className="text-xs text-muted-foreground font-normal">
-                          {conta.expand.customer_id.name}
-                        </span>
-                      )}
+                      <span className="text-xs text-muted-foreground font-normal">
+                        {conta.expand?.category_id?.name}{' '}
+                        {conta.expand?.customer_id ? `• ${conta.expand.customer_id.name}` : ''}
+                      </span>
                     </div>
                   </TableCell>
                   <TableCell>

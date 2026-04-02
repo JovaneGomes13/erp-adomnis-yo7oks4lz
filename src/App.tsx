@@ -13,6 +13,7 @@ import ContasFinanceiras from './pages/financeiro/ContasFinanceiras'
 import ConciliacaoBancaria from './pages/financeiro/ConciliacaoBancaria'
 import ExtratoMovimentacoes from './pages/financeiro/ExtratoMovimentacoes'
 import Comissoes from './pages/financeiro/Comissoes'
+import CategoriasFinanceiras from './pages/financeiro/Categorias'
 import EmitirNFe from './pages/notas/EmitirNFe'
 import EmitirNFSe from './pages/notas/EmitirNFSe'
 import HistoricoNotas from './pages/notas/HistoricoNotas'
@@ -47,6 +48,7 @@ const App = () => (
             <Route path="/financeiro/conciliacao" element={<ConciliacaoBancaria />} />
             <Route path="/financeiro/extrato" element={<ExtratoMovimentacoes />} />
             <Route path="/financeiro/comissoes" element={<Comissoes />} />
+            <Route path="/financeiro/categorias" element={<CategoriasFinanceiras />} />
             <Route path="/notas/nfe" element={<EmitirNFe />} />
             <Route path="/notas/nfse" element={<EmitirNFSe />} />
             <Route path="/notas/historico" element={<HistoricoNotas />} />

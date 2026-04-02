@@ -185,7 +185,7 @@ export default function ContasPagar() {
                         {conta.description}
                       </span>
                       <span className="text-xs text-muted-foreground truncate">
-                        {conta.category}{' '}
+                        {conta.expand?.category_id?.name || conta.category}{' '}
                         {conta.expand?.supplier_id ? `• ${conta.expand.supplier_id.name}` : ''}
                       </span>
                     </div>

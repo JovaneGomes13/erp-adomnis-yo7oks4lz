@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-04-02T18:55:41.418Z",
+  "generatedAt": "2026-04-02T21:17:10.609Z",
   "collections": [
     {
       "name": "users",
@@ -424,6 +424,13 @@
           "required": false,
           "system": false,
           "collectionRef": "bank_accounts"
+        },
+        {
+          "name": "category_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "financial_categories"
         }
       ],
       "indexes": []
@@ -504,6 +511,20 @@
           "required": false,
           "system": false,
           "collectionRef": "bank_accounts"
+        },
+        {
+          "name": "category_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "financial_categories"
+        },
+        {
+          "name": "sale_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "sales"
         }
       ],
       "indexes": []
@@ -866,6 +887,61 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "financial_categories",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != '' && (user_id = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (user_id = '' || user_id = @request.auth.id)",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != '' && (user_id = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (user_id = '' || user_id = @request.auth.id)"
+      },
+      "fields": [
+        {
+          "name": "user_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "type",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["Receita", "Despesa"]
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "parent_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "financial_categories"
         }
       ],
       "indexes": []
