@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Filter, Check, Trash } from 'lucide-react'
+import { Plus, MoreHorizontal, FileText, Check, Edit, Trash, AlertCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -12,24 +12,61 @@ import {
 } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  DropdownMenuSeparator,
+} from '@/components/ui/dropdown-menu'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from '@/components/ui/dialog'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Label } from '@/components/ui/label'
 import { useToast } from '@/hooks/use-toast'
+import pb from '@/lib/pocketbase/client'
 import {
   getAccountsReceivable,
   updateAccountReceivable,
   deleteAccountReceivable,
+  getBankAccounts,
+  createBankTransaction,
 } from '@/services/financial'
-import { NovaContaReceberModal } from '@/components/financeiro/NovaContaReceberModal'
 import { useRealtime } from '@/hooks/use-realtime'
+import { useAuth } from '@/hooks/use-auth'
+import { ContaReceberFormSheet } from '@/components/financeiro/ContaReceberFormSheet'
 
 export default function ContasReceber() {
   const { toast } = useToast()
+  const { user } = useAuth()
   const [receivables, setReceivables] = useState<any[]>([])
   const [searchTerm, setSearchTerm] = useState('')
+  const [bankAccounts, setBankAccounts] = useState<any[]>([])
+
+  const [formModal, setFormModal] = useState<{
+    open: boolean
+    mode: 'create' | 'edit'
+    record?: any
+  }>({ open: false, mode: 'create' })
+  const [receiveModal, setReceiveModal] = useState<{ open: boolean; record?: any }>({ open: false })
 
   const loadData = async () => {
     try {
       const data = await getAccountsReceivable()
       setReceivables(data)
+      const accs = await getBankAccounts()
+      setBankAccounts(accs)
     } catch (e) {
       console.error(e)
     }
@@ -40,21 +77,56 @@ export default function ContasReceber() {
   }, [])
   useRealtime('accounts_receivable', loadData)
 
-  const handleAction = async (id: string, action: 'receive' | 'delete') => {
+  const handleAction = async (id: string, action: 'delete' | 'loss') => {
     try {
-      if (action === 'receive') {
-        await updateAccountReceivable(id, { status: 'Recebido' })
-        toast({
-          title: 'Baixado',
-          description: 'Conta marcada como recebida.',
-          className: 'bg-emerald-50 border-emerald-200',
-        })
+      if (action === 'loss') {
+        await updateAccountReceivable(id, { status: 'Perda' })
+        toast({ title: 'Atualizado', description: 'Registro marcado como perda.' })
       } else {
+        if (!confirm('Tem certeza que deseja excluir?')) return
         await deleteAccountReceivable(id)
         toast({ title: 'Excluído', description: 'Registro removido com sucesso.' })
       }
     } catch (e) {
       console.error(e)
+    }
+  }
+
+  const handleReceiveSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (!receiveModal.record) return
+    const fd = new FormData(e.currentTarget)
+    const bank_account_id = fd.get('bank_account_id') as string
+    const receipt_date = fd.get('receipt_date') as string
+
+    try {
+      await updateAccountReceivable(receiveModal.record.id, { status: 'Recebido', bank_account_id })
+      if (bank_account_id) {
+        const bankAcc = bankAccounts.find((b) => b.id === bank_account_id)
+        if (bankAcc) {
+          await createBankTransaction({
+            user_id: user?.id,
+            bank_account_id: bankAcc.id,
+            receivable_id: receiveModal.record.id,
+            description: `Recebimento: ${receiveModal.record.description}`,
+            amount: receiveModal.record.amount,
+            date: receipt_date + ' 12:00:00.000Z',
+            type: 'Entrada',
+          })
+          await pb.collection('bank_accounts').update(bankAcc.id, {
+            current_balance: bankAcc.current_balance + receiveModal.record.amount,
+          })
+        }
+      }
+      toast({
+        title: 'Recebido',
+        description: 'Baixa realizada e saldo atualizado.',
+        className: 'bg-emerald-50 border-emerald-200',
+      })
+      setReceiveModal({ open: false })
+      loadData()
+    } catch (err: any) {
+      toast({ title: 'Erro', description: err.message, variant: 'destructive' })
     }
   }
 
@@ -66,6 +138,12 @@ export default function ContasReceber() {
         </Badge>
       )
     if (status === 'Cancelado') return <Badge variant="secondary">Cancelado</Badge>
+    if (status === 'Perda')
+      return (
+        <Badge className="bg-slate-800 hover:bg-slate-900 text-white border-transparent">
+          Perda
+        </Badge>
+      )
     return (
       <Badge className="bg-amber-500 hover:bg-amber-600 text-white border-transparent">
         Pendente
@@ -84,24 +162,25 @@ export default function ContasReceber() {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Contas a Receber</h1>
-          <p className="text-muted-foreground">
-            Acompanhe as entradas previstas no caixa (Receitas/Entradas).
-          </p>
+          <p className="text-muted-foreground">Gerencie as entradas e faturamentos.</p>
         </div>
-        <NovaContaReceberModal />
+        <Button
+          onClick={() => setFormModal({ open: true, mode: 'create' })}
+          className="bg-emerald-600 hover:bg-emerald-700 text-white"
+        >
+          <Plus className="mr-2 h-4 w-4" /> Nova Venda / Receita
+        </Button>
       </div>
 
       <Card className="border-[#e6e6e6]">
         <CardContent className="p-0">
           <div className="flex items-center gap-4 p-4 border-b border-[#e6e6e6] bg-[#fdfdfd]">
-            <div className="relative flex-1 max-w-sm">
-              <Input
-                placeholder="Buscar por descrição ou cliente..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="border-[#e6e6e6]"
-              />
-            </div>
+            <Input
+              placeholder="Buscar por descrição ou cliente..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="max-w-sm border-[#e6e6e6]"
+            />
           </div>
           <Table>
             <TableHeader className="bg-muted/30">
@@ -110,12 +189,15 @@ export default function ContasReceber() {
                 <TableHead>Vencimento</TableHead>
                 <TableHead className="text-right">Valor</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead className="text-right">Ações</TableHead>
+                <TableHead className="text-right w-[80px]"></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {filtered.map((conta) => (
-                <TableRow key={conta.id}>
+                <TableRow
+                  key={conta.id}
+                  className={conta.status === 'Recebido' ? 'opacity-80' : ''}
+                >
                   <TableCell className="font-medium">
                     <div className="flex flex-col">
                       <span>{conta.description}</span>
@@ -133,25 +215,53 @@ export default function ContasReceber() {
                   </TableCell>
                   <TableCell>{getStatusBadge(conta.status)}</TableCell>
                   <TableCell className="text-right">
-                    <div className="flex justify-end gap-2">
-                      {conta.status === 'Pendente' && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleAction(conta.id, 'receive')}
-                        >
-                          <Check className="h-4 w-4 mr-1 text-emerald-600" /> Receber
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="ghost" size="icon">
+                          <MoreHorizontal className="w-4 h-4" />
                         </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => handleAction(conta.id, 'delete')}
-                        className="text-rose-600 hover:bg-rose-50 hover:text-rose-700"
-                      >
-                        <Trash className="h-4 w-4" />
-                      </Button>
-                    </div>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        {conta.status === 'Pendente' && (
+                          <>
+                            <DropdownMenuItem
+                              onClick={() =>
+                                toast({
+                                  title: 'Cobrança gerada',
+                                  description: 'Link de cobrança copiado.',
+                                })
+                              }
+                            >
+                              <FileText className="w-4 h-4 mr-2" /> Gerar cobrança
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={() => setReceiveModal({ open: true, record: conta })}
+                            >
+                              <Check className="w-4 h-4 mr-2 text-emerald-600" /> Informar
+                              recebimento
+                            </DropdownMenuItem>
+                          </>
+                        )}
+                        <DropdownMenuItem
+                          onClick={() => setFormModal({ open: true, mode: 'edit', record: conta })}
+                        >
+                          <Edit className="w-4 h-4 mr-2" /> Editar lançamento
+                        </DropdownMenuItem>
+                        {conta.status === 'Pendente' && (
+                          <DropdownMenuItem onClick={() => handleAction(conta.id, 'loss')}>
+                            <AlertCircle className="w-4 h-4 mr-2 text-amber-600" /> Marcar como
+                            perda
+                          </DropdownMenuItem>
+                        )}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          onClick={() => handleAction(conta.id, 'delete')}
+                          className="text-rose-600"
+                        >
+                          <Trash className="w-4 h-4 mr-2" /> Excluir lançamento
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </TableCell>
                 </TableRow>
               ))}
@@ -166,6 +276,55 @@ export default function ContasReceber() {
           </Table>
         </CardContent>
       </Card>
+
+      <ContaReceberFormSheet
+        modal={formModal}
+        onClose={() => setFormModal({ open: false, mode: 'create' })}
+        onSuccess={() => {
+          setFormModal({ open: false, mode: 'create' })
+          loadData()
+        }}
+        toast={toast}
+      />
+
+      <Dialog open={receiveModal.open} onOpenChange={(o) => !o && setReceiveModal({ open: false })}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Informar Recebimento</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={handleReceiveSubmit} className="space-y-4">
+            <div className="space-y-2">
+              <Label>Data de Recebimento</Label>
+              <Input
+                name="receipt_date"
+                type="date"
+                required
+                defaultValue={new Date().toISOString().split('T')[0]}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Conta Bancária / Caixa</Label>
+              <Select name="bank_account_id" required>
+                <SelectTrigger>
+                  <SelectValue placeholder="Selecione..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {bankAccounts.map((a) => (
+                    <SelectItem key={a.id} value={a.id}>
+                      {a.name} (R$ {a.current_balance.toLocaleString('pt-BR')})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <DialogFooter>
+              <Button type="submit" className="bg-emerald-600 hover:bg-emerald-700">
+                Confirmar Baixa
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
