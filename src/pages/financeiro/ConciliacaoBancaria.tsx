@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import {
+  AlertCircle,
   CheckCircle2,
   Upload,
   Link as LinkIcon,
@@ -11,6 +12,14 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useToast } from '@/hooks/use-toast'
@@ -158,22 +167,18 @@ export default function ConciliacaoBancaria() {
         await pb
           .collection('bank_transactions')
           .update(selectedTx.id, { receivable_id: systemRecordId })
-        await pb
-          .collection('accounts_receivable')
-          .update(systemRecordId, {
-            status: 'Recebido',
-            bank_account_id: selectedTx.bank_account_id,
-          })
+        await pb.collection('accounts_receivable').update(systemRecordId, {
+          status: 'Recebido',
+          bank_account_id: selectedTx.bank_account_id,
+        })
       }
       const acc = accounts.find((a) => a.id === selectedTx.bank_account_id)
       if (acc)
-        await pb
-          .collection('bank_accounts')
-          .update(acc.id, {
-            current_balance:
-              acc.current_balance +
-              (selectedTx.type === 'Entrada' ? selectedTx.amount : -selectedTx.amount),
-          })
+        await pb.collection('bank_accounts').update(acc.id, {
+          current_balance:
+            acc.current_balance +
+            (selectedTx.type === 'Entrada' ? selectedTx.amount : -selectedTx.amount),
+        })
       toast({ title: 'Conciliado com sucesso' })
       setSelectedTx(null)
       loadData()
@@ -199,13 +204,11 @@ export default function ConciliacaoBancaria() {
       }
       const acc = accounts.find((a) => a.id === selectedTx.bank_account_id)
       if (acc)
-        await pb
-          .collection('bank_accounts')
-          .update(acc.id, {
-            current_balance:
-              acc.current_balance +
-              (selectedTx.type === 'Entrada' ? -selectedTx.amount : selectedTx.amount),
-          })
+        await pb.collection('bank_accounts').update(acc.id, {
+          current_balance:
+            acc.current_balance +
+            (selectedTx.type === 'Entrada' ? -selectedTx.amount : selectedTx.amount),
+        })
       toast({ title: 'Desvinculado com sucesso' })
       setSelectedTx(null)
       loadData()
@@ -246,13 +249,11 @@ export default function ConciliacaoBancaria() {
       }
       const acc = accounts.find((a) => a.id === selectedTx.bank_account_id)
       if (acc)
-        await pb
-          .collection('bank_accounts')
-          .update(acc.id, {
-            current_balance:
-              acc.current_balance +
-              (selectedTx.type === 'Entrada' ? selectedTx.amount : -selectedTx.amount),
-          })
+        await pb.collection('bank_accounts').update(acc.id, {
+          current_balance:
+            acc.current_balance +
+            (selectedTx.type === 'Entrada' ? selectedTx.amount : -selectedTx.amount),
+        })
       toast({ title: 'Criado e Conciliado' })
       setSelectedTx(null)
       loadData()
@@ -288,21 +289,17 @@ export default function ConciliacaoBancaria() {
       const accSrc = accounts.find((a) => a.id === selectedTx.bank_account_id)
       const accTgt = accounts.find((a) => a.id === targetAccountId)
       if (accSrc)
-        await pb
-          .collection('bank_accounts')
-          .update(accSrc.id, {
-            current_balance:
-              accSrc.current_balance +
-              (selectedTx.type === 'Entrada' ? selectedTx.amount : -selectedTx.amount),
-          })
+        await pb.collection('bank_accounts').update(accSrc.id, {
+          current_balance:
+            accSrc.current_balance +
+            (selectedTx.type === 'Entrada' ? selectedTx.amount : -selectedTx.amount),
+        })
       if (accTgt)
-        await pb
-          .collection('bank_accounts')
-          .update(accTgt.id, {
-            current_balance:
-              accTgt.current_balance +
-              (selectedTx.type === 'Entrada' ? -selectedTx.amount : selectedTx.amount),
-          })
+        await pb.collection('bank_accounts').update(accTgt.id, {
+          current_balance:
+            accTgt.current_balance +
+            (selectedTx.type === 'Entrada' ? -selectedTx.amount : selectedTx.amount),
+        })
 
       toast({ title: 'Transferência registrada' })
       setSelectedTx(null)
