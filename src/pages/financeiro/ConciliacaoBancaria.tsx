@@ -126,7 +126,9 @@ export default function ConciliacaoBancaria() {
           .collection('bank_transactions')
           .create({ user_id: user?.id, bank_account_id: selectedAccount, ...t })
         imported++
-      } catch (err) {}
+      } catch (err) {
+        console.error('Erro ao importar transação OFX', err)
+      }
     }
     toast({ title: 'Importação concluída', description: `${imported} transações importadas.` })
     loadData()
