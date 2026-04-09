@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-04-04T16:44:28.963Z",
+  "generatedAt": "2026-04-09T12:38:38.212Z",
   "collections": [
     {
       "name": "users",
@@ -895,11 +895,11 @@
       "name": "financial_categories",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && (user_id = '' || user_id = @request.auth.id)",
-        "view": "@request.auth.id != '' && (user_id = '' || user_id = @request.auth.id)",
+        "list": "@request.auth.id != '' && user_id = @request.auth.id",
+        "view": "@request.auth.id != '' && user_id = @request.auth.id",
         "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != '' && (user_id = '' || user_id = @request.auth.id)",
-        "delete": "@request.auth.id != '' && (user_id = '' || user_id = @request.auth.id)"
+        "update": "@request.auth.id != '' && user_id = @request.auth.id",
+        "delete": "@request.auth.id != '' && user_id = @request.auth.id"
       },
       "fields": [
         {
