@@ -28,18 +28,20 @@ onRecordUpdateRequest((e) => {
   const record = e.record
   const newStatus = record.get('status')
 
-  // Baixa: cria o lançamento bancário na data real da baixa (agora)
+  // Baixa: cria o lançamento bancário na data real do pagamento
+  // (body.payment_date quando informado pelo frontend; senão, agora)
   if (newStatus === 'Pago' && oldStatus !== 'Pago') {
     const bankAccountId = record.get('bank_account_id')
     if (bankAccountId) {
       try {
+        const paymentDate = e.requestInfo().body.payment_date
         const btCol = $app.findCollectionByNameOrId('bank_transactions')
         const bt = new Record(btCol)
         bt.set('user_id', record.get('user_id'))
         bt.set('bank_account_id', bankAccountId)
         bt.set('description', 'Pagamento: ' + record.get('description'))
         bt.set('amount', record.get('amount'))
-        bt.set('date', new Date().toISOString())
+        bt.set('date', paymentDate ? paymentDate : new Date().toISOString())
         bt.set('type', 'Saída')
         bt.set('payable_id', record.get('id'))
         $app.save(bt)

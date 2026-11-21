@@ -19,11 +19,7 @@ import {
 } from '@/components/ui/sheet'
 import { useAuth } from '@/hooks/use-auth'
 import pb from '@/lib/pocketbase/client'
-import {
-  createAccountPayable,
-  updateAccountPayable,
-  createBankTransaction,
-} from '@/services/financial'
+import { createAccountPayable, updateAccountPayable } from '@/services/financial'
 import { parseNFeXML } from '@/lib/xml-parser'
 
 export function ContaPagarFormSheet({ modal, onClose, onSuccess, toast }: any) {
@@ -116,21 +112,13 @@ export function ContaPagarFormSheet({ modal, onClose, onSuccess, toast }: any) {
         toast({ title: 'Criado', description: 'Novo lançamento registrado com sucesso.' })
       }
 
-      if (isPay && data.bank_account_id && mode !== 'edit') {
-        // O saldo da conta é atualizado automaticamente pelo hook
-        // on_bank_transaction_balance no backend — sem ajuste manual aqui.
-        const bankAcc = bankAccounts.find((b) => b.id === data.bank_account_id)
-        if (bankAcc) {
-          await createBankTransaction({
-            user_id: user?.id,
-            bank_account_id: bankAcc.id,
-            payable_id: savedRecord.id,
-            description: data.description,
-            amount: data.amount,
-            date: new Date().toISOString(),
-            type: 'Saída',
-          })
-        }
+      if (isPay && !data.bank_account_id && mode !== 'edit') {
+        toast({
+          title: 'Erro',
+          description: 'Selecione a Conta Bancária / Caixa para baixar o título.',
+          variant: 'destructive',
+        })
+        return
       }
       onSuccess()
     } catch (err: any) {

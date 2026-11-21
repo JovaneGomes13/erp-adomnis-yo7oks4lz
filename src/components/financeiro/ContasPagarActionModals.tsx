@@ -26,12 +26,7 @@ import {
 } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
-import {
-  getBankAccounts,
-  createBankTransaction,
-  updateAccountPayable,
-  deleteAccountPayable,
-} from '@/services/financial'
+import { getBankAccounts, updateAccountPayable, deleteAccountPayable } from '@/services/financial'
 import { useAuth } from '@/hooks/use-auth'
 
 export function ContasPagarActionModals({ modal, onClose, onSuccess, toast }: any) {
@@ -52,20 +47,15 @@ export function ContasPagarActionModals({ modal, onClose, onSuccess, toast }: an
       const fd = new FormData(e.currentTarget)
       const bankId = fd.get('bank_account_id') as string
       const date = fd.get('payment_date') as string
-      if (bankId) {
-        // Apenas registra o lançamento: o hook on_bank_transaction_balance
-        // no backend atualiza o saldo da conta — sem ajuste manual aqui.
-        await createBankTransaction({
-          user_id: user?.id,
-          bank_account_id: bankId,
-          payable_id: modal.record.id,
-          description: `Pagamento: ${modal.record.description}`,
-          amount: modal.record.amount,
-          date: date + ' 12:00:00.000Z',
-          type: 'Saída',
-        })
-      }
-      await updateAccountPayable(modal.record.id, { status: 'Pago', bank_account_id: bankId })
+      // Apenas baixa o título: o hook on_payable_update no backend cria o
+      // lançamento bancário na data informada (payment_date) e o hook
+      // on_bank_transaction_balance atualiza o saldo da conta — o frontend
+      // nunca cria movimentação nem mexe no saldo.
+      await updateAccountPayable(modal.record.id, {
+        status: 'Pago',
+        bank_account_id: bankId,
+        payment_date: date ? date + ' 12:00:00.000Z' : undefined,
+      })
       toast({ title: 'Sucesso', description: 'Pagamento informado com sucesso.' })
       onSuccess()
     } catch (err: any) {

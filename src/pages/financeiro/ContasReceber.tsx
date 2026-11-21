@@ -50,7 +50,6 @@ import {
   updateAccountReceivable,
   deleteAccountReceivable,
   getBankAccounts,
-  createBankTransaction,
 } from '@/services/financial'
 import { useRealtime } from '@/hooks/use-realtime'
 import { useAuth } from '@/hooks/use-auth'

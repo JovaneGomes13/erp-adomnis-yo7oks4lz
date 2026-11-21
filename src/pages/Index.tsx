@@ -96,7 +96,9 @@ export default function Index() {
     loadData()
   }, [])
   useRealtime('accounts_payable', loadData)
-  useRealtime('sales', loadData)
+  useRealtime('accounts_receivable', loadData)
+  useRealtime('bank_accounts', loadData)
+  useRealtime('bank_transactions', loadData)
 
   const bankTotal = data.banks.reduce((acc, b) => acc + b.current_balance, 0)
 
