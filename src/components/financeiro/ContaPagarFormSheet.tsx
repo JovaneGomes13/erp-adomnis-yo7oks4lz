@@ -229,7 +229,11 @@ export function ContaPagarFormSheet({ modal, onClose, onSuccess, toast }: any) {
             </div>
             <div className="space-y-2">
               <Label>Categoria Analítica *</Label>
-              <Select name="category_id" defaultValue={record?.category_id || undefined}>
+              <Select
+                name="category_id"
+                defaultValue={record?.category_id || undefined}
+                key={record?.category_id || 'new'}
+              >
                 <SelectTrigger>
                   <SelectValue placeholder="Selecione..." />
                 </SelectTrigger>

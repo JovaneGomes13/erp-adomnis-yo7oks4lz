@@ -1,12 +1,3 @@
-onRecordUpdateRequest((e) => {
-  const newStatus = e.requestInfo().body.status
-  if (newStatus) {
-    const currentRecord = $app.findRecordById('accounts_payable', e.record.get('id'))
-    e.set('old_status', currentRecord.get('status'))
-  }
-  e.next()
-}, 'accounts_payable')
-
 onRecordValidate((e) => {
   const status = e.record.get('status')
   const bankAccount = e.record.get('bank_account_id')
@@ -19,10 +10,23 @@ onRecordValidate((e) => {
   e.next()
 }, 'accounts_payable')
 
-onRecordAfterUpdateSuccess((e) => {
+// Mudança de status (baixa / reversão) é tratada no próprio request de update:
+// o status anterior é lido ANTES do save e comparado depois, sem depender de
+// dados de evento entre hooks. Assim uma edição comum (ex.: trocar a categoria)
+// de um título já Pago não dispara nenhum efeito colateral.
+onRecordUpdateRequest((e) => {
+  const recordId = e.record.get('id')
+  let oldStatus = null
+  try {
+    oldStatus = $app.findRecordById('accounts_payable', recordId).get('status')
+  } catch (err) {
+    console.log('Error reading payable before update:', err)
+  }
+
+  e.next()
+
   const record = e.record
   const newStatus = record.get('status')
-  const oldStatus = e.get('old_status')
 
   // Baixa: cria o lançamento bancário na data real da baixa (agora)
   if (newStatus === 'Pago' && oldStatus !== 'Pago') {
@@ -63,5 +67,4 @@ onRecordAfterUpdateSuccess((e) => {
       console.log('Error reverting bank transaction from payable:', err)
     }
   }
-  e.next()
 }, 'accounts_payable')
