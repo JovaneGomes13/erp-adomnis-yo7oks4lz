@@ -30,11 +30,22 @@ onRecordUpdateRequest((e) => {
   const newStatus = record.get('status')
 
   // Baixa: cria o lançamento bancário na data real do recebimento
-  // (body.receipt_date quando informado pelo frontend; senão, agora)
+  // (body.receipt_date quando informado pelo frontend; senão, agora).
+  // Guarda anti-duplicidade: só cria se não existe movimentação vinculada.
   if (newStatus === 'Recebido' && oldStatus !== 'Recebido') {
     const bankAccountId = record.get('bank_account_id')
     if (bankAccountId) {
       try {
+        const existing = $app.findRecordsByFilter(
+          'bank_transactions',
+          "receivable_id = '" + record.get('id') + "'",
+          '',
+          1,
+          0,
+        )
+        if (existing.length > 0) {
+          throw new Error('já existe movimentação vinculada')
+        }
         const receiptDate = e.requestInfo().body.receipt_date
         const btCol = $app.findCollectionByNameOrId('bank_transactions')
         const bt = new Record(btCol)
