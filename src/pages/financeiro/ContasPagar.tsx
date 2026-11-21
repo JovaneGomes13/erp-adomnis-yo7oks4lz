@@ -65,20 +65,10 @@ export default function ContasPagar() {
       toast({ title: 'Aviso', description: 'Integração bancária em breve.' })
     } else if (action === 'revert') {
       try {
+        // Apenas troca o status: o hook on_payable_update no backend exclui o
+        // lançamento bancário vinculado e o hook on_bank_transaction_balance
+        // reverte o saldo da conta — sem ajuste manual aqui.
         await pb.collection('accounts_payable').update(record.id, { status: 'Pendente' })
-
-        const txs = await pb
-          .collection('bank_transactions')
-          .getFullList({ filter: `payable_id = "${record.id}"` })
-        for (const tx of txs) {
-          if (tx.bank_account_id) {
-            const acc = await pb.collection('bank_accounts').getOne(tx.bank_account_id)
-            await pb
-              .collection('bank_accounts')
-              .update(acc.id, { current_balance: acc.current_balance + tx.amount })
-          }
-          await pb.collection('bank_transactions').delete(tx.id)
-        }
 
         toast({ title: 'Revertido', description: 'Lançamento voltou para em aberto.' })
         loadData()

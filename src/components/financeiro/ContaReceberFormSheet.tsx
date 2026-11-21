@@ -62,9 +62,10 @@ export function ContaReceberFormSheet({ modal, onClose, onSuccess, toast }: any)
     const saleNum = fd.get('sale_number') as string
     const compDateRaw = fd.get('competence_date') as string
     const totalAmount = parseFloat(fd.get('amount') as string) || 0
-    const category_id = fd.get('category_id') || null
-    const customer_id = fd.get('customer_id') || null
-    const bank_account_id = fd.get('bank_account_id') || null
+    // Relations vazias devem ser omitidas (não enviadas como '' ou null inválido)
+    const category_id = fd.get('category_id') || undefined
+    const customer_id = fd.get('customer_id') || undefined
+    const bank_account_id = fd.get('bank_account_id') || undefined
 
     try {
       if (mode === 'edit') {
@@ -77,6 +78,7 @@ export function ContaReceberFormSheet({ modal, onClose, onSuccess, toast }: any)
           customer_id,
           category_id,
           bank_account_id,
+          status: record.status,
         })
         toast({ title: 'Atualizado', description: 'Recebimento atualizado.' })
       } else {

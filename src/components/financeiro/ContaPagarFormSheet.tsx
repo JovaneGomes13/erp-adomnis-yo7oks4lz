@@ -96,14 +96,14 @@ export function ContaPagarFormSheet({ modal, onClose, onSuccess, toast }: any) {
 
     const data = {
       user_id: user?.id,
-      supplier_id: fd.get('supplier_id') || null,
-      bank_account_id: fd.get('bank_account_id') || null,
+      supplier_id: fd.get('supplier_id') || undefined,
+      bank_account_id: fd.get('bank_account_id') || undefined,
       description: fd.get('description'),
-      amount: parseFloat(fd.get('amount') as string),
+      amount: parseFloat(fd.get('amount') as string) || 0,
       due_date: fd.get('due_date') + ' 12:00:00.000Z',
       competence_date: compDateRaw ? compDateRaw + ' 12:00:00.000Z' : '',
       status: mode === 'edit' ? record.status : status,
-      category_id: fd.get('category_id') || null,
+      category_id: fd.get('category_id') || undefined,
     }
 
     try {
@@ -117,6 +117,8 @@ export function ContaPagarFormSheet({ modal, onClose, onSuccess, toast }: any) {
       }
 
       if (isPay && data.bank_account_id && mode !== 'edit') {
+        // O saldo da conta é atualizado automaticamente pelo hook
+        // on_bank_transaction_balance no backend — sem ajuste manual aqui.
         const bankAcc = bankAccounts.find((b) => b.id === data.bank_account_id)
         if (bankAcc) {
           await createBankTransaction({
@@ -127,9 +129,6 @@ export function ContaPagarFormSheet({ modal, onClose, onSuccess, toast }: any) {
             amount: data.amount,
             date: new Date().toISOString(),
             type: 'Saída',
-          })
-          await pb.collection('bank_accounts').update(bankAcc.id, {
-            current_balance: bankAcc.current_balance - data.amount,
           })
         }
       }

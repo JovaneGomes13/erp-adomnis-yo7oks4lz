@@ -53,16 +53,19 @@ export function ContasPagarActionModals({ modal, onClose, onSuccess, toast }: an
       const bankId = fd.get('bank_account_id') as string
       const date = fd.get('payment_date') as string
       if (bankId) {
+        // Apenas registra o lançamento: o hook on_bank_transaction_balance
+        // no backend atualiza o saldo da conta — sem ajuste manual aqui.
         await createBankTransaction({
           user_id: user?.id,
           bank_account_id: bankId,
+          payable_id: modal.record.id,
           description: `Pagamento: ${modal.record.description}`,
           amount: modal.record.amount,
           date: date + ' 12:00:00.000Z',
           type: 'Saída',
         })
       }
-      await updateAccountPayable(modal.record.id, { status: 'Pago' })
+      await updateAccountPayable(modal.record.id, { status: 'Pago', bank_account_id: bankId })
       toast({ title: 'Sucesso', description: 'Pagamento informado com sucesso.' })
       onSuccess()
     } catch (err: any) {

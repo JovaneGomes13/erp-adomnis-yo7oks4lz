@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-04-09T12:38:38.212Z",
+  "generatedAt": "2026-11-21T09:53:00.345Z",
   "collections": [
     {
       "name": "users",
@@ -699,6 +699,13 @@
           "required": false,
           "system": false,
           "collectionRef": "accounts_receivable"
+        },
+        {
+          "name": "transfer_pair_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "bank_transactions"
         }
       ],
       "indexes": [

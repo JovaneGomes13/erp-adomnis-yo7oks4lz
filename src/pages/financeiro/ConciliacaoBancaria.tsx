@@ -172,13 +172,8 @@ export default function ConciliacaoBancaria() {
           bank_account_id: selectedTx.bank_account_id,
         })
       }
-      const acc = accounts.find((a) => a.id === selectedTx.bank_account_id)
-      if (acc)
-        await pb.collection('bank_accounts').update(acc.id, {
-          current_balance:
-            acc.current_balance +
-            (selectedTx.type === 'Entrada' ? selectedTx.amount : -selectedTx.amount),
-        })
+      // O saldo é atualizado automaticamente pelo hook on_bank_transaction_balance
+      // no backend — único ponto de verdade para current_balance.
       toast({ title: 'Conciliado com sucesso' })
       setSelectedTx(null)
       loadData()
@@ -202,13 +197,8 @@ export default function ConciliacaoBancaria() {
           .update(selectedTx.receivable_id, { status: 'Pendente' })
         await pb.collection('bank_transactions').update(selectedTx.id, { receivable_id: null })
       }
-      const acc = accounts.find((a) => a.id === selectedTx.bank_account_id)
-      if (acc)
-        await pb.collection('bank_accounts').update(acc.id, {
-          current_balance:
-            acc.current_balance +
-            (selectedTx.type === 'Entrada' ? -selectedTx.amount : selectedTx.amount),
-        })
+      // O saldo é atualizado automaticamente pelo hook on_bank_transaction_balance
+      // no backend — único ponto de verdade para current_balance.
       toast({ title: 'Desvinculado com sucesso' })
       setSelectedTx(null)
       loadData()
@@ -247,13 +237,8 @@ export default function ConciliacaoBancaria() {
         })
         await pb.collection('bank_transactions').update(selectedTx.id, { receivable_id: r.id })
       }
-      const acc = accounts.find((a) => a.id === selectedTx.bank_account_id)
-      if (acc)
-        await pb.collection('bank_accounts').update(acc.id, {
-          current_balance:
-            acc.current_balance +
-            (selectedTx.type === 'Entrada' ? selectedTx.amount : -selectedTx.amount),
-        })
+      // O saldo é atualizado automaticamente pelo hook on_bank_transaction_balance
+      // no backend — único ponto de verdade para current_balance.
       toast({ title: 'Criado e Conciliado' })
       setSelectedTx(null)
       loadData()
@@ -268,38 +253,21 @@ export default function ConciliacaoBancaria() {
     const fd = new FormData(e.target as HTMLFormElement)
     const targetAccountId = fd.get('target_account_id') as string
     try {
-      // Create mirror transaction in target account
-      await pb.collection('bank_transactions').create({
+      // Cria o lançamento espelho na conta destino e vincula os dois lados
+      // via transfer_pair_id (migração 0029). O saldo é atualizado pelo hook
+      // on_bank_transaction_balance no backend — sem ajuste manual aqui.
+      const mirror = await pb.collection('bank_transactions').create({
         user_id: user?.id,
         bank_account_id: targetAccountId,
         description: `Transferência: ${selectedTx.description}`,
         amount: selectedTx.amount,
         date: selectedTx.date,
         type: selectedTx.type === 'Saída' ? 'Entrada' : 'Saída',
-        // Trick: point them to each other or just let them be loose entries
+        transfer_pair_id: selectedTx.id,
       })
-      // Update selectedTx description to reflect it's a transfer to avoid it staying "Pending" match forever
-      // We will create a fake payable/receivable or just mark it "conciliated" via description tag or a new field.
-      // But schema doesn't have `is_transfer` flag. We will just use `payable_id` or `receivable_id` to mock linkage, or just leave it.
-      // Actually, since OFX requires a link, we can just update its description with [TRANSF]
-      await pb
-        .collection('bank_transactions')
-        .update(selectedTx.id, { description: `[TRANSF] ${selectedTx.description}` })
-
-      const accSrc = accounts.find((a) => a.id === selectedTx.bank_account_id)
-      const accTgt = accounts.find((a) => a.id === targetAccountId)
-      if (accSrc)
-        await pb.collection('bank_accounts').update(accSrc.id, {
-          current_balance:
-            accSrc.current_balance +
-            (selectedTx.type === 'Entrada' ? selectedTx.amount : -selectedTx.amount),
-        })
-      if (accTgt)
-        await pb.collection('bank_accounts').update(accTgt.id, {
-          current_balance:
-            accTgt.current_balance +
-            (selectedTx.type === 'Entrada' ? -selectedTx.amount : selectedTx.amount),
-        })
+      await pb.collection('bank_transactions').update(selectedTx.id, {
+        transfer_pair_id: mirror.id,
+      })
 
       toast({ title: 'Transferência registrada' })
       setSelectedTx(null)
@@ -312,12 +280,9 @@ export default function ConciliacaoBancaria() {
   const displayTxs = transactions.filter(
     (t) => selectedAccount === 'all' || t.bank_account_id === selectedAccount,
   )
-  const pendingTxs = displayTxs.filter(
-    (t) => !t.payable_id && !t.receivable_id && !t.description.includes('[TRANSF]'),
-  )
-  const conciliatedTxs = displayTxs.filter(
-    (t) => t.payable_id || t.receivable_id || t.description.includes('[TRANSF]'),
-  )
+  const isTransfer = (t: any) => !!t.transfer_pair_id
+  const pendingTxs = displayTxs.filter((t) => !t.payable_id && !t.receivable_id && !isTransfer(t))
+  const conciliatedTxs = displayTxs.filter((t) => t.payable_id || t.receivable_id || isTransfer(t))
 
   // Saldos aggregation
   const sysTotal = accounts.reduce((acc, a) => acc + a.current_balance, 0)

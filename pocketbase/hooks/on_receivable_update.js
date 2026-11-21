@@ -24,6 +24,7 @@ onRecordAfterUpdateSuccess((e) => {
   const newStatus = record.get('status')
   const oldStatus = e.get('old_status')
 
+  // Baixa: cria o lançamento bancário na data real da baixa (agora)
   if (newStatus === 'Recebido' && oldStatus !== 'Recebido') {
     const bankAccountId = record.get('bank_account_id')
     if (bankAccountId) {
@@ -34,13 +35,32 @@ onRecordAfterUpdateSuccess((e) => {
         bt.set('bank_account_id', bankAccountId)
         bt.set('description', 'Recebimento: ' + record.get('description'))
         bt.set('amount', record.get('amount'))
-        bt.set('date', record.get('due_date') || new Date().toISOString())
+        bt.set('date', new Date().toISOString())
         bt.set('type', 'Entrada')
         bt.set('receivable_id', record.get('id'))
         $app.save(bt)
       } catch (err) {
         console.log('Error creating bank transaction from receivable:', err)
       }
+    }
+  }
+
+  // Reversão: voltou de Recebido para Pendente/Cancelado/Perda -> exclui o
+  // lançamento bancário vinculado (o hook on_bank_transaction_balance reverte o saldo).
+  if (oldStatus === 'Recebido' && newStatus !== 'Recebido') {
+    try {
+      const linked = $app.findRecordsByFilter(
+        'bank_transactions',
+        "receivable_id = '" + record.get('id') + "'",
+        '',
+        0,
+        0,
+      )
+      for (const bt of linked) {
+        $app.delete(bt)
+      }
+    } catch (err) {
+      console.log('Error reverting bank transaction from receivable:', err)
     }
   }
   e.next()

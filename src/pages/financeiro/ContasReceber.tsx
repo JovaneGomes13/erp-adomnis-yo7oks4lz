@@ -97,27 +97,12 @@ export default function ContasReceber() {
     if (!receiveModal.record) return
     const fd = new FormData(e.currentTarget)
     const bank_account_id = fd.get('bank_account_id') as string
-    const receipt_date = fd.get('receipt_date') as string
 
     try {
+      // Apenas baixa o título: o hook on_receivable_update no backend cria o
+      // lançamento bancário e o hook on_bank_transaction_balance atualiza o
+      // saldo da conta — sem criar/atualizar manualmente aqui.
       await updateAccountReceivable(receiveModal.record.id, { status: 'Recebido', bank_account_id })
-      if (bank_account_id) {
-        const bankAcc = bankAccounts.find((b) => b.id === bank_account_id)
-        if (bankAcc) {
-          await createBankTransaction({
-            user_id: user?.id,
-            bank_account_id: bankAcc.id,
-            receivable_id: receiveModal.record.id,
-            description: `Recebimento: ${receiveModal.record.description}`,
-            amount: receiveModal.record.amount,
-            date: receipt_date + ' 12:00:00.000Z',
-            type: 'Entrada',
-          })
-          await pb.collection('bank_accounts').update(bankAcc.id, {
-            current_balance: bankAcc.current_balance + receiveModal.record.amount,
-          })
-        }
-      }
       toast({
         title: 'Recebido',
         description: 'Baixa realizada e saldo atualizado.',

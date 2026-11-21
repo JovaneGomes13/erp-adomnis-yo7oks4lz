@@ -116,15 +116,20 @@ export default function ContasFinanceiras() {
     e.preventDefault()
     const fd = new FormData(e.currentTarget)
     try {
-      const data = {
+      // Em edição NÃO enviamos current_balance: o saldo corrente é mantido
+      // exclusivamente pelo hook on_bank_transaction_balance no backend.
+      // O campo de formulário define apenas o saldo inicial na criação.
+      const data: Record<string, any> = {
         user_id: user?.id,
         name: fd.get('name'),
         type: selectedType,
         bank_name: fd.get('bank_name') || '',
         agency: fd.get('agency') || '',
         account_number: fd.get('account_number') || '',
-        current_balance: parseFloat(fd.get('balance') as string) || 0,
         opening_balance_date: fd.get('opening_balance_date') || new Date().toISOString(),
+      }
+      if (!editingId) {
+        data.current_balance = parseFloat(fd.get('balance') as string) || 0
       }
 
       if (editingId) {
