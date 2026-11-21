@@ -9,7 +9,6 @@ import {
   endOfYear,
   subDays,
 } from 'date-fns'
-import { ptBR } from 'date-fns/locale'
 import { Search, ArrowUpRight, ArrowDownRight, Filter, CalendarDays } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -34,6 +33,15 @@ import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
 import { cn } from '@/lib/utils'
 
+/** Valor com sinal de uma movimentação: Entrada soma, Saída subtrai (mesma regra do hook de saldo). */
+const signedAmount = (t: any) => {
+  const amount = Number(t.amount) || 0
+  return t.type === 'Entrada' ? amount : -amount
+}
+
+/** Dia (yyyy-MM-dd) de um campo date do PocketBase. */
+const dayOf = (value: any) => String(value ?? '').slice(0, 10)
+
 export default function ExtratoMovimentacoes() {
   const [periodType, setPeriodType] = useState('este_mes')
   const [customStart, setCustomStart] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'))
@@ -42,8 +50,9 @@ export default function ExtratoMovimentacoes() {
   const [bankAccounts, setBankAccounts] = useState<any[]>([])
   const [selectedAccount, setSelectedAccount] = useState('all')
 
-  const [payables, setPayables] = useState<any[]>([])
-  const [receivables, setReceivables] = useState<any[]>([])
+  const [transactions, setTransactions] = useState<any[]>([])
+  const [openPayables, setOpenPayables] = useState<any[]>([])
+  const [openReceivables, setOpenReceivables] = useState<any[]>([])
   const [searchTerm, setSearchTerm] = useState('')
 
   const getDateRange = () => {
@@ -87,22 +96,30 @@ export default function ExtratoMovimentacoes() {
   const loadData = async () => {
     try {
       const { start, end } = getDateRange()
+      const accountFilter =
+        selectedAccount !== 'all' ? ` && bank_account_id = '${selectedAccount}'` : ''
 
       const accounts = await pb.collection('bank_accounts').getFullList()
       setBankAccounts(accounts)
 
-      const [p, r] = await Promise.all([
+      // Saldo real vem das movimentações bancárias (o mesmo dado que o hook de saldo usa).
+      // Todo o histórico é lido para calcular o saldo inicial do período.
+      const [txs, p, r] = await Promise.all([
+        pb.collection('bank_transactions').getFullList({
+          sort: 'date,created',
+          expand: 'bank_account_id,receivable_id,payable_id',
+        }),
+        // Títulos Pendentes são apenas indicadores "em aberto"; não entram no saldo.
         pb.collection('accounts_payable').getFullList({
-          filter: `due_date >= '${start}' && due_date <= '${end}'`,
-          expand: 'supplier_id',
+          filter: `status = 'Pendente' && due_date >= '${start}' && due_date <= '${end}'${accountFilter}`,
         }),
         pb.collection('accounts_receivable').getFullList({
-          filter: `due_date >= '${start}' && due_date <= '${end}'`,
-          expand: 'customer_id',
+          filter: `status = 'Pendente' && due_date >= '${start}' && due_date <= '${end}'${accountFilter}`,
         }),
       ])
-      setPayables(p)
-      setReceivables(r)
+      setTransactions(txs)
+      setOpenPayables(p)
+      setOpenReceivables(r)
     } catch (e) {
       console.error(e)
     }
@@ -110,67 +127,84 @@ export default function ExtratoMovimentacoes() {
 
   useEffect(() => {
     loadData()
-  }, [periodType, customStart, customEnd])
+  }, [periodType, customStart, customEnd, selectedAccount])
+  useRealtime('bank_transactions', loadData)
   useRealtime('accounts_payable', loadData)
   useRealtime('accounts_receivable', loadData)
   useRealtime('bank_accounts', loadData)
 
-  const unified = useMemo(() => {
-    const items = [
-      ...payables.map((p) => ({
-        id: p.id,
-        date: new Date(p.due_date),
-        desc: p.description,
-        category: p.category || 'Geral',
-        entity: p.expand?.supplier_id?.name || 'Não informado',
-        status: p.status,
-        val: p.amount,
-        type: 'expense',
-      })),
-      ...receivables.map((r) => ({
-        id: r.id,
-        date: new Date(r.due_date),
-        desc: r.description,
-        category: 'Vendas',
-        entity: r.expand?.customer_id?.name || 'Não informado',
-        status: r.status,
-        val: r.amount,
-        type: 'revenue',
-      })),
-    ]
-    return (
-      items
-        .filter(
-          (i) =>
-            i.desc.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            i.entity.toLowerCase().includes(searchTerm.toLowerCase()),
-        )
-        // If we had bank account relationships in payables/receivables, we would filter here.
-        // Currently, the mock architecture doesn't strongly bind accounts to payables in the same way,
-        // but conceptually this is where `selectedAccount` would filter.
-        .sort((a, b) => a.date.getTime() - b.date.getTime())
-    )
-  }, [payables, receivables, searchTerm, selectedAccount])
+  const range = getDateRange()
+  const startDay = dayOf(range.start)
+  const endDay = dayOf(range.end)
+
+  const statement = useMemo(() => {
+    const scopeIds: string[] =
+      selectedAccount === 'all' ? bankAccounts.map((a) => a.id) : [selectedAccount]
+    const scoped = transactions
+      .filter((t) => scopeIds.includes(t.bank_account_id))
+      .sort(
+        (a, b) =>
+          dayOf(a.date).localeCompare(dayOf(b.date)) ||
+          String(a.created).localeCompare(String(b.created)),
+      )
+
+    // Saldo inicial = saldo atual − soma de todas as movimentações (saldo antes da primeira movimentação).
+    let running = 0
+    for (const acc of bankAccounts) {
+      if (!scopeIds.includes(acc.id)) continue
+      const accTotal = scoped
+        .filter((t) => t.bank_account_id === acc.id)
+        .reduce((sum, t) => sum + signedAmount(t), 0)
+      running += (Number(acc.current_balance) || 0) - accTotal
+    }
+
+    // Movimentações anteriores ao período acumulam o saldo de abertura do período.
+    for (const t of scoped) {
+      if (dayOf(t.date) < startDay) running += signedAmount(t)
+    }
+    const startBalance = running
+
+    const rows: any[] = []
+    for (const t of scoped) {
+      const day = dayOf(t.date)
+      if (day < startDay) continue
+      if (day > endDay) break
+      running += signedAmount(t)
+      rows.push({ ...t, runningBalance: running })
+    }
+
+    return { startBalance, rows, finalBalance: running }
+  }, [transactions, bankAccounts, selectedAccount, startDay, endDay])
+
+  const visibleRows = useMemo(() => {
+    const term = searchTerm.toLowerCase()
+    return statement.rows.filter((t) => {
+      const linked = t.expand?.receivable_id?.description || t.expand?.payable_id?.description || ''
+      return (
+        String(t.description ?? '')
+          .toLowerCase()
+          .includes(term) ||
+        linked.toLowerCase().includes(term) ||
+        String(t.expand?.bank_account_id?.name ?? '')
+          .toLowerCase()
+          .includes(term)
+      )
+    })
+  }, [statement, searchTerm])
 
   const kpis = useMemo(() => {
-    let recAberto = 0,
-      recReal = 0,
-      despAberto = 0,
+    let recReal = 0,
       despReal = 0
-    unified.forEach((item) => {
-      if (item.type === 'revenue') {
-        if (item.status === 'Pendente') recAberto += item.val
-        if (item.status === 'Recebido') recReal += item.val
-      } else {
-        if (item.status === 'Pendente') despAberto += item.val
-        if (item.status === 'Pago') despReal += item.val
-      }
+    statement.rows.forEach((t) => {
+      if (t.type === 'Entrada') recReal += Number(t.amount) || 0
+      else despReal += Number(t.amount) || 0
     })
-    const total = recAberto + recReal - (despAberto + despReal)
-    return { recAberto, recReal, despAberto, despReal, total }
-  }, [unified])
+    const recAberto = openReceivables.reduce((s, r) => s + (Number(r.amount) || 0), 0)
+    const despAberto = openPayables.reduce((s, p) => s + (Number(p.amount) || 0), 0)
+    return { recAberto, recReal, despAberto, despReal, finalBalance: statement.finalBalance }
+  }, [statement, openPayables, openReceivables])
 
-  let runningBalance = 0
+  const fmt = (n: number) => n.toLocaleString('pt-BR', { minimumFractionDigits: 2 })
 
   return (
     <div className="space-y-6 animate-fade-in-up">
@@ -179,7 +213,9 @@ export default function ExtratoMovimentacoes() {
           <h1 className="text-2xl font-bold tracking-tight text-[#024756]">
             Extrato de movimentações
           </h1>
-          <p className="text-muted-foreground">Acompanhe todas as entradas e saídas do período.</p>
+          <p className="text-muted-foreground">
+            Acompanhe as entradas e saídas realizadas das contas bancárias no período.
+          </p>
         </div>
       </div>
 
@@ -264,41 +300,31 @@ export default function ExtratoMovimentacoes() {
         <Card className="rounded-none border-0 border-r shadow-none">
           <CardContent className="p-4 text-center">
             <p className="text-xs text-muted-foreground mb-1">Receitas em aberto (R$)</p>
-            <p className="text-lg font-bold text-emerald-600">
-              {kpis.recAberto.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-            </p>
+            <p className="text-lg font-bold text-emerald-600">{fmt(kpis.recAberto)}</p>
           </CardContent>
         </Card>
         <Card className="rounded-none border-0 border-r shadow-none">
           <CardContent className="p-4 text-center">
             <p className="text-xs text-muted-foreground mb-1">Receitas realizadas (R$)</p>
-            <p className="text-lg font-bold text-emerald-600">
-              {kpis.recReal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-            </p>
+            <p className="text-lg font-bold text-emerald-600">{fmt(kpis.recReal)}</p>
           </CardContent>
         </Card>
         <Card className="rounded-none border-0 border-r shadow-none">
           <CardContent className="p-4 text-center">
             <p className="text-xs text-muted-foreground mb-1">Despesas em aberto (R$)</p>
-            <p className="text-lg font-bold text-rose-600">
-              {kpis.despAberto.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-            </p>
+            <p className="text-lg font-bold text-rose-600">{fmt(kpis.despAberto)}</p>
           </CardContent>
         </Card>
         <Card className="rounded-none border-0 border-r shadow-none hidden md:block">
           <CardContent className="p-4 text-center">
             <p className="text-xs text-muted-foreground mb-1">Despesas realizadas (R$)</p>
-            <p className="text-lg font-bold text-rose-600">
-              {kpis.despReal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-            </p>
+            <p className="text-lg font-bold text-rose-600">{fmt(kpis.despReal)}</p>
           </CardContent>
         </Card>
         <Card className="rounded-none border-0 shadow-none bg-blue-50/50 hidden md:block">
           <CardContent className="p-4 text-center">
-            <p className="text-xs font-semibold text-blue-900 mb-1">Total do período (R$)</p>
-            <p className="text-xl font-bold text-blue-700">
-              {kpis.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-            </p>
+            <p className="text-xs font-semibold text-blue-900 mb-1">Saldo final do período (R$)</p>
+            <p className="text-xl font-bold text-blue-700">{fmt(kpis.finalBalance)}</p>
           </CardContent>
         </Card>
       </div>
@@ -312,41 +338,62 @@ export default function ExtratoMovimentacoes() {
               </TableHead>
               <TableHead className="w-[120px]">Data</TableHead>
               <TableHead>Resumo do lançamento</TableHead>
-              <TableHead className="w-[140px]">Situação</TableHead>
+              <TableHead className="w-[120px]">Tipo</TableHead>
               <TableHead className="text-right w-[140px]">Valor (R$)</TableHead>
               <TableHead className="text-right w-[140px]">Saldo (R$)</TableHead>
               <TableHead className="w-[100px] text-center">Ações</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {unified.map((item, idx) => {
-              runningBalance += item.type === 'revenue' ? item.val : -item.val
+            <TableRow className="bg-muted/10">
+              <TableCell />
+              <TableCell className="text-sm text-muted-foreground">
+                {format(new Date(startDay + 'T00:00:00'), 'dd/MM/yyyy')}
+              </TableCell>
+              <TableCell className="text-sm italic text-muted-foreground" colSpan={3}>
+                Saldo anterior ao período
+              </TableCell>
+              <TableCell className="text-right font-medium">
+                {fmt(statement.startBalance)}
+              </TableCell>
+              <TableCell />
+            </TableRow>
+            {visibleRows.map((item) => {
+              const isEntrada = item.type === 'Entrada'
+              const accountName = item.expand?.bank_account_id?.name || 'Conta'
+              const linkedLabel = item.expand?.receivable_id
+                ? 'Contas a receber'
+                : item.expand?.payable_id
+                  ? 'Contas a pagar'
+                  : 'Movimentação'
               return (
-                <TableRow key={`${item.type}-${item.id}`}>
+                <TableRow key={item.id}>
                   <TableCell>
                     <Input type="checkbox" className="w-4 h-4 shadow-none" />
                   </TableCell>
-                  <TableCell className="text-sm">{format(item.date, 'dd/MM/yyyy')}</TableCell>
+                  <TableCell className="text-sm">
+                    {format(new Date(dayOf(item.date) + 'T00:00:00'), 'dd/MM/yyyy')}
+                  </TableCell>
                   <TableCell>
                     <div className="flex items-start gap-3">
                       <div
                         className={cn(
                           'mt-1 flex items-center justify-center w-6 h-6 rounded-full bg-opacity-20',
-                          item.type === 'revenue'
+                          isEntrada
                             ? 'bg-emerald-100 text-emerald-600'
                             : 'bg-rose-100 text-rose-600',
                         )}
                       >
-                        {item.type === 'revenue' ? (
+                        {isEntrada ? (
                           <ArrowUpRight className="w-3.5 h-3.5" />
                         ) : (
                           <ArrowDownRight className="w-3.5 h-3.5" />
                         )}
                       </div>
                       <div>
-                        <p className="font-medium text-sm text-foreground">{item.desc}</p>
+                        <p className="font-medium text-sm text-foreground">{item.description}</p>
                         <p className="text-xs text-muted-foreground">
-                          {item.category} • {item.entity}
+                          {accountName} • {linkedLabel}
                         </p>
                       </div>
                     </div>
@@ -356,25 +403,22 @@ export default function ExtratoMovimentacoes() {
                       variant="outline"
                       className={cn(
                         'font-medium',
-                        item.status === 'Pendente' || item.status === 'Em Aberto'
-                          ? 'bg-amber-50 text-amber-700 border-amber-200'
-                          : 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                        isEntrada
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : 'bg-rose-50 text-rose-700 border-rose-200',
                       )}
                     >
-                      {item.status === 'Pendente' ? 'Em Aberto' : item.status}
+                      {isEntrada ? 'Entrada' : 'Saída'}
                     </Badge>
                   </TableCell>
                   <TableCell
-                    className={cn(
-                      'text-right font-medium',
-                      item.type === 'expense' && 'text-rose-600',
-                    )}
+                    className={cn('text-right font-medium', !isEntrada && 'text-rose-600')}
                   >
-                    {item.type === 'expense' ? '-' : ''}
-                    {item.val.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    {isEntrada ? '' : '-'}
+                    {fmt(Number(item.amount) || 0)}
                   </TableCell>
                   <TableCell className="text-right text-muted-foreground font-medium">
-                    {runningBalance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    {fmt(item.runningBalance)}
                   </TableCell>
                   <TableCell className="text-center">
                     <Button
@@ -388,11 +432,20 @@ export default function ExtratoMovimentacoes() {
                 </TableRow>
               )
             })}
-            {unified.length === 0 && (
+            {visibleRows.length === 0 && (
               <TableRow>
                 <TableCell colSpan={7} className="text-center py-10 text-muted-foreground">
                   Nenhuma movimentação encontrada para o período.
                 </TableCell>
+              </TableRow>
+            )}
+            {visibleRows.length > 0 && (
+              <TableRow className="bg-muted/10 font-semibold">
+                <TableCell />
+                <TableCell />
+                <TableCell colSpan={3}>Saldo final do período</TableCell>
+                <TableCell className="text-right">{fmt(statement.finalBalance)}</TableCell>
+                <TableCell />
               </TableRow>
             )}
           </TableBody>
