@@ -7,6 +7,7 @@ import {
   LineChart,
   FileText,
   Receipt,
+  FolderTree,
   History,
   Users,
   Box,
@@ -151,6 +152,14 @@ export function AppSidebar() {
                   <Link to="/financeiro/receber">
                     <ArrowUpToLine className="text-emerald-400" />
                     <span>Contas a Receber</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild isActive={isActive('/financeiro/categorias')}>
+                  <Link to="/financeiro/categorias">
+                    <FolderTree />
+                    <span>Plano de Contas</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
