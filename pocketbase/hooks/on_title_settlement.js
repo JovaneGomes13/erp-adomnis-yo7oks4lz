@@ -19,12 +19,22 @@ onRecordCreateRequest((e) => {
     const bankAccountId = e.record.get('bank_account_id')
     if (bankAccountId) {
       try {
+        // 'date' é REQUIRED em bank_transactions: data real do recebimento
+        // (body.receipt_date) se informada; senão a data do título
+        // (competence_date/due_date); senão, agora.
+        const receiptDate = e.requestInfo().body.receipt_date
+        const btDate =
+          receiptDate ||
+          e.record.get('competence_date') ||
+          e.record.get('due_date') ||
+          new Date().toISOString()
         const btCol = $app.findCollectionByNameOrId('bank_transactions')
         const bt = new Record(btCol)
         bt.set('user_id', e.record.get('user_id'))
         bt.set('bank_account_id', bankAccountId)
         bt.set('description', 'Recebimento: ' + e.record.get('description'))
         bt.set('amount', e.record.get('amount'))
+        bt.set('date', btDate)
         bt.set('type', 'Entrada')
         bt.set('receivable_id', e.record.get('id'))
         $app.save(bt)
@@ -66,12 +76,22 @@ onRecordCreateRequest((e) => {
     const bankAccountId = e.record.get('bank_account_id')
     if (bankAccountId) {
       try {
+        // 'date' é REQUIRED em bank_transactions: data real do pagamento
+        // (body.payment_date) se informada; senão a data do título
+        // (competence_date/due_date); senão, agora.
+        const paymentDate = e.requestInfo().body.payment_date
+        const btDate =
+          paymentDate ||
+          e.record.get('competence_date') ||
+          e.record.get('due_date') ||
+          new Date().toISOString()
         const btCol = $app.findCollectionByNameOrId('bank_transactions')
         const bt = new Record(btCol)
         bt.set('user_id', e.record.get('user_id'))
         bt.set('bank_account_id', bankAccountId)
         bt.set('description', 'Pagamento: ' + e.record.get('description'))
         bt.set('amount', e.record.get('amount'))
+        bt.set('date', btDate)
         bt.set('type', 'Saída')
         bt.set('payable_id', e.record.get('id'))
         $app.save(bt)
