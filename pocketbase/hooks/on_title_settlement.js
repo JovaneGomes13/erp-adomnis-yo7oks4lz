@@ -58,10 +58,13 @@ onRecordCreateRequest((e) => {
 
 onRecordDeleteRequest((e) => {
   const recordId = e.record.get('id')
-  e.next()
 
-  // Excluir título recebido remove a movimentação vinculada e o hook de saldo
-  // reverte o valor da conta.
+  // IMPORTANTE: capturar os ids das movimentações vinculadas ANTES de e.next().
+  // Ao excluir o título, o PocketBase apenas LIMPA a relação receivable_id da
+  // bank_transaction (sem cascadeDelete) — depois do delete o filtro
+  // "receivable_id = id" não encontra mais nada, a movimentação fica órfã e o
+  // saldo nunca é estornado (bug do saldo 3167 vs 2167 no Caixa).
+  let linkedIds = []
   try {
     const linked = $app.findRecordsByFilter(
       'bank_transactions',
@@ -70,11 +73,24 @@ onRecordDeleteRequest((e) => {
       0,
       0,
     )
-    for (const bt of linked) {
-      $app.delete(bt)
-    }
+    linkedIds = linked.map(function (bt) {
+      return bt.id
+    })
   } catch (err) {
-    console.log('Error deleting linked bank transactions:', err)
+    console.log('Error finding linked bank transactions:', err)
+  }
+
+  e.next()
+
+  // Excluir a movimentação vinculada dispara o afterDelete de
+  // bank_transactions, cujo hook (on_bank_transaction_balance) estorna o
+  // current_balance da conta — saldo é mexido exclusivamente por ele.
+  for (const btId of linkedIds) {
+    try {
+      $app.delete($app.findRecordById('bank_transactions', btId))
+    } catch (err) {
+      console.log('Error deleting linked bank transaction ' + btId + ':', err)
+    }
   }
 }, 'accounts_receivable')
 
@@ -126,8 +142,11 @@ onRecordCreateRequest((e) => {
 
 onRecordDeleteRequest((e) => {
   const recordId = e.record.get('id')
-  e.next()
 
+  // Mesmo padrão do receivable: capturar os ids ANTES de e.next(), porque a
+  // exclusão do título limpa a relação payable_id e o filtro pós-delete não
+  // encontraria nada (movimentação órfã + saldo nunca estornado).
+  let linkedIds = []
   try {
     const linked = $app.findRecordsByFilter(
       'bank_transactions',
@@ -136,10 +155,20 @@ onRecordDeleteRequest((e) => {
       0,
       0,
     )
-    for (const bt of linked) {
-      $app.delete(bt)
-    }
+    linkedIds = linked.map(function (bt) {
+      return bt.id
+    })
   } catch (err) {
-    console.log('Error deleting linked bank transactions:', err)
+    console.log('Error finding linked bank transactions:', err)
+  }
+
+  e.next()
+
+  for (const btId of linkedIds) {
+    try {
+      $app.delete($app.findRecordById('bank_transactions', btId))
+    } catch (err) {
+      console.log('Error deleting linked bank transaction ' + btId + ':', err)
+    }
   }
 }, 'accounts_payable')
