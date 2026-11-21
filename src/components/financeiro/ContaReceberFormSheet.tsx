@@ -94,8 +94,10 @@ export function ContaReceberFormSheet({ modal, onClose, onSuccess, toast }: any)
         })
         toast({ title: 'Atualizado', description: 'Recebimento atualizado.' })
       } else {
-        const isInstallment = condition === 'Parcelado'
-        const installments = isInstallment ? parseInt(fd.get('installments') as string) || 1 : 1
+        const installments =
+          condition === 'Parcelado' ? parseInt(fd.get('installments') as string) || 1 : 1
+        // 1 parcela = vencimento único a prazo (sem sufixo 1/1 e sem tratar como parcelamento)
+        const isInstallment = condition === 'Parcelado' && installments > 1
         const baseDateStr = fd.get('due_date') as string
         const [year, month, day] = baseDateStr.split('-').map(Number)
         const amountPerInst = totalAmount / installments
@@ -279,11 +281,11 @@ export function ContaReceberFormSheet({ modal, onClose, onSuccess, toast }: any)
               </div>
               {condition === 'Parcelado' && (
                 <div className="space-y-2">
-                  <Label>Parcelas</Label>
+                  <Label>Parcelas (1 = vencimento único)</Label>
                   <Input
                     name="installments"
                     type="number"
-                    min="2"
+                    min="1"
                     max="48"
                     defaultValue="2"
                     required
