@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-21T09:53:00.345Z",
+  "generatedAt": "2026-11-21T14:07:10.943Z",
   "collections": [
     {
       "name": "users",
@@ -356,7 +356,7 @@
         {
           "name": "supplier_id",
           "type": "relation",
-          "required": true,
+          "required": false,
           "system": false,
           "collectionRef": "suppliers"
         },
