@@ -34,6 +34,7 @@ export default function Index() {
     payablesOverdue: 0,
     receivablesToday: 0,
     receivablesOverdue: 0,
+    receivablesUpcoming: 0,
     banks: [] as any[],
     salesToday: 0,
     lowStock: [] as any[],
@@ -54,6 +55,7 @@ export default function Index() {
         pO = 0,
         rT = 0,
         rO = 0,
+        rU = 0,
         sT = 0
 
       ap.forEach((p) => {
@@ -69,6 +71,7 @@ export default function Index() {
           const d = r.due_date.split(' ')[0]
           if (d === todayStr) rT += r.amount
           if (d < todayStr) rO += r.amount
+          if (d > todayStr) rU += r.amount
         }
       })
 
@@ -83,6 +86,7 @@ export default function Index() {
         payablesOverdue: pO,
         receivablesToday: rT,
         receivablesOverdue: rO,
+        receivablesUpcoming: rU,
         banks,
         salesToday: sT,
         lowStock,
@@ -145,6 +149,12 @@ export default function Index() {
               <span className="text-muted-foreground font-medium">Vencem hoje</span>
               <span className="text-foreground font-bold text-lg">
                 R$ {data.receivablesToday.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+              </span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span className="text-muted-foreground font-medium">A vencer</span>
+              <span className="text-foreground font-bold text-lg">
+                R$ {data.receivablesUpcoming.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
               </span>
             </div>
           </CardContent>
