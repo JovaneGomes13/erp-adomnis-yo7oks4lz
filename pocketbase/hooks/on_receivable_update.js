@@ -1,12 +1,3 @@
-onRecordUpdateRequest((e) => {
-  const newStatus = e.requestInfo().body.status
-  if (newStatus) {
-    const currentRecord = $app.findRecordById('accounts_receivable', e.record.get('id'))
-    e.set('old_status', currentRecord.get('status'))
-  }
-  e.next()
-}, 'accounts_receivable')
-
 onRecordValidate((e) => {
   const status = e.record.get('status')
   const bankAccount = e.record.get('bank_account_id')
@@ -19,23 +10,39 @@ onRecordValidate((e) => {
   e.next()
 }, 'accounts_receivable')
 
-onRecordAfterUpdateSuccess((e) => {
+// Mudança de status (baixa / reversão) é tratada no próprio request de update:
+// o status anterior é lido ANTES do save e guardado em variável local (nunca em
+// e.record — campo inexistente no schema rejeita o update inteiro). Assim uma
+// edição comum (ex.: trocar a categoria) de um título já Recebido não dispara
+// nenhum efeito colateral nem baixa duplicada.
+onRecordUpdateRequest((e) => {
+  const recordId = e.record.get('id')
+  let oldStatus = null
+  try {
+    oldStatus = $app.findRecordById('accounts_receivable', recordId).get('status')
+  } catch (err) {
+    console.log('Error reading receivable before update:', err)
+  }
+
+  e.next()
+
   const record = e.record
   const newStatus = record.get('status')
-  const oldStatus = e.get('old_status')
 
-  // Baixa: cria o lançamento bancário na data real da baixa (agora)
+  // Baixa: cria o lançamento bancário na data real do recebimento
+  // (body.receipt_date quando informado pelo frontend; senão, agora)
   if (newStatus === 'Recebido' && oldStatus !== 'Recebido') {
     const bankAccountId = record.get('bank_account_id')
     if (bankAccountId) {
       try {
+        const receiptDate = e.requestInfo().body.receipt_date
         const btCol = $app.findCollectionByNameOrId('bank_transactions')
         const bt = new Record(btCol)
         bt.set('user_id', record.get('user_id'))
         bt.set('bank_account_id', bankAccountId)
         bt.set('description', 'Recebimento: ' + record.get('description'))
         bt.set('amount', record.get('amount'))
-        bt.set('date', new Date().toISOString())
+        bt.set('date', receiptDate ? receiptDate : new Date().toISOString())
         bt.set('type', 'Entrada')
         bt.set('receivable_id', record.get('id'))
         $app.save(bt)
@@ -63,5 +70,4 @@ onRecordAfterUpdateSuccess((e) => {
       console.log('Error reverting bank transaction from receivable:', err)
     }
   }
-  e.next()
 }, 'accounts_receivable')

@@ -57,6 +57,8 @@ export function ContaReceberFormSheet({ modal, onClose, onSuccess, toast }: any)
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const fd = new FormData(e.currentTarget)
+    // O segundo botão (name="receive") cria o título já com baixa (status Recebido)
+    const isReceive = (e.nativeEvent as any).submitter?.name === 'receive'
 
     const desc = fd.get('description') as string
     const saleNum = fd.get('sale_number') as string
@@ -66,6 +68,16 @@ export function ContaReceberFormSheet({ modal, onClose, onSuccess, toast }: any)
     const category_id = fd.get('category_id') || undefined
     const customer_id = fd.get('customer_id') || undefined
     const bank_account_id = fd.get('bank_account_id') || undefined
+
+    // A baixa (status Recebido) exige conta bancária — validada também no backend
+    if (isReceive && !bank_account_id) {
+      toast({
+        title: 'Erro',
+        description: 'Selecione a Conta Bancária / Caixa para receber o título.',
+        variant: 'destructive',
+      })
+      return
+    }
 
     try {
       if (mode === 'edit') {
@@ -103,6 +115,8 @@ export function ContaReceberFormSheet({ modal, onClose, onSuccess, toast }: any)
         for (let i = 0; i < installments; i++) {
           const d = new Date(Date.UTC(year, month - 1 + i, day, 12, 0, 0))
           const fullDesc = `${saleNum ? `Venda #${saleNum} - ` : ''}${desc} ${isInstallment ? `(${i + 1}/${installments})` : ''}`
+          // Somente a 1ª parcela entra recebida quando o usuário clicou em
+          // "Salvar e Receber" — as demais ficam pendentes normalmente.
           await createAccountReceivable({
             user_id: user?.id,
             customer_id,
@@ -112,11 +126,16 @@ export function ContaReceberFormSheet({ modal, onClose, onSuccess, toast }: any)
             amount: amountPerInst,
             due_date: d.toISOString(),
             competence_date: compDateRaw ? compDateRaw + ' 12:00:00.000Z' : '',
-            status: 'Pendente',
+            status: isReceive && i === 0 ? 'Recebido' : 'Pendente',
             sale_id: saleId,
           })
         }
-        toast({ title: 'Sucesso', description: 'Registro de recebimento criado.' })
+        toast({
+          title: 'Sucesso',
+          description: isReceive
+            ? 'Registro criado e recebimento dado baixa.'
+            : 'Registro de recebimento criado.',
+        })
       }
       onSuccess()
     } catch (err: any) {
@@ -229,7 +248,7 @@ export function ContaReceberFormSheet({ modal, onClose, onSuccess, toast }: any)
           </div>
 
           <div className="space-y-2">
-            <Label>Conta Bancária / Destino</Label>
+            <Label>Conta Bancária / Caixa</Label>
             <Select name="bank_account_id" defaultValue={record?.bank_account_id || undefined}>
               <SelectTrigger>
                 <SelectValue placeholder="Selecione..." />
@@ -275,9 +294,18 @@ export function ContaReceberFormSheet({ modal, onClose, onSuccess, toast }: any)
           )}
 
           <div className="flex gap-4 pt-4">
-            <Button type="submit" className="w-full bg-emerald-600 hover:bg-emerald-700 text-white">
-              {mode === 'edit' ? 'Salvar Alterações' : 'Registrar Recebimento'}
+            <Button type="submit" className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white">
+              {mode === 'edit' ? 'Salvar Alterações' : 'Salvar (Pendente)'}
             </Button>
+            {mode !== 'edit' && (
+              <Button
+                type="submit"
+                name="receive"
+                className="flex-1 bg-teal-700 hover:bg-teal-800 text-white"
+              >
+                Salvar e Receber
+              </Button>
+            )}
           </div>
         </form>
       </SheetContent>

@@ -1,5 +1,14 @@
 import { useState, useEffect } from 'react'
-import { Plus, MoreHorizontal, FileText, Check, Edit, Trash, AlertCircle } from 'lucide-react'
+import {
+  Plus,
+  MoreHorizontal,
+  FileText,
+  Check,
+  Edit,
+  Trash,
+  AlertCircle,
+  RotateCcw,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -77,11 +86,17 @@ export default function ContasReceber() {
   }, [])
   useRealtime('accounts_receivable', loadData)
 
-  const handleAction = async (id: string, action: 'delete' | 'loss') => {
+  const handleAction = async (id: string, action: 'delete' | 'loss' | 'revert') => {
     try {
       if (action === 'loss') {
         await updateAccountReceivable(id, { status: 'Perda' })
         toast({ title: 'Atualizado', description: 'Registro marcado como perda.' })
+      } else if (action === 'revert') {
+        // Apenas troca o status: o hook on_receivable_update no backend exclui o
+        // lançamento bancário vinculado e o hook on_bank_transaction_balance
+        // reverte o saldo da conta — sem ajuste manual aqui.
+        await updateAccountReceivable(id, { status: 'Pendente' })
+        toast({ title: 'Revertido', description: 'Recebimento estornado e saldo ajustado.' })
       } else {
         if (!confirm('Tem certeza que deseja excluir?')) return
         await deleteAccountReceivable(id)
@@ -97,12 +112,18 @@ export default function ContasReceber() {
     if (!receiveModal.record) return
     const fd = new FormData(e.currentTarget)
     const bank_account_id = fd.get('bank_account_id') as string
+    const receipt_date = fd.get('receipt_date') as string
 
     try {
       // Apenas baixa o título: o hook on_receivable_update no backend cria o
-      // lançamento bancário e o hook on_bank_transaction_balance atualiza o
-      // saldo da conta — sem criar/atualizar manualmente aqui.
-      await updateAccountReceivable(receiveModal.record.id, { status: 'Recebido', bank_account_id })
+      // lançamento bancário na data informada (receipt_date) e o hook
+      // on_bank_transaction_balance atualiza o saldo da conta — sem
+      // criar/atualizar manualmente aqui.
+      await updateAccountReceivable(receiveModal.record.id, {
+        status: 'Recebido',
+        bank_account_id,
+        receipt_date: receipt_date ? receipt_date + ' 12:00:00.000Z' : undefined,
+      })
       toast({
         title: 'Recebido',
         description: 'Baixa realizada e saldo atualizado.',
@@ -236,6 +257,11 @@ export default function ContasReceber() {
                           <DropdownMenuItem onClick={() => handleAction(conta.id, 'loss')}>
                             <AlertCircle className="w-4 h-4 mr-2 text-amber-600" /> Marcar como
                             perda
+                          </DropdownMenuItem>
+                        )}
+                        {conta.status === 'Recebido' && (
+                          <DropdownMenuItem onClick={() => handleAction(conta.id, 'revert')}>
+                            <RotateCcw className="w-4 h-4 mr-2" /> Reverter recebimento
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuSeparator />
