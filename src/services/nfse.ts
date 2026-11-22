@@ -43,11 +43,12 @@ export const getNfseEmitter = async (): Promise<NfseEmitter | null> => {
 }
 
 export const saveNfseEmitter = async (data: Partial<NfseEmitter>) => {
+  const user_id = pb.authStore.record?.id
   const existing = await getNfseEmitter()
   if (existing) {
-    return pb.collection('nfse_emitters').update<NfseEmitter>(existing.id, data)
+    return pb.collection('nfse_emitters').update<NfseEmitter>(existing.id, { ...data, user_id })
   }
-  return pb.collection('nfse_emitters').create<NfseEmitter>(data)
+  return pb.collection('nfse_emitters').create<NfseEmitter>({ ...data, user_id })
 }
 
 export const getNfseNotes = () =>
@@ -56,5 +57,7 @@ export const getNfseNotes = () =>
 export const getNfseNote = (id: string) => pb.collection('nfse_notes').getOne<NfseNote>(id)
 
 // Cria a nota SEM número: o hook do servidor atribui o sequencial real por usuário.
-export const createNfseNote = (data: Partial<NfseNote>) =>
-  pb.collection('nfse_notes').create<NfseNote>(data)
+export const createNfseNote = (data: Partial<NfseNote>) => {
+  const user_id = pb.authStore.record?.id
+  return pb.collection('nfse_notes').create<NfseNote>({ ...data, user_id })
+}
