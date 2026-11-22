@@ -306,6 +306,13 @@ export default function ContasReceber() {
                             </DropdownMenuItem>
                           </>
                         )}
+                        {/* Venda à vista gera título já Recebido — o usuário
+                            precisa poder emitir a NFS-e dele também. */}
+                        {conta.status === 'Recebido' && (
+                          <DropdownMenuItem onClick={() => handleEmitirNfse(conta)}>
+                            <ScrollText className="w-4 h-4 mr-2 text-[#024756]" /> Emitir NFS-e
+                          </DropdownMenuItem>
+                        )}
                         <DropdownMenuItem
                           onClick={() => setFormModal({ open: true, mode: 'edit', record: conta })}
                         >

@@ -25,7 +25,7 @@ import {
 } from '@/components/ui/dialog'
 import { NovaMovimentacaoModal } from '@/components/pdv/NovaMovimentacaoModal'
 import { useToast } from '@/hooks/use-toast'
-import useFinancialStore, { addMovement } from '@/stores/useFinancialStore'
+import { addMovement } from '@/stores/useFinancialStore'
 import { addNfce } from '@/stores/useNfceStore'
 import pb from '@/lib/pocketbase/client'
 import { getBankAccounts } from '@/services/financial'
@@ -48,6 +48,9 @@ export default function PDV() {
   const [products, setProducts] = useState<any[]>([])
   const [bankAccounts, setBankAccounts] = useState<any[]>([])
   const [bankAccountId, setBankAccountId] = useState<string>('')
+  // Categoria contábil REAL da receita (resolve do banco, nunca hard-coded):
+  // 1.01.01 Receitas de Mercadorias — alimenta DRE e relatórios.
+  const [salesCategoryId, setSalesCategoryId] = useState<string>('')
 
   const [cart, setCart] = useState<{ product: any; qty: number }[]>([])
   const [searchTerm, setSearchTerm] = useState('')
@@ -74,12 +77,29 @@ export default function PDV() {
       console.error(e)
     }
   }
+  // Categoria contábil real da receita (1.01.01 Receitas de Mercadorias) —
+  // resolve do banco, nunca hard-coded; alimenta DRE e relatórios.
+  const loadSalesCategory = async () => {
+    try {
+      const cats = await pb.collection('financial_categories').getList(1, 1, {
+        filter: "type='Receita' && name~'Receitas de Mercadorias'",
+      })
+      setSalesCategoryId(cats.items[0]?.id || '')
+    } catch (e) {
+      console.error(e)
+    }
+  }
 
   useEffect(() => {
     loadProducts()
     loadBankAccounts()
+    loadSalesCategory()
   }, [])
-  useRealtime('products', loadProducts)
+  // Recarrega produtos só em evento relevante (create/update/delete) — evita
+  // refetch a cada subscribe (no mount o PocketBase dispara um evento inicial).
+  useRealtime('products', (e) => {
+    if (e?.action) loadProducts()
+  })
 
   const filteredProducts = products.filter(
     (p) =>
@@ -240,14 +260,18 @@ export default function PDV() {
       // 4. Geração de cobrança real: título em accounts_receivable.
       //    À vista (Dinheiro/PIX/Cartão Débito): já Recebido — o hook do
       //    servidor (on_title_settlement) cria a bank_transaction na
-      //    receipt_date e o on_bank_transaction_balance atualiza o saldo.
-      //    Cartão Crédito: Pendente, vencimento em 30 dias.
+      //    receipt_date e o on_bank_transaction_balance atualiza o saldo da
+      //    conta escolhida. Cartão Crédito: Pendente, vencimento em 30 dias.
+      //    O título fica vinculado à venda (sale_id) e à categoria contábil
+      //    real (DRE/relatórios) — sem cliente (PDV sem cadastro).
       const cash = isCashMethod(paymentMethod)
       const dueDate = cash ? now : new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
       const dueStr = dueDate.toISOString().split('T')[0] + ' 12:00:00.000Z'
 
       await pb.collection('accounts_receivable').create({
         user_id,
+        sale_id: sale.id,
+        category_id: salesCategoryId || undefined,
         description: `Venda PDV - ${paymentMethod}`,
         amount: finalTotal,
         competence_date: dateTime,
