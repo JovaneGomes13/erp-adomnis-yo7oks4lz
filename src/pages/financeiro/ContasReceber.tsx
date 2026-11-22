@@ -54,6 +54,9 @@ import {
 import { useRealtime } from '@/hooks/use-realtime'
 import { useAuth } from '@/hooks/use-auth'
 import { ContaReceberFormSheet } from '@/components/financeiro/ContaReceberFormSheet'
+import { findNoteByReceivableId, getNfseEmitter, type NfseEmitter } from '@/services/nfse'
+import NfseForm, { type NfseFromReceivable } from '@/components/notas/NfseForm'
+import { Loader2, ScrollText } from 'lucide-react'
 
 export default function ContasReceber() {
   const { toast } = useToast()
@@ -68,6 +71,12 @@ export default function ContasReceber() {
     record?: any
   }>({ open: false, mode: 'create' })
   const [receiveModal, setReceiveModal] = useState<{ open: boolean; record?: any }>({ open: false })
+  // Fluxo venda de serviços -> cobrança -> NFS-e: emissão de nota VINCULADA a um
+  // título existente (sem criar segundo título).
+  const [nfseEmitter, setNfseEmitter] = useState<NfseEmitter | null>(null)
+  const [nfseFrom, setNfseFrom] = useState<NfseFromReceivable | null>(null)
+  const [nfseOpen, setNfseOpen] = useState(false)
+  const [nfseBlockMsg, setNfseBlockMsg] = useState('')
 
   const loadData = async () => {
     try {
@@ -103,6 +112,53 @@ export default function ContasReceber() {
       }
     } catch (e) {
       console.error(e)
+    }
+  }
+
+  // Ação "Emitir NFS-e" sobre um título Pendente: valida emissor configurado,
+  // valida bloqueio de segunda emissão e abre o form pré-preenchido.
+  const handleEmitirNfse = async (conta: any) => {
+    setNfseCheckBusy(true)
+    setNfseBlockMsg('')
+    try {
+      const emitterCfg = await getNfseEmitter()
+      if (!emitterCfg) {
+        toast({
+          title: 'Emissor não configurado',
+          description:
+            'Configure os dados do emissor em Notas > NFS-e > Configurações antes de emitir.',
+          variant: 'destructive',
+        })
+        return
+      }
+      setNfseEmitter(emitterCfg)
+
+      const existing = await findNoteByReceivableId(conta.id)
+      if (existing) {
+        setNfseBlockMsg(
+          `O título "${conta.description}" já possui a NFS-e nº ${existing.number} emitida (${existing.status === 'pronta_para_transmissao' ? 'pronta para transmissão' : existing.status}). Não é permitido emitir outra nota para o mesmo título.`,
+        )
+        return
+      }
+
+      setNfseFrom({
+        receivableId: conta.id,
+        description: conta.description,
+        amount: conta.amount,
+        competence: conta.competence_date,
+        dueDate: conta.due_date,
+        customerName: conta.expand?.customer_id?.name,
+        customerDoc: conta.expand?.customer_id?.document || conta.expand?.customer_id?.cpf_cnpj,
+      })
+      setNfseOpen(true)
+    } catch (err: any) {
+      toast({
+        title: 'Erro',
+        description: err?.message || 'Falha ao abrir a emissão.',
+        variant: 'destructive',
+      })
+    } finally {
+      setNfseCheckBusy(false)
     }
   }
 
@@ -229,6 +285,9 @@ export default function ContasReceber() {
                       <DropdownMenuContent align="end">
                         {conta.status === 'Pendente' && (
                           <>
+                            <DropdownMenuItem onClick={() => handleEmitirNfse(conta)}>
+                              <ScrollText className="w-4 h-4 mr-2 text-[#024756]" /> Emitir NFS-e
+                            </DropdownMenuItem>
                             <DropdownMenuItem
                               onClick={() =>
                                 toast({
@@ -296,6 +355,42 @@ export default function ContasReceber() {
         }}
         toast={toast}
       />
+
+      {/* Emissão de NFS-e vinculada ao título (fluxo venda -> cobrança -> NFS-e) */}
+      <Dialog open={nfseOpen} onOpenChange={setNfseOpen}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>Emitir NFS-e para o título</DialogTitle>
+          </DialogHeader>
+          {nfseEmitter && nfseFrom && (
+            <div className="max-h-[70vh] overflow-y-auto pr-2">
+              <NfseForm
+                emitter={nfseEmitter}
+                fromReceivable={nfseFrom}
+                onEmitted={() => {
+                  setNfseOpen(false)
+                  loadData()
+                }}
+              />
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Bloqueio: título que já tem nota vinculada */}
+      <Dialog open={!!nfseBlockMsg} onOpenChange={(o) => !o && setNfseBlockMsg('')}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>NFS-e já emitida para este título</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">{nfseBlockMsg}</p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setNfseBlockMsg('')}>
+              Fechar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={receiveModal.open} onOpenChange={(o) => !o && setReceiveModal({ open: false })}>
         <DialogContent>

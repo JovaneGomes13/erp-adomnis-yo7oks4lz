@@ -52,12 +52,29 @@ export const saveNfseEmitter = async (data: Partial<NfseEmitter>) => {
 }
 
 export const getNfseNotes = () =>
-  pb.collection('nfse_notes').getFullList<NfseNote>({ sort: '-created' })
+  pb.collection('nfse_notes').getFullList<NfseNote>({ sort: '-created', expand: 'receivable_id' })
+
+// Verifica se um título de Contas a Receber já tem NFS-e emitida/vinculada —
+// usado para bloquear a segunda emissão sobre o mesmo título.
+export const findNoteByReceivableId = async (receivableId: string) => {
+  const rows = await pb.collection('nfse_notes').getList(1, 1, {
+    filter: `receivable_id = "${receivableId}"`,
+  })
+  return rows.items[0] ?? null
+}
 
 export const getNfseNote = (id: string) => pb.collection('nfse_notes').getOne<NfseNote>(id)
 
 // Cria a nota SEM número: o hook do servidor atribui o sequencial real por usuário.
+// Quando data.receivable_id vem preenchido (emissão a partir de um título já
+// existente de Contas a Receber), o hook do servidor NÃO cria novo título — a
+// nota apenas referencia o existente.
 export const createNfseNote = (data: Partial<NfseNote>) => {
   const user_id = pb.authStore.record?.id
   return pb.collection('nfse_notes').create<NfseNote>({ ...data, user_id })
 }
+
+// Exclui a nota; o hook on_nfse_note_delete.js exclui também o título em
+// Contas a Receber vinculado (e, se ele já tiver sido recebido, a movimentação
+// bancária é removida e o saldo estornado pelos hooks financeiros existentes).
+export const deleteNfseNote = (id: string) => pb.collection('nfse_notes').delete(id)

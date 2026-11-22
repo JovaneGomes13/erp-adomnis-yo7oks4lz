@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { FileText, Loader2, Printer, RotateCcw, Settings2, X } from 'lucide-react'
+import { FileText, Loader2, Printer, RotateCcw, Settings2, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -14,8 +14,15 @@ import {
 } from '@/components/ui/table'
 import { useToast } from '@/hooks/use-toast'
 import { LC116_SERVICES } from '@/lib/lc116'
-import { getNfseEmitter, getNfseNotes, type NfseEmitter, type NfseNote } from '@/services/nfse'
+import {
+  deleteNfseNote,
+  getNfseEmitter,
+  getNfseNotes,
+  type NfseEmitter,
+  type NfseNote,
+} from '@/services/nfse'
 import NfseEmissorConfig from '@/components/notas/NfseEmissorConfig'
+import NfseDeleteDialog from '@/components/notas/NfseDeleteDialog'
 import NfseForm from '@/components/notas/NfseForm'
 
 const STATUS_LABEL: Record<string, { label: string; cls: string }> = {
@@ -38,6 +45,8 @@ export default function EmitirNFSe() {
   const [notes, setNotes] = useState<NfseNote[]>([])
   const [loading, setLoading] = useState(true)
   const [viewing, setViewing] = useState<NfseNote | null>(null)
+  const [deleting, setDeleting] = useState<NfseNote | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
 
   const reload = () => {
     setLoading(true)
@@ -61,6 +70,34 @@ export default function EmitirNFSe() {
   const serviceLabel = (code: string) => {
     const s = LC116_SERVICES.find((x) => x.code === code)
     return s ? `${s.code} — ${s.description}` : code
+  }
+
+  // Exclusão da nota: o hook on_nfse_note_delete.js no backend exclui também o
+  // título em Contas a Receber vinculado (e estorna saldo, se recebido) — aqui
+  // só chamamos o delete do registro.
+  const handleDelete = async () => {
+    if (!deleting) return
+    setDeleteBusy(true)
+    try {
+      await deleteNfseNote(deleting.id)
+      toast({
+        title: 'NFS-e excluída',
+        description: deleting.receivable_id
+          ? 'Nota e título de Contas a Receber removidos; saldo estornado quando aplicável.'
+          : 'Nota removida do histórico.',
+        className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+      })
+      setDeleting(null)
+      reload()
+    } catch (err: any) {
+      toast({
+        title: 'Erro ao excluir',
+        description: err?.message || 'Falha ao excluir a nota.',
+        variant: 'destructive',
+      })
+    } finally {
+      setDeleteBusy(false)
+    }
   }
 
   return (
@@ -146,6 +183,7 @@ export default function EmitirNFSe() {
                     <TableHead>Serviço</TableHead>
                     <TableHead className="text-right">Bruto</TableHead>
                     <TableHead className="text-right">Líquido</TableHead>
+                    <TableHead>Título vinculado</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead />
                   </TableRow>
@@ -163,6 +201,9 @@ export default function EmitirNFSe() {
                         </TableCell>
                         <TableCell className="text-right">{brl(n.gross_value)}</TableCell>
                         <TableCell className="text-right">{brl(n.net_value)}</TableCell>
+                        <TableCell className="max-w-[180px] truncate text-xs text-muted-foreground">
+                          {n.expand?.receivable_id?.description ?? '—'}
+                        </TableCell>
                         <TableCell>
                           <span
                             className={`rounded-full px-2 py-0.5 text-xs font-medium ${st.cls}`}
@@ -171,9 +212,19 @@ export default function EmitirNFSe() {
                           </span>
                         </TableCell>
                         <TableCell>
-                          <Button variant="ghost" size="sm" onClick={() => setViewing(n)}>
-                            <Printer className="h-4 w-4" />
-                          </Button>
+                          <div className="flex items-center gap-1">
+                            <Button variant="ghost" size="sm" onClick={() => setViewing(n)}>
+                              <Printer className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-rose-600 hover:text-rose-700"
+                              onClick={() => setDeleting(n)}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     )
@@ -266,6 +317,14 @@ export default function EmitirNFSe() {
           <RotateCcw className="h-3 w-3" /> Clique no ícone de impressão para visualizar a nota.
         </p>
       )}
+
+      <NfseDeleteDialog
+        note={deleting}
+        open={!!deleting}
+        onOpenChange={(o) => !o && setDeleting(null)}
+        onConfirm={handleDelete}
+        busy={deleteBusy}
+      />
     </div>
   )
 }

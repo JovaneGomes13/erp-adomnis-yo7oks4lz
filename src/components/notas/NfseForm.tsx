@@ -98,26 +98,52 @@ const EMPTY_TOMADOR: Tomador = {
 
 const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 
+// Pré-preenchimento a partir de um título de Contas a Receber existente (fluxo
+// venda de serviços -> cobrança -> NFS-e): a nota fica VINCULADA ao título
+// (receivable_id) e o hook do servidor NÃO cria um segundo título.
+export type NfseFromReceivable = {
+  receivableId: string
+  description: string
+  amount: number
+  competence?: string
+  dueDate?: string
+  customerName?: string
+  customerDoc?: string
+}
+
 export default function NfseForm({
   emitter,
   onEmitted,
+  fromReceivable,
 }: {
   emitter: NfseEmitter
   onEmitted?: () => void
+  fromReceivable?: NfseFromReceivable | null
 }) {
   const { toast } = useToast()
   const [step, setStep] = useState(1)
-  const [tomador, setTomador] = useState<Tomador>(EMPTY_TOMADOR)
-  const [servico, setServico] = useState<Servico>({
+  const [tomador, setTomador] = useState<Tomador>(() => {
+    if (!fromReceivable) return EMPTY_TOMADOR
+    const doc = fromReceivable.customerDoc || ''
+    return {
+      ...EMPTY_TOMADOR,
+      nome: fromReceivable.customerName || '',
+      docTipo: doc.length === 11 ? 'cpf' : 'cnpj',
+      doc,
+    }
+  })
+  const [servico, setServico] = useState<Servico>(() => ({
     code: '',
-    descricao: '',
-    valor: 0,
-    competencia: new Date().toISOString().slice(0, 10),
+    descricao: fromReceivable?.description || '',
+    valor: fromReceivable?.amount || 0,
+    competencia: (fromReceivable?.competence || fromReceivable?.dueDate || new Date())
+      .toISOString()
+      .slice(0, 10),
     aliquotaIss: emitter?.iss_rate ?? 2,
     issRetido: false,
     exigibilidade: '1',
     naturezaOperacao: '1',
-  })
+  }))
   const [ibscbs, setIbsCbs] = useState<IbsCbs>({
     indicador: 'none',
     cbsAliquota: 0,
@@ -227,11 +253,16 @@ export default function NfseForm({
         competence_date: servico.competencia,
         gross_value: totals.bruto,
         net_value: totals.liquido,
+        // Vínculo com o título existente: com receivable_id preenchido o hook
+        // on_nfse_note_create.js NÃO cria novo Contas a Receber.
+        ...(fromReceivable ? { receivable_id: fromReceivable.receivableId } : {}),
       })
 
       toast({
         title: 'NFS-e emitida',
-        description: 'Nota gravada com status pronta para transmissão e Contas a Receber criado.',
+        description: fromReceivable
+          ? 'Nota gravada e vinculada ao título de Contas a Receber existente.'
+          : 'Nota gravada com status pronta para transmissão e Contas a Receber criado.',
         className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
       })
       setStep(1)
@@ -254,6 +285,18 @@ export default function NfseForm({
 
   return (
     <div className="space-y-6">
+      {fromReceivable && (
+        <div className="rounded-lg border border-[#024756]/20 bg-[#024756]/5 px-4 py-3 text-sm">
+          <p className="font-medium text-[#024756]">
+            Emitindo NFS-e para o título: {fromReceivable.description}
+          </p>
+          <p className="text-muted-foreground">
+            Valor do título: {brl(fromReceivable.amount)} — a nota será vinculada a este título e
+            nenhum segundo Contas a Receber será criado.
+          </p>
+        </div>
+      )}
+
       {/* PASSO 1 — TOMADOR */}
       <Card className="border-[#e6e6e6]">
         <CardHeader>

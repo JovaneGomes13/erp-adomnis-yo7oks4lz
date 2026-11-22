@@ -15,6 +15,17 @@
 // do e.next(), para o número já ir na primeira gravação (descrição do título e
 // listagem). O frontend nunca gera número.
 //
+// NUMERAÇÃO À PROVA DE EXCLUSÃO: o próximo número parte de
+// nfse_emitters.last_note_number (campo 0038_add_nfse_last_note_number.js) e só
+// cai para "maior número existente + 1" quando a memória estiver vazia — assim,
+// excluir a nota de número maior NÃO reutiliza o número.
+//
+// VÍNCULO COM TÍTULO EXISTENTE (fluxo venda de serviços -> cobrança -> NFS-e):
+// se o create já vem com receivable_id preenchido (nota emitida a partir de um
+// título de Contas a Receber), a nota apenas REFERENCIA o título — nenhum
+// segundo título é criado. O frontend é quem valida o bloqueio de segunda
+// emissão (o título já tem nota); aqui a guarda continua valendo.
+//
 // Campo json (tomador_data): record.get() devolve os bytes crus, NÃO o objeto —
 // ler sempre com JSON.parse(record.getString(...)) (convenção do projeto).
 //
@@ -43,15 +54,32 @@ onRecordCreateRequest((e) => {
   // na primeira gravação da nota (a descrição do título depende dele).
   if (!note.get('number')) {
     try {
-      const last = $app.findRecordsByFilter(
-        'nfse_notes',
-        "user_id = '" + note.get('user_id') + "' && number > 0",
-        '-number',
-        1,
-        0,
-      )
-      const nextNumber = last.length > 0 ? Number(last[0].get('number') || 0) + 1 : 1
+      let nextNumber = 0
+      try {
+        // Fonte primária: memória persistente do emissor (sobrevive à exclusão
+        // de notas — excluir a nota de número maior não reutiliza número).
+        const emitter = $app.findFirstRecordByData('nfse_emitters', 'user_id', note.get('user_id'))
+        nextNumber = Number(emitter.get('last_note_number') || 0) + 1
+      } catch (_) {
+        // Sem emissor cadastrado: cai para o fallback antigo (maior número
+        // existente + 1).
+        const last = $app.findRecordsByFilter(
+          'nfse_notes',
+          "user_id = '" + note.get('user_id') + "' && number > 0",
+          '-number',
+          1,
+          0,
+        )
+        nextNumber = last.length > 0 ? Number(last[0].get('number') || 0) + 1 : 1
+      }
       note.set('number', nextNumber)
+      try {
+        const emitter = $app.findFirstRecordByData('nfse_emitters', 'user_id', note.get('user_id'))
+        emitter.set('last_note_number', nextNumber)
+        $app.save(emitter)
+      } catch (_) {
+        // Sem emissor: nada a persistir — a próxima nota recalcula pelo fallback.
+      }
     } catch (err) {
       console.log('Error assigning sequential NFS-e number:', err)
     }
