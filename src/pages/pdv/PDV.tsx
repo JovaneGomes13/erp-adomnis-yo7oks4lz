@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import {
   ShoppingCart,
   Search,
@@ -25,28 +25,68 @@ import {
 } from '@/components/ui/dialog'
 import { NovaMovimentacaoModal } from '@/components/pdv/NovaMovimentacaoModal'
 import { useToast } from '@/hooks/use-toast'
-import useInventoryStore, { registerSaleInInventory, Product } from '@/stores/useInventoryStore'
-import useFinancialStore, { addMovement, addReceivable } from '@/stores/useFinancialStore'
+import useFinancialStore, { addMovement } from '@/stores/useFinancialStore'
 import { addNfce } from '@/stores/useNfceStore'
-import { formatDate } from '@/stores/main'
+import pb from '@/lib/pocketbase/client'
+import { getBankAccounts } from '@/services/financial'
+import { useRealtime } from '@/hooks/use-realtime'
+import { useAuth } from '@/hooks/use-auth'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Label } from '@/components/ui/label'
 
 export default function PDV() {
-  const { products } = useInventoryStore()
   const { toast } = useToast()
+  const { user } = useAuth()
 
-  const [cart, setCart] = useState<{ product: Product; qty: number }[]>([])
+  // Produtos REAIS do banco (coleção products) — mesma fonte do Estoque.
+  const [products, setProducts] = useState<any[]>([])
+  const [bankAccounts, setBankAccounts] = useState<any[]>([])
+  const [bankAccountId, setBankAccountId] = useState<string>('')
+
+  const [cart, setCart] = useState<{ product: any; qty: number }[]>([])
   const [searchTerm, setSearchTerm] = useState('')
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
+  const [selectedProduct, setSelectedProduct] = useState<any | null>(null)
   const [showPayment, setShowPayment] = useState(false)
   const [paymentMethod, setPaymentMethod] = useState('Dinheiro')
   const [isProcessing, setIsProcessing] = useState(false)
 
+  const loadProducts = async () => {
+    try {
+      const data = await pb.collection('products').getFullList({ sort: '-created' })
+      setProducts(data)
+    } catch (e) {
+      console.error(e)
+    }
+  }
+  const loadBankAccounts = async () => {
+    try {
+      const accs = await getBankAccounts()
+      setBankAccounts(accs)
+      const caixa = accs.find((a: any) => a.name?.toLowerCase().includes('caixa'))
+      setBankAccountId((prev) => prev || caixa?.id || accs[0]?.id || '')
+    } catch (e) {
+      console.error(e)
+    }
+  }
+
+  useEffect(() => {
+    loadProducts()
+    loadBankAccounts()
+  }, [])
+  useRealtime('products', loadProducts)
+
   const filteredProducts = products.filter(
     (p) =>
-      p.currentStock > 0 &&
-      (p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        p.ean.includes(searchTerm) ||
-        p.sku.toLowerCase().includes(searchTerm.toLowerCase())),
+      (p.stock || 0) > 0 &&
+      (p.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (p.ean || '').includes(searchTerm) ||
+        (p.sku || '').toLowerCase().includes(searchTerm.toLowerCase())),
   )
 
   const handleSearchKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -63,8 +103,8 @@ export default function PDV() {
     }
   }
 
-  const addToCart = (product: Product) => {
-    if (product.currentStock <= 0) {
+  const addToCart = (product: any) => {
+    if ((product.stock || 0) <= 0) {
       toast({
         title: 'Estoque Esgotado',
         description: 'Não há saldo para vender este item.',
@@ -104,7 +144,7 @@ export default function PDV() {
 
   // Reactive Cart Calculation Engine
   const total = cart.reduce(
-    (acc, item) => acc + (Number(item.qty) || 0) * (Number(item.product.sellPrice) || 0),
+    (acc, item) => acc + (Number(item.qty) || 0) * (Number(item.product.price) || 0),
     0,
   )
 
@@ -117,10 +157,12 @@ export default function PDV() {
     })
   }
 
+  const isCashMethod = (m: string) => m === 'Dinheiro' || m === 'PIX' || m === 'Cartão Débito'
+
   const handleFinalize = async () => {
     if (isProcessing) return
 
-    // 1. Transaction Validation Safety Lock
+    // 1. Validações da transação
     if (!cart || cart.length === 0) {
       toast({
         title: 'Operação Bloqueada',
@@ -149,150 +191,99 @@ export default function PDV() {
       return
     }
 
+    if (isCashMethod(paymentMethod) && !bankAccountId) {
+      toast({
+        title: 'Operação Bloqueada',
+        description: 'Selecione a conta bancária/caixa de destino da entrada.',
+        variant: 'destructive',
+      })
+      return
+    }
+
     setIsProcessing(true)
 
-    // Preserve states for explicit rollback on exception
-    const prevInventoryState = useInventoryStore.getState()
-    const prevFinancialState = useFinancialStore.getState()
-
     try {
-      // Simulate network request or processing delay for realism and idempotency verification
-      await new Promise((resolve) => setTimeout(resolve, 800))
+      const user_id = user?.id
+      const now = new Date()
+      const dateStr = now.toISOString().split('T')[0]
+      const dateTime = dateStr + ' 12:00:00.000Z'
 
-      // 2. Payload Validation & Formatting
-      const sessionId =
-        typeof crypto !== 'undefined' && crypto.randomUUID
-          ? crypto.randomUUID()
-          : `sess_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`
-
-      const timestamp = new Date().toISOString()
-
-      // Validate Items format to prevent data corruption
-      const validItems = cart.map((i) => {
-        if (!i.product || !i.product.id) throw new Error('Produto inválido detectado no carrinho.')
-        const qty = Number(i.qty)
-        const price = Number(i.product.sellPrice)
-
-        if (isNaN(qty) || qty <= 0)
-          throw new Error(`Quantidade inválida para o produto: ${i.product.name}`)
-        if (isNaN(price) || price < 0)
-          throw new Error(`Preço inválido para o produto: ${i.product.name}`)
-
-        return {
-          productId: i.product.id,
-          name: i.product.name,
-          qty,
-          unitPrice: price,
-          subtotal: Number((qty * price).toFixed(2)),
-          document: `Venda PDV - ${paymentMethod}`,
-        }
-      })
-
-      const payload = {
-        transactionId: sessionId,
+      // 2. Persiste a venda (coleção sales) — fonte real para relatórios.
+      const sale = await pb.collection('sales').create({
+        user_id,
         total: finalTotal,
-        method: paymentMethod,
-        date: timestamp,
-        items: validItems,
-      }
-
-      // 3. Atomic Financial and Inventory Integration
-      // Executed synchronously to ensure transactional integrity in the local state
-
-      // A. Inventory Deductions
-      const itemsForKardex = payload.items.map((i) => ({
-        productId: i.productId,
-        qty: i.qty,
-        document: i.document,
-      }))
-      registerSaleInInventory(itemsForKardex)
-
-      // B. Cash Flow / DRE Records
-      const dateObj = new Date(payload.date)
-      const dateStr = dateObj.toISOString().split('T')[0]
-      const dateTimeStr = formatDate(dateObj)
-
-      addMovement({
-        id: `pdv_${payload.transactionId}`,
-        date: dateTimeStr,
-        desc: `Venda PDV - ${payload.method}`,
-        accountName: 'Vendas de Produtos',
-        accountId: '1.1',
-        method: payload.method,
-        val: payload.total,
-        type: 'in',
-        status: 'Confirmado',
+        payment_method: paymentMethod,
+        status: 'Concluída',
+        seller_id: undefined,
       })
 
-      // C. Accounts Receivable Records
-      if (
-        payload.method === 'Dinheiro' ||
-        payload.method === 'PIX' ||
-        payload.method === 'Cartão Débito'
-      ) {
-        addReceivable({
-          id: `rec_${payload.transactionId}`,
-          description: `Venda PDV - ${payload.method}`,
-          value: payload.total,
-          dueDate: dateStr,
-          receiptDate: dateStr,
-          accountId: '1.1',
-          accountName: 'Vendas de Produtos',
-          status: 'Recebido',
-          clienteName: 'Consumidor Final',
-          vendedor: 'Terminal PDV',
-        })
-      } else {
-        const daysToAdd = 30 // Cartão Crédito assumption
-        const dueDateObj = new Date(dateObj.getTime() + daysToAdd * 24 * 60 * 60 * 1000)
-        const dueDateStr = dueDateObj.toISOString().split('T')[0]
-
-        addReceivable({
-          id: `rec_${payload.transactionId}`,
-          description: `Venda PDV - ${payload.method}`,
-          value: payload.total,
-          dueDate: dueDateStr,
-          accountId: '1.1',
-          accountName: 'Vendas de Produtos',
-          status: 'Pendente',
-          clienteName: 'Consumidor Final',
-          vendedor: 'Terminal PDV',
+      // 3. Itens da venda: o hook on_sale_item_stock no servidor valida e
+      // desconta o estoque (products.stock) — o frontend nunca mexe no saldo.
+      for (const item of cart) {
+        if (!item.product?.id) throw new Error('Produto inválido detectado no carrinho.')
+        const qty = Number(item.qty)
+        const price = Number(item.product.price)
+        if (isNaN(qty) || qty <= 0)
+          throw new Error(`Quantidade inválida para o produto: ${item.product.name}`)
+        if (isNaN(price) || price < 0)
+          throw new Error(`Preço inválido para o produto: ${item.product.name}`)
+        await pb.collection('sale_items').create({
+          user_id,
+          sale_id: sale.id,
+          product_id: item.product.id,
+          quantity: qty,
+          unit_price: price,
+          total_price: Number((qty * price).toFixed(2)),
         })
       }
 
-      // D. Fiscal NFC-e Queue Registration
+      // 4. Geração de cobrança real: título em accounts_receivable.
+      //    À vista (Dinheiro/PIX/Cartão Débito): já Recebido — o hook do
+      //    servidor (on_title_settlement) cria a bank_transaction na
+      //    receipt_date e o on_bank_transaction_balance atualiza o saldo.
+      //    Cartão Crédito: Pendente, vencimento em 30 dias.
+      const cash = isCashMethod(paymentMethod)
+      const dueDate = cash ? now : new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
+      const dueStr = dueDate.toISOString().split('T')[0] + ' 12:00:00.000Z'
+
+      await pb.collection('accounts_receivable').create({
+        user_id,
+        description: `Venda PDV - ${paymentMethod}`,
+        amount: finalTotal,
+        competence_date: dateTime,
+        due_date: dueStr,
+        status: cash ? 'Recebido' : 'Pendente',
+        bank_account_id: cash ? bankAccountId : undefined,
+        ...(cash ? { receipt_date: dateTime } : {}),
+      })
+
+      // 5. Fila NFC-e local (visual) — não é mais a única referência da venda.
       addNfce({
-        id: `nfce_${payload.transactionId}`,
-        saleId: payload.transactionId,
-        date: dateTimeStr,
+        id: `nfce_${sale.id}`,
+        saleId: sale.id,
+        date: dateTime,
         cliente: 'Consumidor Final',
-        valor: payload.total,
+        valor: finalTotal,
         status: 'Pendente',
       })
 
-      // 4. Success Feedback
       toast({
         title: 'Venda realizada com sucesso!',
-        description: `NFC-e encaminhada para a fila de emissão.`,
+        description: cash
+          ? 'Cobrança gerada em Contas a Receber (recebida) e saldo atualizado. NFC-e na fila.'
+          : 'Cobrança gerada em Contas a Receber (pendente, 30 dias). NFC-e na fila.',
         className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
       })
 
-      // 5. Automated Workflow Cleanup
       setShowPayment(false)
       setCart([])
       setPaymentMethod('Dinheiro')
       setSearchTerm('')
     } catch (error: any) {
       console.error('Erro na transação:', error)
-
-      // 6. Error Handling & Rollback Recovery
-      // Revert the entire local state to previous to maintain Atomicity
-      useInventoryStore.setState(() => prevInventoryState)
-      useFinancialStore.setState(() => prevFinancialState)
-
       toast({
         title: 'Erro inesperado',
-        description: error.message || 'Falha ao finalizar a venda. Transação abortada.',
+        description: error?.message || 'Falha ao finalizar a venda. Transação abortada.',
         variant: 'destructive',
       })
     } finally {
@@ -345,7 +336,7 @@ export default function PDV() {
                     <span className="font-medium text-xs mb-1 line-clamp-2">{prod.name}</span>
                     <span className="text-[#024756] font-bold text-sm">
                       R${' '}
-                      {(Number(prod.sellPrice) || 0).toLocaleString('pt-BR', {
+                      {(Number(prod.price) || 0).toLocaleString('pt-BR', {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })}
@@ -390,7 +381,7 @@ export default function PDV() {
                         </p>
                         <p className="text-xs text-muted-foreground mt-0.5">
                           R${' '}
-                          {(Number(item.product.sellPrice) || 0).toLocaleString('pt-BR', {
+                          {(Number(item.product.price) || 0).toLocaleString('pt-BR', {
                             minimumFractionDigits: 2,
                             maximumFractionDigits: 2,
                           })}{' '}
@@ -470,13 +461,13 @@ export default function PDV() {
                 <h3 className="font-bold text-xl text-foreground">{selectedProduct.name}</h3>
                 <p className="text-3xl text-[#024756] font-black mt-2">
                   R${' '}
-                  {(Number(selectedProduct.sellPrice) || 0).toLocaleString('pt-BR', {
+                  {(Number(selectedProduct.price) || 0).toLocaleString('pt-BR', {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}
                 </p>
                 <p className="text-sm font-medium text-muted-foreground mt-3 bg-muted/50 px-3 py-1 rounded-full inline-block">
-                  Estoque: {selectedProduct.currentStock} {selectedProduct.unit}
+                  Estoque: {selectedProduct.stock} {selectedProduct.unit_of_measure || 'UN'}
                 </p>
               </div>
             </div>
@@ -522,6 +513,28 @@ export default function PDV() {
                 })}
               </span>
             </div>
+
+            {isCashMethod(paymentMethod) && (
+              <div className="space-y-2 mt-4">
+                <Label className="text-sm font-medium">Conta de destino da entrada *</Label>
+                <Select value={bankAccountId} onValueChange={setBankAccountId}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Selecione a conta bancária/caixa..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {bankAccounts.map((a: any) => (
+                      <SelectItem key={a.id} value={a.id}>
+                        {a.name} (R$ {(a.current_balance || 0).toLocaleString('pt-BR')})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  A entrada é lançada via servidor nesta conta e o saldo é atualizado
+                  automaticamente.
+                </p>
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-3">
               {['Dinheiro', 'PIX', 'Cartão Crédito', 'Cartão Débito'].map((method) => (
