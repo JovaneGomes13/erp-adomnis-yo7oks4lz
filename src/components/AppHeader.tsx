@@ -16,33 +16,105 @@ import {
   BreadcrumbItem,
   BreadcrumbList,
   BreadcrumbPage,
+  BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb'
 
-const routeNames: Record<string, string> = {
-  '/': 'Dashboard',
-  '/financeiro/pagar': 'Contas a Pagar',
-  '/financeiro/receber': 'Contas a Receber',
-  '/financeiro/fluxo': 'Fluxo de Caixa',
-  '/financeiro/dre': 'DRE',
-  '/notas/nfe': 'Emitir NFe',
-  '/notas/nfse': 'Emitir NFSe',
-  '/notas/historico': 'Histórico de Notas',
-  '/cadastros/clientes': 'Clientes',
-  '/cadastros/produtos': 'Produtos',
-  '/pdv': 'Frente de Caixa (PDV)',
-  '/pdv/movimentacao': 'Movimentação de Caixa',
-  '/pdv/vendas-vendedor': 'Vendas por Vendedor',
-  '/pdv/notas-fiscais': 'Notas Fiscais (PDV)',
-  '/servicos/vendas': 'Vendas de serviços',
-  '/servicos/orcamentos': 'Orçamentos',
-  '/servicos/contratos': 'Contratos',
-  '/servicos/ordens-de-servico': 'Ordens de serviço',
-  '/servicos/consulta-serasa': 'Consulta Serasa',
+// Hierarquia de navegação do menu lateral (grupo → página) para o breadcrumb.
+const routeGroups: { prefix: string; group: string; names: Record<string, string> }[] = [
+  {
+    prefix: '/pdv',
+    group: 'Frente de Caixa',
+    names: {
+      '/pdv': 'Terminal PDV',
+      '/pdv/movimentacao': 'Movimentação de Caixa',
+      '/pdv/vendas-vendedor': 'Vendas por Vendedor',
+      '/pdv/vendedores': 'Vendedores',
+      '/pdv/notas-fiscais': 'Notas Fiscais (PDV/NFC-e)',
+    },
+  },
+  {
+    prefix: '/servicos',
+    group: 'Serviços',
+    names: {
+      '/servicos/vendas': 'Vendas de serviços',
+      '/servicos/orcamentos': 'Orçamentos',
+      '/servicos/contratos': 'Contratos',
+      '/servicos/ordens-de-servico': 'Ordens de serviço',
+      '/servicos/consulta-serasa': 'Consulta Serasa',
+    },
+  },
+  {
+    prefix: '/financeiro',
+    group: 'Financeiro',
+    names: {
+      '/financeiro/pagar': 'Contas a Pagar',
+      '/financeiro/receber': 'Contas a Receber',
+      '/financeiro/fluxo': 'Fluxo de Caixa',
+      '/financeiro/dre': 'DRE',
+      '/financeiro/contas': 'Contas Financeiras',
+      '/financeiro/conciliacao': 'Conciliação Bancária',
+      '/financeiro/extrato': 'Extrato de movimentações',
+      '/financeiro/comissoes': 'Comissões',
+      '/financeiro/categorias': 'Plano de Contas',
+    },
+  },
+  {
+    prefix: '/notas',
+    group: 'Fiscal',
+    names: {
+      '/notas/nfe': 'Emitir NFe',
+      '/notas/nfse': 'Emissor NFS-e',
+      '/notas/historico': 'Histórico de Notas',
+      '/notas/configuracoes': 'Configurações Fiscais',
+    },
+  },
+  {
+    prefix: '/cadastros',
+    group: 'Cadastros',
+    names: {
+      '/cadastros/clientes': 'Clientes',
+      '/cadastros/produtos': 'Cadastro de produtos',
+      '/cadastros/fornecedores': 'Fornecedores',
+    },
+  },
+  {
+    prefix: '/relatorios',
+    group: 'Relatórios',
+    names: {
+      '/relatorios/curva-abc': 'Curva ABC',
+    },
+  },
+  {
+    prefix: '/compras',
+    group: 'Compras',
+    names: {
+      '/compras/importar-xml': 'Importar XML',
+    },
+  },
+  {
+    prefix: '/estoque',
+    group: 'Estoque',
+    names: {
+      '/estoque': 'Estoque e Kardex',
+    },
+  },
+]
+
+function resolveRoute(pathname: string): { group: string; name: string } | null {
+  if (pathname === '/') return null
+  for (const rg of routeGroups) {
+    const name = rg.names[pathname]
+    if (name) return { group: rg.group, name }
+  }
+  return null
 }
 
 export function AppHeader() {
   const location = useLocation()
-  const currentPathName = routeNames[location.pathname] || 'Página'
+  const resolved = resolveRoute(location.pathname)
+
+  const pageTitle = resolved?.name ?? (location.pathname === '/' ? 'Dashboard' : 'Página')
+  const groupName = resolved?.group
 
   return (
     <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-4 border-b border-[#e6e6e6] bg-background px-4 shadow-sm md:px-6">
@@ -51,9 +123,15 @@ export function AppHeader() {
       <div className="flex flex-1 items-center gap-4 md:gap-8">
         <Breadcrumb className="hidden md:flex">
           <BreadcrumbList>
+            {groupName && (
+              <>
+                <BreadcrumbItem>{groupName}</BreadcrumbItem>
+                <BreadcrumbSeparator />
+              </>
+            )}
             <BreadcrumbItem>
               <BreadcrumbPage className="font-semibold text-lg text-[#024756]">
-                {currentPathName}
+                {pageTitle}
               </BreadcrumbPage>
             </BreadcrumbItem>
           </BreadcrumbList>

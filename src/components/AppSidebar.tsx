@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
   Wallet,
@@ -26,9 +26,9 @@ import {
   Box,
   Package,
   ReceiptText,
-  Settings,
   FolderTree,
   UserCheck,
+  Terminal,
   type LucideIcon,
 } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -50,14 +50,41 @@ type NavItem = {
   icon: LucideIcon
 }
 
+type NavGroup = {
+  title: string
+  items: NavItem[]
+  defaultOpen?: boolean
+}
+
+const dashboardItem: NavItem = { label: 'Dashboard', to: '/', icon: LayoutDashboard }
+
+const frenteDeCaixaItems: NavItem[] = [
+  { label: 'Terminal PDV', to: '/pdv', icon: Terminal },
+  { label: 'Notas fiscais (PDV/NFC-e)', to: '/pdv/notas-fiscais', icon: ReceiptText },
+  { label: 'Movimentação de caixa', to: '/pdv/movimentacao', icon: ArrowLeftRight },
+  { label: 'Vendas por vendedor', to: '/pdv/vendas-vendedor', icon: UserCheck },
+  { label: 'Vendedores', to: '/pdv/vendedores', icon: Users },
+]
+
+const produtosItems: NavItem[] = [
+  { label: 'Cadastro de produtos', to: '/cadastros/produtos', icon: Box },
+  { label: 'Importar XML (produtos)', to: '/compras/importar-xml', icon: ShoppingCart },
+]
+
 const servicosItems: NavItem[] = [
-  { label: 'Orçamentos', to: '/servicos/orcamentos', icon: FileText },
   { label: 'Vendas de serviços', to: '/servicos/vendas', icon: Store },
+  { label: 'Parcelas a receber', to: '/financeiro/receber', icon: ArrowUpToLine },
+  { label: 'Notas fiscais de serviço (NFS-e)', to: '/notas/nfse', icon: Receipt },
+  { label: 'Clientes', to: '/cadastros/clientes', icon: Users },
+  { label: 'Orçamentos', to: '/servicos/orcamentos', icon: FileText },
   { label: 'Contratos', to: '/servicos/contratos', icon: FileSignature },
   { label: 'Ordens de serviço', to: '/servicos/ordens-de-servico', icon: ClipboardList },
-  { label: 'Parcelas a receber', to: '/financeiro/receber', icon: ArrowUpToLine },
-  { label: 'Notas fiscais de serviço', to: '/notas/nfse', icon: Receipt },
   { label: 'Consulta Serasa', to: '/servicos/consulta-serasa', icon: Search },
+]
+
+const comprasItems: NavItem[] = [
+  { label: 'Importar XML de compras', to: '/compras/importar-xml', icon: ShoppingCart },
+  { label: 'Fornecedores', to: '/cadastros/fornecedores', icon: Truck },
 ]
 
 const financeiroItems: NavItem[] = [
@@ -67,48 +94,60 @@ const financeiroItems: NavItem[] = [
   { label: 'Conciliação Bancária', to: '/financeiro/conciliacao', icon: ArrowLeftRight },
   { label: 'Extrato de movimentações', to: '/financeiro/extrato', icon: FileText },
   { label: 'Fluxo de Caixa', to: '/financeiro/fluxo', icon: LineChart },
+  { label: 'Comissões', to: '/financeiro/comissoes', icon: Percent },
+  { label: 'Plano de Contas', to: '/financeiro/categorias', icon: FolderTree },
+]
+
+const estoqueItems: NavItem[] = [{ label: 'Estoque e Kardex', to: '/estoque', icon: Package }]
+
+const fiscalItems: NavItem[] = [
+  { label: 'Emitir NFe (Produtos)', to: '/notas/nfe', icon: FileCheck2 },
+  { label: 'Gestão de Notas', to: '/notas/historico', icon: History },
+  { label: 'Configurações Fiscais', to: '/notas/configuracoes', icon: FileCheck2 },
+]
+
+const relatoriosItems: NavItem[] = [
+  { label: 'Curva ABC', to: '/relatorios/curva-abc', icon: BarChart3 },
   { label: 'DRE', to: '/financeiro/dre', icon: FileBarChart },
 ]
 
-const fiscalPdvItems: NavItem[] = [
-  { label: 'Terminal PDV', to: '/pdv', icon: Store },
-  { label: 'Notas fiscais (PDV)', to: '/pdv/notas-fiscais', icon: ReceiptText },
-  { label: 'Movimentação de caixa', to: '/pdv/movimentacao', icon: ArrowLeftRight },
-  { label: 'Vendas por vendedor', to: '/pdv/vendas-vendedor', icon: UserCheck },
-  { label: 'Vendedores', to: '/pdv/vendedores', icon: UserCheck },
-  { label: 'Emitir NFe (Produtos)', to: '/notas/nfe', icon: FileCheck2 },
-  { label: 'Gestão de Notas', to: '/notas/historico', icon: History },
-]
-
-const cadastrosItems: NavItem[] = [
-  { label: 'Clientes', to: '/cadastros/clientes', icon: Users },
-  { label: 'Produtos', to: '/cadastros/produtos', icon: Box },
-  { label: 'Produtos e Serviços (import. XML)', to: '/compras/importar-xml', icon: ShoppingCart },
-  { label: 'Fornecedores', to: '/cadastros/fornecedores', icon: Truck },
-  { label: 'Estoque e Kardex', to: '/estoque', icon: Package },
-]
-
 const configuracoesItems: NavItem[] = [
-  { label: 'Configurações Fiscais', to: '/notas/configuracoes', icon: FileCheck2 },
-  { label: 'Configurador do emissor NFS-e', to: '/notas/nfse', icon: Receipt },
-  { label: 'Plano de Contas', to: '/financeiro/categorias', icon: FolderTree },
+  { label: 'Emissor NFS-e (prestador)', to: '/notas/nfse', icon: Receipt },
   { label: 'Contas Financeiras', to: '/financeiro/contas', icon: Landmark },
-  { label: 'Comissões', to: '/financeiro/comissoes', icon: Percent },
-  { label: 'Curva ABC', to: '/relatorios/curva-abc', icon: BarChart3 },
+  { label: 'Configurações Fiscais', to: '/notas/configuracoes', icon: FileCheck2 },
 ]
 
-const collapsibleGroups: { title: string; items: NavItem[]; defaultOpen?: boolean }[] = [
+const collapsibleGroups: NavGroup[] = [
+  { title: 'Frente de Caixa', items: frenteDeCaixaItems },
+  { title: 'Produtos', items: produtosItems },
+  { title: 'Serviços', items: servicosItems, defaultOpen: true },
+  { title: 'Compras', items: comprasItems },
   { title: 'Financeiro', items: financeiroItems, defaultOpen: true },
-  { title: 'Frente de Caixa & Fiscal', items: fiscalPdvItems },
-  { title: 'CADASTROS', items: cadastrosItems },
-  { title: 'CONFIGURAÇÕES', items: configuracoesItems },
+  { title: 'Estoque', items: estoqueItems },
+  { title: 'Fiscal', items: fiscalItems },
+  { title: 'Relatórios', items: relatoriosItems },
+  { title: 'Configurações', items: configuracoesItems },
 ]
+// Grupos de rota para o breadcrumb do AppHeader (AppHeader tem seu próprio mapa).
+// Checagem de rotas órfãs (fonte: src/App.tsx):
+//  /                        Dashboard (item direto)
+//  /pdv, /pdv/*             Frente de Caixa
+//  /cadastros/produtos      Produtos
+//  /cadastros/clientes      Serviços
+//  /cadastros/fornecedores  Compras
+//  /compras/importar-xml    Produtos + Compras
+//  /financeiro/*            Financeiro (+ DRE em Relatórios, /receber também em Serviços)
+//  /estoque                 Estoque
+//  /notas/*                 Fiscal + NFS-e também em Serviços/Configurações
+//  /relatorios/curva-abc    Relatórios
+//  /servicos/*              Serviços
+export const sidebarGroups = collapsibleGroups
 
 function NavItemLink({ item, pathname }: { item: NavItem; pathname: string }) {
   const isActive = item.to !== undefined && pathname === item.to
 
   return (
-    <SidebarMenuItem>
+    <SidebarMenuItem className="list-none">
       <SidebarMenuButton asChild isActive={isActive}>
         <Link to={item.to ?? '#'}>
           <item.icon />
@@ -120,30 +159,30 @@ function NavItemLink({ item, pathname }: { item: NavItem; pathname: string }) {
 }
 
 function CollapsibleNavGroup({
-  title,
-  items,
+  group,
   pathname,
-  defaultOpen = false,
+  open,
+  onToggle,
 }: {
-  title: string
-  items: NavItem[]
+  group: NavGroup
   pathname: string
-  defaultOpen?: boolean
+  open: boolean
+  onToggle: () => void
 }) {
-  const [open, setOpen] = useState(defaultOpen)
-  const hasActive = items.some((i) => i.to !== undefined && pathname === i.to)
+  const hasActive = group.items.some((i) => i.to !== undefined && pathname === i.to)
 
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
+    <Collapsible open={open} onOpenChange={onToggle}>
       <SidebarMenuItem className="list-none">
         <CollapsibleTrigger asChild>
           <button
+            type="button"
             className={cn(
-              'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs font-semibold uppercase tracking-wider text-sidebar-foreground/60 transition-colors hover:text-sidebar-foreground',
+              'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-sm font-semibold text-sidebar-foreground/80 transition-colors hover:text-sidebar-foreground',
               hasActive && 'text-sidebar-foreground',
             )}
           >
-            <span>{title}</span>
+            <span>{group.title}</span>
             <ChevronDown
               className={cn('size-4 shrink-0 transition-transform', open && 'rotate-180')}
             />
@@ -152,7 +191,7 @@ function CollapsibleNavGroup({
       </SidebarMenuItem>
       <CollapsibleContent>
         <SidebarMenu className="gap-0.5 pl-3">
-          {items.map((item) => (
+          {group.items.map((item) => (
             <NavItemLink key={item.label} item={item} pathname={pathname} />
           ))}
         </SidebarMenu>
@@ -163,6 +202,29 @@ function CollapsibleNavGroup({
 
 export function AppSidebar() {
   const location = useLocation()
+
+  // Persiste durante a sessão quais grupos estão abertos/fechados.
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+    try {
+      const stored = sessionStorage.getItem('erp-sidebar-open-groups')
+      if (stored) return JSON.parse(stored) as Record<string, boolean>
+    } catch {
+      // sessionStorage indisponível — cai para o default abaixo
+    }
+    return Object.fromEntries(collapsibleGroups.map((g) => [g.title, g.defaultOpen ?? false]))
+  })
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('erp-sidebar-open-groups', JSON.stringify(openGroups))
+    } catch {
+      // sem persistência disponível — estado vive só em memória
+    }
+  }, [openGroups])
+
+  const toggleGroup = useCallback((title: string) => {
+    setOpenGroups((prev) => ({ ...prev, [title]: !prev[title] }))
+  }, [])
 
   return (
     <Sidebar variant="sidebar" className="border-r-0">
@@ -177,24 +239,7 @@ export function AppSidebar() {
       </SidebarHeader>
       <SidebarContent>
         <SidebarMenu className="p-2">
-          <SidebarMenuItem className="list-none">
-            <SidebarMenuButton asChild isActive={location.pathname === '/'}>
-              <Link to="/">
-                <LayoutDashboard />
-                <span>Dashboard</span>
-              </Link>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-
-          <SidebarMenuItem className="list-none pt-1">
-            <div className="flex items-center gap-2 px-2 py-1.5">
-              <span className="text-sm font-semibold text-sidebar-foreground">Serviços</span>
-            </div>
-          </SidebarMenuItem>
-
-          {servicosItems.map((item) => (
-            <NavItemLink key={item.label} item={item} pathname={location.pathname} />
-          ))}
+          <NavItemLink item={dashboardItem} pathname={location.pathname} />
         </SidebarMenu>
 
         <div className="mx-2 my-1 border-t border-sidebar-border" />
@@ -203,10 +248,10 @@ export function AppSidebar() {
           {collapsibleGroups.map((group) => (
             <CollapsibleNavGroup
               key={group.title}
-              title={group.title}
-              items={group.items}
+              group={group}
               pathname={location.pathname}
-              defaultOpen={group.defaultOpen}
+              open={openGroups[group.title] ?? group.defaultOpen ?? false}
+              onToggle={() => toggleGroup(group.title)}
             />
           ))}
         </SidebarMenu>
