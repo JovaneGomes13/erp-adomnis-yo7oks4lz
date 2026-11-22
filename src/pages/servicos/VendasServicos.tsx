@@ -57,6 +57,7 @@ import {
 import { getNfseEmitter, findNoteByReceivableId } from '@/services/nfse'
 import NfseForm, { type NfseFromReceivable } from '@/components/notas/NfseForm'
 import type { NfseEmitter } from '@/services/nfse'
+import { NovaVendaServicoModal } from '@/components/vendas/NovaVendaServicoModal'
 
 const brl = (v: number) =>
   (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -123,6 +124,7 @@ export default function VendasServicos() {
   const [nfseOpen, setNfseOpen] = useState(false)
   const [nfseBlockMsg, setNfseBlockMsg] = useState('')
   const [cloning, setCloning] = useState(false)
+  const [novaVendaOpen, setNovaVendaOpen] = useState(false)
 
   const loadData = useCallback(async () => {
     try {
@@ -354,7 +356,7 @@ export default function VendasServicos() {
       <div className="flex flex-wrap items-center gap-2">
         <Button
           className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
-          onClick={() => navigate('/pdv', { state: { saleType: 'servico' } })}
+          onClick={() => setNovaVendaOpen(true)}
         >
           <Store className="w-4 h-4 mr-2" /> Nova venda de serviço
         </Button>
@@ -708,6 +710,14 @@ export default function VendasServicos() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Nova venda de serviço — formulário em modal (Conta Azul), não o PDV */}
+      <NovaVendaServicoModal
+        open={novaVendaOpen}
+        onOpenChange={setNovaVendaOpen}
+        tipo="servico"
+        onSaved={loadData}
+      />
     </div>
   )
 }

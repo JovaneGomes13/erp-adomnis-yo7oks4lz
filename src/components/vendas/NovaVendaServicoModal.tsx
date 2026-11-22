@@ -130,14 +130,14 @@ function NovaVendaFormContent({
   const { toast } = useToast()
   const { user } = useAuth()
   const tipoLabel = tipo === 'produto' ? 'Produto' : 'Serviço'
-  const [novoClienteNomeTouched, setNovoClienteNomeTouched] = useState(false)
-  const novoCliente = clienteId === '' && novoClienteNomeTouched
 
   // ------- estado do formulário -------
   const [numeroVenda, setNumeroVenda] = useState('')
   const [situacao, setSituacao] = useState('Aprovado')
   const [clienteId, setClienteId] = useState('')
   const [novoClienteNome, setNovoClienteNome] = useState('')
+  // Cliente novo digitado no campo extra (ainda sem registro no cadastro)
+  const novoCliente = clienteId === '' && novoClienteNome.trim() !== ''
   const [dataVenda, setDataVenda] = useState(todayISO())
   const [categoriaId, setCategoriaId] = useState('')
   const [centroCustoId, setCentroCustoId] = useState('')
@@ -197,10 +197,13 @@ function NovaVendaFormContent({
   )
 
   // ------- salvamento -------
-  const handleSubmit = async (e: React.FormEvent, createNew = false) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setSaving(true)
     try {
+      // "Salvar e criar nova venda" envia um submitter com name=createNew;
+      // o botão Salvar comum submete o form sem submitter.
+      const createNew = (e.nativeEvent as SubmitEvent).submitter?.name === 'createNew'
       const parcelaUnica = pagamentos[0]
       const parcelado = parcelaUnica.condicao === 'Parcelado'
       const temCliente = !!clienteId
@@ -319,7 +322,7 @@ function NovaVendaFormContent({
             </DialogTitle>
           </DialogHeader>
 
-          <form id="nova-venda-form" onSubmit={(e) => handleSubmit(e, false)} className="space-y-4">
+          <form id="nova-venda-form" onSubmit={handleSubmit} className="space-y-4">
             {/* ------- Informações ------- */}
             <fieldset className="border rounded-lg p-4 space-y-3">
               <legend className="px-2 text-sm font-medium">Informações</legend>

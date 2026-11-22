@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-22T16:25:12.242Z",
+  "generatedAt": "2026-11-22T16:39:18.800Z",
   "collections": [
     {
       "name": "users",
@@ -772,6 +772,18 @@
         {
           "name": "number",
           "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "natureza_operacao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacoes_fiscais",
+          "type": "text",
           "required": false,
           "system": false
         }
