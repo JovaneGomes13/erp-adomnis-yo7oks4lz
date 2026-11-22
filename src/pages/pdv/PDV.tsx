@@ -268,6 +268,7 @@ export default function PDV() {
       const dueDate = cash ? now : new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000)
       const dueStr = dueDate.toISOString().split('T')[0] + ' 12:00:00.000Z'
 
+      // 4. Geração de cobrança real: título em accounts_receivable.
       await pb.collection('accounts_receivable').create({
         user_id,
         sale_id: sale.id,
