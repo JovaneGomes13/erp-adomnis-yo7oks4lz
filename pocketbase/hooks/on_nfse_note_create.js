@@ -4,16 +4,25 @@
 // descrição do título saía como "NFS-e 0"). Em UM único handler a ordem é
 // garantida: 1) número sequencial, 2) título em Contas a Receber.
 //
-// Numeração sequencial REAL de NFS-e por usuário — atribuída no SERVIDOR. O
-// frontend nunca gera número: envia a nota sem 'number' e este hook calcula o
-// próximo sequencial com base nas notas já gravadas do mesmo user_id.
+// PADRÃO on_title_settlement.js (fix do 400 "Failed to create record."): o hook
+// é onRecordCreateRequest com e.next() PRIMEIRO — a nota é gravada pelo fluxo
+// normal do request e os efeitos (título, cliente) vêm DEPOIS. A versão antiga
+// usava onRecordCreate (nível DB) com $app.save(note) antes do e.next(): a
+// gravação interna persistia a nota, mas o save de request seguinte falhava e o
+// PocketBase devolvia 400 — o usuário via "Erro ao emitir" com a nota gravada.
+//
+// Numeração sequencial REAL de NFS-e por usuário — atribuída no SERVIDOR, antes
+// do e.next(), para o número já ir na primeira gravação (descrição do título e
+// listagem). O frontend nunca gera número.
+//
+// Campo json (tomador_data): record.get() devolve os bytes crus, NÃO o objeto —
+// ler sempre com JSON.parse(record.getString(...)) (convenção do projeto).
 //
 // Ao gravar a nota, cria o título em Contas a Receber seguindo o fluxo atual do
 // ERP. Se a nota for emitida já recebida, o hook de baixa (on_title_settlement.js)
 // cria a bank_transaction com 'date' válido. O frontend nunca cria movimentação
 // nem mexe no saldo — saldo só via on_bank_transaction_balance.
 //
-// Guarda anti-duplicidade: se a nota já tem receivable_id, não cria outro.
 // Campos usados conferem com o schema real (nenhum campo inexistente):
 // nfse_notes: user_id, number, status, dps_payload, iss_value, iss_retained,
 //   cbs_value, ibs_value, tomador_data, service_description, service_code,
@@ -27,15 +36,16 @@
 // implementada — não há simulação: a nota é gravada com o DPS completo e o
 // status "pronta_para_transmissao".
 
-onRecordCreate((e) => {
+onRecordCreateRequest((e) => {
   const note = e.record
 
-  // 1) Numeração sequencial por usuário (sempre antes de criar o título)
+  // 1) Numeração sequencial por usuário — ANTES de e.next(), para o número ir
+  // na primeira gravação da nota (a descrição do título depende dele).
   if (!note.get('number')) {
     try {
       const last = $app.findRecordsByFilter(
         'nfse_notes',
-        "user_id = '" + note.get('user_id') + "'",
+        "user_id = '" + note.get('user_id') + "' && number > 0",
         '-number',
         1,
         0,
@@ -47,37 +57,59 @@ onRecordCreate((e) => {
     }
   }
 
-  // 2) Título em Contas a Receber (com guarda anti-duplicidade)
+  e.next()
+
+  // 2) Depois da nota gravada: título em Contas a Receber (padrão
+  // on_title_settlement). Guarda anti-duplicidade: se a nota já tem
+  // receivable_id, não cria outro.
   if (note.get('receivable_id')) {
-    e.next()
     return
   }
 
   try {
     const userId = note.get('user_id')
-    const tomador = note.get('tomador_data') || {}
-    const net = Number(note.get('net_value') || 0)
     const gross = Number(note.get('gross_value') || 0)
+    const net = Number(note.get('net_value') || 0)
     const retained = !!note.get('iss_retained')
     const competence = note.get('competence_date')
     const number = Number(note.get('number') || 0)
 
-    // Vincula (ou cria) o cliente pelo documento do tomador
-    const doc = tomador.doc ? String(tomador.doc).replace(/\D/g, '') : ''
+    // tomador_data é json: get() devolve bytes crus — parse obrigatório.
+    let tomador = {}
+    try {
+      const parsed = JSON.parse(note.getString('tomador_data') || '{}')
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        tomador = parsed
+      }
+    } catch (err) {
+      console.log('NFS-e: tomador_data inválido (ignorado):', err)
+    }
+
+    // Vincula (ou cria) o cliente pelo documento do tomador. O documento no
+    // cadastro pode estar formatado (ex.: 163.175.643-53) — compara só dígitos.
+    const digits = function (v) {
+      return String(v == null ? '' : v).replace(/\D/g, '')
+    }
+    const doc = digits(tomador.doc)
     let clienteId = ''
     if (doc) {
       try {
-        const existing = $app.findRecordsByFilter(
+        const userCustomers = $app.findRecordsByFilter(
           'customers',
-          "user_id = '" + userId + "' && document = '" + doc + "'",
+          "user_id = '" + userId + "'",
           '',
-          1,
+          0,
           0,
         )
-        if (existing.length > 0) {
-          clienteId = existing[0].id
+        for (const c of userCustomers) {
+          if (digits(c.get('document')) === doc) {
+            clienteId = c.id
+            break
+          }
         }
-      } catch (err) {}
+      } catch (err) {
+        console.log('NFS-e: error looking up customer by document:', err)
+      }
     }
 
     if (!clienteId && tomador.nome && doc) {
@@ -91,7 +123,7 @@ onRecordCreate((e) => {
         if (tomador.numero) customer.set('number', tomador.numero)
         if (tomador.cidade) customer.set('city', tomador.cidade)
         if (tomador.uf) customer.set('state', tomador.uf)
-        if (tomador.cep) customer.set('zip_code', String(tomador.cep).replace(/\D/g, ''))
+        if (tomador.cep) customer.set('zip_code', digits(tomador.cep))
         $app.save(customer)
         clienteId = customer.id
       } catch (err) {
@@ -119,6 +151,4 @@ onRecordCreate((e) => {
   } catch (err) {
     console.log('Error creating receivable from NFS-e note:', err)
   }
-
-  e.next()
 }, 'nfse_notes')

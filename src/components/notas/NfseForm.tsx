@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { useToast } from '@/hooks/use-toast'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { LC116_SERVICES, EXIGIBILIDADE_ISS, NATUREZA_OPERACAO } from '@/lib/lc116'
 import { createNfseNote, type NfseEmitter } from '@/services/nfse'
 
@@ -241,7 +242,7 @@ export default function NfseForm({
     } catch (err: any) {
       toast({
         title: 'Erro ao emitir',
-        description: err?.message ?? 'Falha ao gravar a nota.',
+        description: getErrorMessage(err) || 'Falha ao gravar a nota.',
         variant: 'destructive',
       })
     } finally {
