@@ -39,13 +39,13 @@
 
     --radius: 0.5rem; /* rounded-lg base */
 
-    --sidebar-background: 191 95% 17%; /* #024756 */
+    --sidebar-background: 213 84% 21%; /* azul-escuro #0A2A66, layout de referência do menu */
     --sidebar-foreground: 0 0% 100%;
     --sidebar-primary: 0 0% 100%;
-    --sidebar-primary-foreground: 191 95% 17%;
-    --sidebar-accent: 191 95% 12%;
+    --sidebar-primary-foreground: 213 84% 21%;
+    --sidebar-accent: 214 60% 15%; /* linha ativa: azul ainda mais escuro */
     --sidebar-accent-foreground: 0 0% 100%;
-    --sidebar-border: 191 95% 12%;
+    --sidebar-border: 214 60% 15%;
     --sidebar-ring: 0 0% 100%;
 
     --chart-1: 191 95% 17%; /* #024756 */

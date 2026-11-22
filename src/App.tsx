@@ -30,6 +30,12 @@ import NotasFiscaisPDV from './pages/pdv/NotasFiscais'
 import CurvaABC from './pages/relatorios/CurvaABC'
 import ImportarXML from './pages/compras/ImportarXML'
 import NotFound from './pages/NotFound'
+import {
+  OrcamentosPage,
+  ContratosPage,
+  OrdensServicoPage,
+  ConsultaSerasaPage,
+} from './pages/coming-soon'
 
 const App = () => (
   <AuthProvider>
@@ -64,6 +70,10 @@ const App = () => (
             <Route path="/pdv/notas-fiscais" element={<NotasFiscaisPDV />} />
             <Route path="/relatorios/curva-abc" element={<CurvaABC />} />
             <Route path="/compras/importar-xml" element={<ImportarXML />} />
+            <Route path="/servicos/orcamentos" element={<OrcamentosPage />} />
+            <Route path="/servicos/contratos" element={<ContratosPage />} />
+            <Route path="/servicos/ordens-de-servico" element={<OrdensServicoPage />} />
+            <Route path="/servicos/consulta-serasa" element={<ConsultaSerasaPage />} />
           </Route>
           <Route path="*" element={<NotFound />} />
         </Routes>

@@ -1,45 +1,168 @@
+import { useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
-  LayoutDashboard,
   Wallet,
-  ArrowDownToLine,
-  ArrowUpToLine,
-  LineChart,
   FileText,
+  Store,
+  FileSignature,
+  ClipboardList,
+  ArrowUpToLine,
   Receipt,
-  FolderTree,
-  History,
-  Users,
-  Box,
-  ArrowLeftRight,
-  UserCheck,
-  ReceiptText,
-  Package,
-  FileBarChart,
+  Search,
+  LayoutDashboard,
   Landmark,
+  ArrowLeftRight,
+  ArrowDownToLine,
+  LineChart,
+  FileBarChart,
   Percent,
   BarChart3,
-  Truck,
-  Settings,
-  Store,
   ShoppingCart,
+  FileCheck2,
+  History,
+  ChevronDown,
+  Users,
+  Truck,
+  Box,
+  Package,
+  ReceiptText,
+  Settings,
+  FolderTree,
+  UserCheck,
+  type LucideIcon,
 } from 'lucide-react'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
   Sidebar,
   SidebarContent,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
 } from '@/components/ui/sidebar'
+import { cn } from '@/lib/utils'
+
+type NavItem = {
+  label: string
+  to?: string
+  icon: LucideIcon
+}
+
+const servicosItems: NavItem[] = [
+  { label: 'Orçamentos', to: '/servicos/orcamentos', icon: FileText },
+  { label: 'Vendas de serviços', to: '/pdv', icon: Store },
+  { label: 'Contratos', to: '/servicos/contratos', icon: FileSignature },
+  { label: 'Ordens de serviço', to: '/servicos/ordens-de-servico', icon: ClipboardList },
+  { label: 'Parcelas a receber', to: '/financeiro/receber', icon: ArrowUpToLine },
+  { label: 'Notas fiscais de serviço', to: '/notas/nfse', icon: Receipt },
+  { label: 'Consulta Serasa', to: '/servicos/consulta-serasa', icon: Search },
+]
+
+const financeiroItems: NavItem[] = [
+  { label: 'Contas a Pagar', to: '/financeiro/pagar', icon: ArrowDownToLine },
+  { label: 'Contas a Receber', to: '/financeiro/receber', icon: ArrowUpToLine },
+  { label: 'Contas Financeiras', to: '/financeiro/contas', icon: Landmark },
+  { label: 'Conciliação Bancária', to: '/financeiro/conciliacao', icon: ArrowLeftRight },
+  { label: 'Extrato de movimentações', to: '/financeiro/extrato', icon: FileText },
+  { label: 'Fluxo de Caixa', to: '/financeiro/fluxo', icon: LineChart },
+  { label: 'DRE', to: '/financeiro/dre', icon: FileBarChart },
+]
+
+const fiscalPdvItems: NavItem[] = [
+  { label: 'Terminal PDV', to: '/pdv', icon: Store },
+  { label: 'Notas fiscais (PDV)', to: '/pdv/notas-fiscais', icon: ReceiptText },
+  { label: 'Movimentação de caixa', to: '/pdv/movimentacao', icon: ArrowLeftRight },
+  { label: 'Vendas por vendedor', to: '/pdv/vendas-vendedor', icon: UserCheck },
+  { label: 'Vendedores', to: '/pdv/vendedores', icon: UserCheck },
+  { label: 'Emitir NFe (Produtos)', to: '/notas/nfe', icon: FileCheck2 },
+  { label: 'Gestão de Notas', to: '/notas/historico', icon: History },
+]
+
+const cadastrosItems: NavItem[] = [
+  { label: 'Clientes', to: '/cadastros/clientes', icon: Users },
+  { label: 'Produtos', to: '/cadastros/produtos', icon: Box },
+  { label: 'Produtos e Serviços (import. XML)', to: '/compras/importar-xml', icon: ShoppingCart },
+  { label: 'Fornecedores', to: '/cadastros/fornecedores', icon: Truck },
+  { label: 'Estoque e Kardex', to: '/estoque', icon: Package },
+]
+
+const configuracoesItems: NavItem[] = [
+  { label: 'Configurações Fiscais', to: '/notas/configuracoes', icon: FileCheck2 },
+  { label: 'Configurador do emissor NFS-e', to: '/notas/nfse', icon: Receipt },
+  { label: 'Plano de Contas', to: '/financeiro/categorias', icon: FolderTree },
+  { label: 'Contas Financeiras', to: '/financeiro/contas', icon: Landmark },
+  { label: 'Comissões', to: '/financeiro/comissoes', icon: Percent },
+  { label: 'Curva ABC', to: '/relatorios/curva-abc', icon: BarChart3 },
+]
+
+const collapsibleGroups: { title: string; items: NavItem[]; defaultOpen?: boolean }[] = [
+  { title: 'Financeiro', items: financeiroItems, defaultOpen: true },
+  { title: 'Frente de Caixa & Fiscal', items: fiscalPdvItems },
+  { title: 'CADASTROS', items: cadastrosItems },
+  { title: 'CONFIGURAÇÕES', items: configuracoesItems },
+]
+
+function NavItemLink({ item, pathname }: { item: NavItem; pathname: string }) {
+  const isActive = item.to !== undefined && pathname === item.to
+
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton asChild isActive={isActive}>
+        <Link to={item.to ?? '#'}>
+          <item.icon />
+          <span>{item.label}</span>
+        </Link>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  )
+}
+
+function CollapsibleNavGroup({
+  title,
+  items,
+  pathname,
+  defaultOpen = false,
+}: {
+  title: string
+  items: NavItem[]
+  pathname: string
+  defaultOpen?: boolean
+}) {
+  const [open, setOpen] = useState(defaultOpen)
+  const hasActive = items.some((i) => i.to !== undefined && pathname === i.to)
+
+  return (
+    <Collapsible open={open} onOpenChange={setOpen}>
+      <SidebarMenuItem className="list-none">
+        <CollapsibleTrigger asChild>
+          <button
+            className={cn(
+              'flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs font-semibold uppercase tracking-wider text-sidebar-foreground/60 transition-colors hover:text-sidebar-foreground',
+              hasActive && 'text-sidebar-foreground',
+            )}
+          >
+            <span>{title}</span>
+            <ChevronDown
+              className={cn('size-4 shrink-0 transition-transform', open && 'rotate-180')}
+            />
+          </button>
+        </CollapsibleTrigger>
+      </SidebarMenuItem>
+      <CollapsibleContent>
+        <SidebarMenu className="gap-0.5 pl-3">
+          {items.map((item) => (
+            <NavItemLink key={item.label} item={item} pathname={pathname} />
+          ))}
+        </SidebarMenu>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
 
 export function AppSidebar() {
   const location = useLocation()
-
-  const isActive = (path: string) => location.pathname === path
 
   return (
     <Sidebar variant="sidebar" className="border-r-0">
@@ -53,261 +176,40 @@ export function AppSidebar() {
         </div>
       </SidebarHeader>
       <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupLabel className="text-sidebar-foreground/60">Visão Geral</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/')}>
-                  <Link to="/">
-                    <LayoutDashboard />
-                    <span>Dashboard</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+        <SidebarMenu className="p-2">
+          <SidebarMenuItem className="list-none">
+            <SidebarMenuButton asChild isActive={location.pathname === '/'}>
+              <Link to="/">
+                <LayoutDashboard />
+                <span>Dashboard</span>
+              </Link>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
 
-        <SidebarGroup>
-          <SidebarGroupLabel className="text-sidebar-foreground/60">
-            Frente de Caixa
-          </SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/pdv')}>
-                  <Link to="/pdv">
-                    <Store />
-                    <span>Terminal PDV</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/pdv/movimentacao')}>
-                  <Link to="/pdv/movimentacao">
-                    <ArrowLeftRight />
-                    <span>Movimentação</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/pdv/vendas-vendedor')}>
-                  <Link to="/pdv/vendas-vendedor">
-                    <UserCheck />
-                    <span>Vendas por vendedor</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/pdv/notas-fiscais')}>
-                  <Link to="/pdv/notas-fiscais">
-                    <ReceiptText />
-                    <span>Notas fiscais</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+          <SidebarMenuItem className="list-none pt-1">
+            <div className="flex items-center gap-2 px-2 py-1.5">
+              <span className="text-sm font-semibold text-sidebar-foreground">Serviços</span>
+            </div>
+          </SidebarMenuItem>
 
-        <SidebarGroup>
-          <SidebarGroupLabel className="text-sidebar-foreground/60">Financeiro</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/financeiro/contas')}>
-                  <Link to="/financeiro/contas">
-                    <Landmark />
-                    <span>Contas Financeiras</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/financeiro/conciliacao')}>
-                  <Link to="/financeiro/conciliacao">
-                    <ArrowLeftRight />
-                    <span>Conciliação Bancária</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/financeiro/extrato')}>
-                  <Link to="/financeiro/extrato">
-                    <FileText />
-                    <span>Extrato de movimentações</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/financeiro/pagar')}>
-                  <Link to="/financeiro/pagar">
-                    <ArrowDownToLine className="text-rose-400" />
-                    <span>Contas a Pagar</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/financeiro/receber')}>
-                  <Link to="/financeiro/receber">
-                    <ArrowUpToLine className="text-emerald-400" />
-                    <span>Contas a Receber</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/financeiro/categorias')}>
-                  <Link to="/financeiro/categorias">
-                    <FolderTree />
-                    <span>Plano de Contas</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/financeiro/fluxo')}>
-                  <Link to="/financeiro/fluxo">
-                    <LineChart />
-                    <span>Fluxo de Caixa</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/financeiro/dre')}>
-                  <Link to="/financeiro/dre">
-                    <FileBarChart />
-                    <span>DRE</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+          {servicosItems.map((item) => (
+            <NavItemLink key={item.label} item={item} pathname={location.pathname} />
+          ))}
+        </SidebarMenu>
 
-        <SidebarGroup>
-          <SidebarGroupLabel className="text-sidebar-foreground/60">
-            Fiscal & Faturamento
-          </SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/notas/nfe')}>
-                  <Link to="/notas/nfe">
-                    <FileText />
-                    <span>Emitir NFe (Produtos)</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/notas/nfse')}>
-                  <Link to="/notas/nfse">
-                    <Receipt />
-                    <span>Emitir NFSe (Serviços)</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/notas/historico')}>
-                  <Link to="/notas/historico">
-                    <History />
-                    <span>Gestão de Notas</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/notas/configuracoes')}>
-                  <Link to="/notas/configuracoes">
-                    <Settings />
-                    <span>Configurações Fiscais</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+        <div className="mx-2 my-1 border-t border-sidebar-border" />
 
-        <SidebarGroup>
-          <SidebarGroupLabel className="text-sidebar-foreground/60">Relatórios</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/financeiro/comissoes')}>
-                  <Link to="/financeiro/comissoes">
-                    <Percent />
-                    <span>Comissões</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/relatorios/curva-abc')}>
-                  <Link to="/relatorios/curva-abc">
-                    <BarChart3 />
-                    <span>Curva ABC</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        <SidebarGroup>
-          <SidebarGroupLabel className="text-sidebar-foreground/60">
-            Compras & Importação
-          </SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/compras/importar-xml')}>
-                  <Link to="/compras/importar-xml">
-                    <ShoppingCart />
-                    <span>Importar NFe (XML)</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        <SidebarGroup>
-          <SidebarGroupLabel className="text-sidebar-foreground/60">
-            Cadastros e Estoque
-          </SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/cadastros/clientes')}>
-                  <Link to="/cadastros/clientes">
-                    <Users />
-                    <span>Clientes</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/cadastros/fornecedores')}>
-                  <Link to="/cadastros/fornecedores">
-                    <Truck />
-                    <span>Fornecedores</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/cadastros/produtos')}>
-                  <Link to="/cadastros/produtos">
-                    <Box />
-                    <span>Produtos</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={isActive('/estoque')}>
-                  <Link to="/estoque">
-                    <Package />
-                    <span>Estoque e Kardex</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+        <SidebarMenu className="gap-1 p-2 pt-0">
+          {collapsibleGroups.map((group) => (
+            <CollapsibleNavGroup
+              key={group.title}
+              title={group.title}
+              items={group.items}
+              pathname={location.pathname}
+              defaultOpen={group.defaultOpen}
+            />
+          ))}
+        </SidebarMenu>
       </SidebarContent>
     </Sidebar>
   )
