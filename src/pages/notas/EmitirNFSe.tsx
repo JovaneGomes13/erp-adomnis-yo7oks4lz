@@ -1,247 +1,271 @@
-import { useState, useEffect } from 'react'
-import { CheckCircle2, ChevronRight, Receipt } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { FileText, Loader2, Printer, RotateCcw, Settings2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
-  Card,
-  CardContent,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-} from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
-import { Combobox } from '@/components/ui/combobox'
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import { useToast } from '@/hooks/use-toast'
-import pb from '@/lib/pocketbase/client'
-import { useAuth } from '@/hooks/use-auth'
-import { createAccountReceivable } from '@/services/financial'
+import { LC116_SERVICES } from '@/lib/lc116'
+import { getNfseEmitter, getNfseNotes, type NfseEmitter, type NfseNote } from '@/services/nfse'
+import NfseEmissorConfig from '@/components/notas/NfseEmissorConfig'
+import NfseForm from '@/components/notas/NfseForm'
+
+const STATUS_LABEL: Record<string, { label: string; cls: string }> = {
+  em_digitacao: { label: 'Em digitação', cls: 'bg-amber-100 text-amber-800' },
+  pronta_para_transmissao: { label: 'Pronta para transmissão', cls: 'bg-blue-100 text-blue-800' },
+  transmitida: { label: 'Transmitida', cls: 'bg-emerald-100 text-emerald-800' },
+  cancelada: { label: 'Cancelada', cls: 'bg-red-100 text-red-800' },
+}
+
+const brl = (v: number) =>
+  (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+
+const fmtDate = (d?: string) => (d ? new Date(d).toLocaleDateString('pt-BR') : '—')
 
 export default function EmitirNFSe() {
-  const [step, setStep] = useState(1)
   const { toast } = useToast()
-  const { user } = useAuth()
+  const [tab, setTab] = useState<'emitir' | 'notas' | 'config'>('emitir')
+  const [emitter, setEmitter] = useState<NfseEmitter | null>(null)
+  const [emitterLoaded, setEmitterLoaded] = useState(false)
+  const [notes, setNotes] = useState<NfseNote[]>([])
+  const [loading, setLoading] = useState(true)
+  const [viewing, setViewing] = useState<NfseNote | null>(null)
 
-  const [customers, setCustomers] = useState<any[]>([])
-  const [customerId, setCustomerId] = useState('')
-  const [serviceData, setServiceData] = useState({
-    code: '1.05 - Licenciamento de programas',
-    description: 'Serviços de desenvolvimento e licenciamento prestados.',
-    value: 0,
-    iss: 2.0,
-  })
-
-  useEffect(() => {
-    pb.collection('customers')
-      .getFullList()
-      .then(setCustomers)
-      .catch((e) => console.error(e))
-  }, [])
-
-  const customerOptions = customers.map((c) => ({
-    value: c.id,
-    label: `${c.name} (${c.document})`,
-  }))
-  const selectedCustomerData = customers.find((c) => c.id === customerId)
-
-  const handleEmit = async () => {
-    if (!selectedCustomerData || serviceData.value <= 0) return
-
-    const nextInvoiceNum = `00${Math.floor(Math.random() * 1000) + 1000}`
-    const dueDate = new Date()
-    dueDate.setDate(dueDate.getDate() + 15)
-
-    try {
-      await createAccountReceivable({
-        user_id: user?.id,
-        customer_id: selectedCustomerData.id,
-        description: `NFSe ${nextInvoiceNum} - Serviço: ${serviceData.code}`,
-        amount: serviceData.value,
-        due_date: dueDate.toISOString(),
-        status: 'Pendente',
+  const reload = () => {
+    setLoading(true)
+    Promise.all([getNfseEmitter(), getNfseNotes()])
+      .then(([em, ns]) => {
+        setEmitter(em)
+        setNotes(ns || [])
       })
-
-      toast({
-        title: 'NFSe Emitida com Sucesso!',
-        description: `Nota Fiscal nº ${nextInvoiceNum} enviada e lançada no financeiro a receber.`,
-        className: 'bg-emerald-50 border-emerald-200',
-      })
-
-      setStep(1)
-      setCustomerId('')
-      setServiceData({ ...serviceData, value: 0 })
-    } catch (e: any) {
-      toast({ title: 'Erro', description: 'Falha ao lançar NFSe.', variant: 'destructive' })
-    }
+      .catch((err) => console.error(err))
+      .finally(() => setLoading(false))
   }
 
-  const issValue = serviceData.value * (serviceData.iss / 100)
+  useEffect(reload, [])
+
+  // Recarrega quando o usuário volta para "notas" ou emite nova nota
+  useEffect(() => {
+    if (tab !== 'emitir') return
+    // noop — notas são recarregadas após emissão pelo listener abaixo
+  }, [tab])
+
+  const serviceLabel = (code: string) => {
+    const s = LC116_SERVICES.find((x) => x.code === code)
+    return s ? `${s.code} — ${s.description}` : code
+  }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6 animate-fade-in-up">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Emissor de NFSe</h1>
-        <p className="text-muted-foreground">Nota Fiscal de Serviços Eletrônica Municipal.</p>
-      </div>
-
-      <div className="flex justify-between items-center mb-8 px-4">
-        {[1, 2, 3].map((s) => (
-          <div key={s} className="flex flex-col items-center gap-2">
-            <div
-              className={`w-8 h-8 rounded-full flex items-center justify-center font-bold ${step >= s ? 'bg-accent text-white' : 'bg-muted text-muted-foreground'}`}
-            >
-              {step > s ? <CheckCircle2 className="h-5 w-5" /> : s}
-            </div>
-            <span className="text-xs font-medium text-muted-foreground">
-              {s === 1 ? 'Tomador' : s === 2 ? 'Serviço' : 'Resumo'}
-            </span>
-          </div>
-        ))}
-      </div>
-
-      <Card className="border-[#e6e6e6]">
-        <CardHeader className="bg-[#fdfdfd] border-b border-[#e6e6e6]">
-          <CardTitle>
-            {step === 1 && 'Tomador do Serviço (Cliente)'}
-            {step === 2 && 'Descrição e Valores'}
-            {step === 3 && 'Resumo para Emissão'}
-          </CardTitle>
-          <CardDescription>
-            {step === 2 && 'Preencha os detalhes do serviço prestado e impostos.'}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="pt-6">
-          {step === 1 && (
-            <div className="space-y-4">
-              <div className="space-y-2">
-                <Label>Buscar Cliente</Label>
-                <Combobox
-                  options={customerOptions}
-                  value={customerId}
-                  onChange={setCustomerId}
-                  placeholder="Selecione o tomador..."
-                />
-              </div>
-              {selectedCustomerData && (
-                <div className="grid grid-cols-2 gap-4 mt-4 p-4 bg-muted/30 rounded-lg border border-[#e6e6e6]">
-                  <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">Razão Social</Label>
-                    <p className="font-medium">{selectedCustomerData.name}</p>
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs text-muted-foreground">CNPJ/CPF</Label>
-                    <p className="font-medium">{selectedCustomerData.document}</p>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {step === 2 && (
-            <div className="space-y-5">
-              <div className="space-y-2">
-                <Label>Código do Serviço</Label>
-                <Input
-                  value={serviceData.code}
-                  onChange={(e) => setServiceData({ ...serviceData, code: e.target.value })}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Discriminação dos Serviços</Label>
-                <Textarea
-                  value={serviceData.description}
-                  onChange={(e) => setServiceData({ ...serviceData, description: e.target.value })}
-                  className="h-24 resize-none"
-                />
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-slate-50 p-4 rounded-lg border border-[#e6e6e6]">
-                <div className="space-y-2">
-                  <Label>Valor do Serviço (R$)</Label>
-                  <Input
-                    type="number"
-                    min="0"
-                    value={serviceData.value || ''}
-                    onChange={(e) =>
-                      setServiceData({ ...serviceData, value: Number(e.target.value) })
-                    }
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label>Alíquota ISS (%)</Label>
-                  <Input
-                    type="number"
-                    value={serviceData.iss}
-                    onChange={(e) =>
-                      setServiceData({ ...serviceData, iss: Number(e.target.value) })
-                    }
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label>Valor ISS</Label>
-                  <Input
-                    disabled
-                    value={`R$ ${issValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`}
-                    className="bg-muted font-medium text-rose-600"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {step === 3 && (
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-6 border border-[#e6e6e6] rounded-lg bg-blue-50/50">
-              <div className="flex items-center gap-4 mb-4 sm:mb-0">
-                <div className="p-3 bg-blue-100 rounded-full">
-                  <Receipt className="h-8 w-8 text-blue-600" />
-                </div>
-                <div>
-                  <p className="font-bold text-lg text-[#024756]">NFSe Pronta</p>
-                  <p className="text-sm text-muted-foreground">
-                    Tomador:{' '}
-                    <span className="font-medium text-foreground">
-                      {selectedCustomerData?.name}
-                    </span>
-                  </p>
-                </div>
-              </div>
-              <div className="bg-white p-4 rounded-lg shadow-sm border border-blue-100 w-full sm:w-auto text-right">
-                <p className="text-xs font-semibold text-muted-foreground uppercase">
-                  Valor Líquido
-                </p>
-                <p className="text-3xl font-bold text-[#024756] mt-1">
-                  R$ {serviceData.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                </p>
-              </div>
-            </div>
-          )}
-        </CardContent>
-        <CardFooter className="flex justify-between border-t border-[#e6e6e6] p-6 bg-[#fdfdfd]">
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Emitir NFS-e</h1>
+          <p className="text-muted-foreground">
+            Nota Fiscal de Serviço eletrônica — Padrão Nacional (CGNFS-e).
+          </p>
+        </div>
+        <div className="flex gap-2">
           <Button
-            variant="outline"
-            onClick={() => setStep(Math.max(1, step - 1))}
-            disabled={step === 1}
+            variant={tab === 'emitir' ? 'default' : 'outline'}
+            size="sm"
+            onClick={() => {
+              setTab('emitir')
+              reload()
+            }}
           >
-            Voltar
+            <FileText className="mr-2 h-4 w-4" /> Emitir
           </Button>
-          {step < 3 ? (
-            <Button
-              onClick={() => setStep(step + 1)}
-              className="bg-accent"
-              disabled={(step === 1 && !customerId) || (step === 2 && serviceData.value <= 0)}
-            >
-              Avançar <ChevronRight className="ml-2 h-4 w-4" />
-            </Button>
-          ) : (
-            <Button
-              onClick={handleEmit}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white font-medium px-8"
-            >
-              Gerar NFSe
-            </Button>
+          <Button
+            variant={tab === 'notas' ? 'default' : 'outline'}
+            size="sm"
+            onClick={() => {
+              setTab('notas')
+              reload()
+            }}
+          >
+            Notas emitidas
+          </Button>
+          <Button
+            variant={tab === 'config' ? 'default' : 'outline'}
+            size="sm"
+            onClick={() => setTab('config')}
+          >
+            <Settings2 className="mr-2 h-4 w-4" /> Emissor
+          </Button>
+        </div>
+      </div>
+
+      {loading && (
+        <div className="flex items-center justify-center p-8 text-muted-foreground">
+          <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Carregando...
+        </div>
+      )}
+
+      {!loading && tab === 'config' && <NfseEmissorConfig onSaved={reload} />}
+
+      {!loading && tab === 'emitir' && emitter && <NfseForm emitter={emitter} onEmitted={reload} />}
+      {!loading && tab === 'emitir' && !emitter && (
+        <Card className="border-[#e6e6e6]">
+          <CardHeader>
+            <CardTitle>Configure o emissor</CardTitle>
+            <CardDescription>
+              Antes de emitir, cadastre os dados da empresa prestadora na aba "Emissor".
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      )}
+
+      {!loading && tab === 'notas' && (
+        <Card className="border-[#e6e6e6]">
+          <CardHeader>
+            <CardTitle>Notas emitidas</CardTitle>
+            <CardDescription>
+              Histórico de NFS-e com número sequencial, tomador, valores e status.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {notes.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">
+                Nenhuma nota emitida ainda.
+              </p>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Nº</TableHead>
+                    <TableHead>Data</TableHead>
+                    <TableHead>Tomador</TableHead>
+                    <TableHead>Serviço</TableHead>
+                    <TableHead className="text-right">Bruto</TableHead>
+                    <TableHead className="text-right">Líquido</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {notes.map((n) => {
+                    const st = STATUS_LABEL[n.status] ?? { label: n.status, cls: 'bg-muted' }
+                    return (
+                      <TableRow key={n.id}>
+                        <TableCell className="font-medium">{n.number}</TableCell>
+                        <TableCell>{fmtDate(n.competence_date || n.created)}</TableCell>
+                        <TableCell>{n.tomador_data?.nome ?? '—'}</TableCell>
+                        <TableCell className="max-w-xs truncate">
+                          {serviceLabel(n.service_code)}
+                        </TableCell>
+                        <TableCell className="text-right">{brl(n.gross_value)}</TableCell>
+                        <TableCell className="text-right">{brl(n.net_value)}</TableCell>
+                        <TableCell>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-xs font-medium ${st.cls}`}
+                          >
+                            {st.label}
+                          </span>
+                        </TableCell>
+                        <TableCell>
+                          <Button variant="ghost" size="sm" onClick={() => setViewing(n)}>
+                            <Printer className="h-4 w-4" />
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Visualização / impressão */}
+      <Dialog open={!!viewing} onOpenChange={(o) => !o && setViewing(null)}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto print:max-h-none print:overflow-visible">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FileText className="h-5 w-5 text-[#024756]" />
+              NFS-e nº {viewing?.number}
+              <span className="ml-2">
+                <Badge variant="outline">
+                  {STATUS_LABEL[viewing?.status ?? '']?.label ?? viewing?.status}
+                </Badge>
+              </span>
+            </DialogTitle>
+          </DialogHeader>
+          {viewing && (
+            <div className="space-y-4 text-sm print:text-black">
+              <div className="rounded-lg border p-4 space-y-1">
+                <p className="font-semibold">Prestador</p>
+                <p>
+                  {emitter?.razao_social} — CNPJ {emitter?.cnpj}
+                </p>
+                {emitter?.im && <p>IM: {emitter.im}</p>}
+                {emitter?.endereco && <p>{emitter.endereco}</p>}
+                <p className="text-muted-foreground">
+                  Regime: {emitter?.regime} · Ambiente: {emitter?.ambiente}
+                </p>
+              </div>
+              <div className="rounded-lg border p-4 space-y-1">
+                <p className="font-semibold">Tomador</p>
+                <p>{viewing.tomador_data?.nome}</p>
+                <p>
+                  {viewing.tomador_data?.docTipo === 'cpf' ? 'CPF' : 'CNPJ'}:{' '}
+                  {viewing.tomador_data?.doc}
+                </p>
+                {viewing.tomador_data?.logradouro && (
+                  <p>
+                    {viewing.tomador_data.logradouro}, {viewing.tomador_data.numero} —{' '}
+                    {viewing.tomador_data.bairro}, {viewing.tomador_data.cidade}/
+                    {viewing.tomador_data.uf} — CEP {viewing.tomador_data.cep}
+                  </p>
+                )}
+                {viewing.tomador_data?.email && <p>{viewing.tomador_data.email}</p>}
+              </div>
+              <div className="rounded-lg border p-4 space-y-1">
+                <p className="font-semibold">Serviço</p>
+                <p>{serviceLabel(viewing.service_code)}</p>
+                <p>{viewing.service_description}</p>
+                <p>Competência: {fmtDate(viewing.competence_date)}</p>
+              </div>
+              <div className="rounded-lg border p-4 space-y-1">
+                <p className="font-semibold">Valores</p>
+                <p>Valor bruto: {brl(viewing.gross_value)}</p>
+                <p>
+                  ISS: {brl(viewing.iss_value)} {viewing.iss_retained ? '(retido)' : '(não retido)'}
+                </p>
+                {(Number(viewing.cbs_value) > 0 || Number(viewing.ibs_value) > 0) && (
+                  <>
+                    <p>CBS: {brl(viewing.cbs_value)}</p>
+                    <p>IBS: {brl(viewing.ibs_value)}</p>
+                  </>
+                )}
+                <p className="font-semibold">Valor líquido: {brl(viewing.net_value)}</p>
+              </div>
+              <div className="flex gap-2 print:hidden">
+                <Button variant="outline" onClick={() => window.print()}>
+                  <Printer className="mr-2 h-4 w-4" /> Imprimir
+                </Button>
+                <Button variant="outline" onClick={() => setViewing(null)}>
+                  <X className="mr-2 h-4 w-4" /> Fechar
+                </Button>
+              </div>
+            </div>
           )}
-        </CardFooter>
-      </Card>
+        </DialogContent>
+      </Dialog>
+
+      {loading === false && tab === 'notas' && notes.length > 0 && (
+        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          <RotateCcw className="h-3 w-3" /> Clique no ícone de impressão para visualizar a nota.
+        </p>
+      )}
     </div>
   )
 }
