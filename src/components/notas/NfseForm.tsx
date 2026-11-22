@@ -98,6 +98,15 @@ const EMPTY_TOMADOR: Tomador = {
 
 const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 
+// Normaliza datas que podem chegar como string ISO (PocketBase), Date ou vazio
+// e devolve 'YYYY-MM-DD' — só chama toISOString sobre um Date de verdade.
+const toISODate = (value: string | Date | undefined): string => {
+  if (!value) return new Date().toISOString().slice(0, 10)
+  if (typeof value === 'string') return value.slice(0, 10)
+  const d = value instanceof Date && !isNaN(value.getTime()) ? value : new Date()
+  return d.toISOString().slice(0, 10)
+}
+
 // Pré-preenchimento a partir de um título de Contas a Receber existente (fluxo
 // venda de serviços -> cobrança -> NFS-e): a nota fica VINCULADA ao título
 // (receivable_id) e o hook do servidor NÃO cria um segundo título.
@@ -136,9 +145,7 @@ export default function NfseForm({
     code: '',
     descricao: fromReceivable?.description || '',
     valor: fromReceivable?.amount || 0,
-    competencia: (fromReceivable?.competence || fromReceivable?.dueDate || new Date())
-      .toISOString()
-      .slice(0, 10),
+    competencia: toISODate(fromReceivable?.competence || fromReceivable?.dueDate),
     aliquotaIss: emitter?.iss_rate ?? 2,
     issRetido: false,
     exigibilidade: '1',
