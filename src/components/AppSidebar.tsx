@@ -52,7 +52,7 @@ type NavItem = {
 
 const servicosItems: NavItem[] = [
   { label: 'Orçamentos', to: '/servicos/orcamentos', icon: FileText },
-  { label: 'Vendas de serviços', to: '/pdv', icon: Store },
+  { label: 'Vendas de serviços', to: '/servicos/vendas', icon: Store },
   { label: 'Contratos', to: '/servicos/contratos', icon: FileSignature },
   { label: 'Ordens de serviço', to: '/servicos/ordens-de-servico', icon: ClipboardList },
   { label: 'Parcelas a receber', to: '/financeiro/receber', icon: ArrowUpToLine },

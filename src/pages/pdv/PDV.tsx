@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { useLocation } from 'react-router-dom'
 import {
   ShoppingCart,
   Search,
@@ -43,6 +44,27 @@ import { Label } from '@/components/ui/label'
 export default function PDV() {
   const { toast } = useToast()
   const { user } = useAuth()
+  const location = useLocation()
+  // Itens recebidos da tela "Vendas de serviços" (ação Clonar) pré-carregados
+  // no carrinho; após o primeiro processamento o state é limpo.
+  const [clonedItems, setClonedItems] = useState<
+    { product_id: string; name: string; price: number; qty: number }[]
+  >(() => {
+    const st = (location.state as any)?.cloneSale
+    return st?.items?.length ? st.items : []
+  })
+  const [cloneNotice, setCloneNotice] = useState<string>(
+    (location.state as any)?.cloneSale
+      ? `Venda nº ${(location.state as any).cloneSale.number} clonada — revise o carrinho e finalize.`
+      : '',
+  )
+
+  useEffect(() => {
+    if (cloneNotice) {
+      toast({ title: 'Clonar venda', description: cloneNotice })
+      setCloneNotice('')
+    }
+  }, [cloneNotice, toast])
 
   // Produtos REAIS do banco (coleção products) — mesma fonte do Estoque.
   const [products, setProducts] = useState<any[]>([])
@@ -95,6 +117,23 @@ export default function PDV() {
     loadBankAccounts()
     loadSalesCategory()
   }, [])
+
+  // Clonar venda (vinda de /servicos/vendas): pré-carrega o carrinho com os
+  // itens da venda original assim que os produtos do banco estiverem disponíveis.
+  useEffect(() => {
+    if (!clonedItems.length || products.length === 0) return
+    setCart(() => {
+      const items = []
+      for (const ci of clonedItems) {
+        const product = products.find((p) => p.id === ci.product_id)
+        if (!product) continue
+        items.push({ product, qty: ci.qty })
+      }
+      return items
+    })
+    setClonedItems([])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [products])
   // Recarrega produtos só em evento relevante (create/update/delete) — evita
   // refetch a cada subscribe (no mount o PocketBase dispara um evento inicial).
   useRealtime('products', (e) => {

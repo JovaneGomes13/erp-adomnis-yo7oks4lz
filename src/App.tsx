@@ -29,6 +29,7 @@ import VendasVendedor from './pages/pdv/VendasVendedor'
 import NotasFiscaisPDV from './pages/pdv/NotasFiscais'
 import CurvaABC from './pages/relatorios/CurvaABC'
 import ImportarXML from './pages/compras/ImportarXML'
+import VendasServicos from './pages/servicos/VendasServicos'
 import NotFound from './pages/NotFound'
 import {
   OrcamentosPage,
@@ -70,6 +71,7 @@ const App = () => (
             <Route path="/pdv/notas-fiscais" element={<NotasFiscaisPDV />} />
             <Route path="/relatorios/curva-abc" element={<CurvaABC />} />
             <Route path="/compras/importar-xml" element={<ImportarXML />} />
+            <Route path="/servicos/vendas" element={<VendasServicos />} />
             <Route path="/servicos/orcamentos" element={<OrcamentosPage />} />
             <Route path="/servicos/contratos" element={<ContratosPage />} />
             <Route path="/servicos/ordens-de-servico" element={<OrdensServicoPage />} />

@@ -33,6 +33,7 @@ const routeNames: Record<string, string> = {
   '/pdv/movimentacao': 'Movimentação de Caixa',
   '/pdv/vendas-vendedor': 'Vendas por Vendedor',
   '/pdv/notas-fiscais': 'Notas Fiscais (PDV)',
+  '/servicos/vendas': 'Vendas de serviços',
   '/servicos/orcamentos': 'Orçamentos',
   '/servicos/contratos': 'Contratos',
   '/servicos/ordens-de-servico': 'Ordens de serviço',

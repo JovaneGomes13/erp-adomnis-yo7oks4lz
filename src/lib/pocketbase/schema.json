@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-22T15:05:33.918Z",
+  "generatedAt": "2026-11-22T15:35:13.712Z",
   "collections": [
     {
       "name": "users",
@@ -768,6 +768,12 @@
           "required": false,
           "system": false,
           "collectionRef": "sellers"
+        },
+        {
+          "name": "number",
+          "type": "number",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": []
