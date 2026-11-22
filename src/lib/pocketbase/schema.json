@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-22T16:46:13.941Z",
+  "generatedAt": "2026-11-22T17:45:23.295Z",
   "collections": [
     {
       "name": "users",
@@ -1097,7 +1097,13 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["em_digitacao", "pronta_para_transmissao", "transmitida", "cancelada"]
+          "selectValues": [
+            "em_digitacao",
+            "pronta_para_transmissao",
+            "transmitida",
+            "cancelada",
+            "autorizada"
+          ]
         },
         {
           "name": "dps_payload",
@@ -1185,6 +1191,30 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "access_key",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_number",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "authorized_at",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "portal_protocol",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": []

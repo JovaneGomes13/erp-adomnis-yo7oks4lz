@@ -1,5 +1,15 @@
 import { useEffect, useState } from 'react'
-import { FileText, Loader2, Printer, RotateCcw, Settings2, Trash2, X } from 'lucide-react'
+import {
+  CheckCircle2,
+  FileText,
+  Loader2,
+  Printer,
+  RotateCcw,
+  Send,
+  Settings2,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -18,17 +28,20 @@ import {
   deleteNfseNote,
   getNfseEmitter,
   getNfseNotes,
+  isNfseAutorizada,
   type NfseEmitter,
   type NfseNote,
 } from '@/services/nfse'
 import NfseEmissorConfig from '@/components/notas/NfseEmissorConfig'
 import NfseDeleteDialog from '@/components/notas/NfseDeleteDialog'
 import NfseForm from '@/components/notas/NfseForm'
+import NfseTransmissaoDialog from '@/components/notas/NfseTransmissaoDialog'
 
 const STATUS_LABEL: Record<string, { label: string; cls: string }> = {
   em_digitacao: { label: 'Em digitação', cls: 'bg-amber-100 text-amber-800' },
   pronta_para_transmissao: { label: 'Pronta para transmissão', cls: 'bg-blue-100 text-blue-800' },
-  transmitida: { label: 'Transmitida', cls: 'bg-emerald-100 text-emerald-800' },
+  transmitida: { label: 'Autorizada', cls: 'bg-emerald-100 text-emerald-800' },
+  autorizada: { label: 'Autorizada', cls: 'bg-emerald-100 text-emerald-800' },
   cancelada: { label: 'Cancelada', cls: 'bg-red-100 text-red-800' },
 }
 
@@ -47,6 +60,7 @@ export default function EmitirNFSe() {
   const [viewing, setViewing] = useState<NfseNote | null>(null)
   const [deleting, setDeleting] = useState<NfseNote | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
+  const [transmitting, setTransmitting] = useState<NfseNote | null>(null)
 
   const reload = () => {
     setLoading(true)
@@ -216,6 +230,16 @@ export default function EmitirNFSe() {
                             <Button variant="ghost" size="sm" onClick={() => setViewing(n)}>
                               <Printer className="h-4 w-4" />
                             </Button>
+                            {n.status === 'pronta_para_transmissao' && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-7 border-[#024756] px-2 text-xs text-[#024756] hover:bg-[#024756]/5"
+                                onClick={() => setTransmitting(n)}
+                              >
+                                <Send className="mr-1 h-3.5 w-3.5" /> Transmitir
+                              </Button>
+                            )}
                             <Button
                               variant="ghost"
                               size="sm"
@@ -252,6 +276,33 @@ export default function EmitirNFSe() {
           </DialogHeader>
           {viewing && (
             <div className="space-y-4 text-sm print:text-black">
+              {isNfseAutorizada(viewing) && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-4 space-y-1">
+                  <p className="flex items-center gap-2 font-semibold text-emerald-800">
+                    <CheckCircle2 className="h-4 w-4" /> Autorizada no fisco
+                  </p>
+                  {viewing.access_key && (
+                    <p className="break-all font-mono text-xs">
+                      Chave de acesso: <strong>{viewing.access_key}</strong>
+                    </p>
+                  )}
+                  {viewing.fiscal_number && (
+                    <p>
+                      Número da NFS-e (fisco): <strong>{viewing.fiscal_number}</strong>
+                    </p>
+                  )}
+                  {viewing.authorized_at && (
+                    <p>
+                      Emissão no fisco:{' '}
+                      {new Date(viewing.authorized_at).toLocaleString('pt-BR', {
+                        dateStyle: 'short',
+                        timeStyle: 'short',
+                      })}
+                    </p>
+                  )}
+                  {viewing.portal_protocol && <p>Protocolo: {viewing.portal_protocol}</p>}
+                </div>
+              )}
               <div className="rounded-lg border p-4 space-y-1">
                 <p className="font-semibold">Prestador</p>
                 <p>
@@ -300,6 +351,23 @@ export default function EmitirNFSe() {
                 <p className="font-semibold">Valor líquido: {brl(viewing.net_value)}</p>
               </div>
               <div className="flex gap-2 print:hidden">
+                {viewing.status === 'pronta_para_transmissao' && (
+                  <Button
+                    variant="outline"
+                    className="border-[#024756] text-[#024756]"
+                    onClick={() => {
+                      setViewing(null)
+                      setTransmitting(viewing)
+                    }}
+                  >
+                    <Send className="mr-2 h-4 w-4" /> Transmitir
+                  </Button>
+                )}
+                {isNfseAutorizada(viewing) && (
+                  <div className="flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs text-emerald-800">
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Autorizada
+                  </div>
+                )}
                 <Button variant="outline" onClick={() => window.print()}>
                   <Printer className="mr-2 h-4 w-4" /> Imprimir
                 </Button>
@@ -318,12 +386,27 @@ export default function EmitirNFSe() {
         </p>
       )}
 
+      {tab === 'notas' && (
+        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          <CheckCircle2 className="h-3 w-3 text-emerald-600" /> Notas "Prontas para transmissão" têm
+          botão de transmissão pelo Emissor Nacional (nfse.gov.br/EmissorNacional).
+        </p>
+      )}
+
       <NfseDeleteDialog
         note={deleting}
         open={!!deleting}
         onOpenChange={(o) => !o && setDeleting(null)}
         onConfirm={handleDelete}
         busy={deleteBusy}
+      />
+
+      <NfseTransmissaoDialog
+        note={transmitting}
+        emitter={emitter}
+        open={!!transmitting}
+        onOpenChange={(o) => !o && setTransmitting(null)}
+        onAuthorized={reload}
       />
     </div>
   )

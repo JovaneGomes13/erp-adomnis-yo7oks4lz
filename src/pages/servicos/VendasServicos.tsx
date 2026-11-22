@@ -17,6 +17,7 @@ import {
   Trash2,
   Loader2,
   Receipt,
+  Send,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -54,9 +55,10 @@ import {
   deleteSaleCascade,
   type SaleRecord,
 } from '@/services/sales'
-import { getNfseEmitter, findNoteByReceivableId } from '@/services/nfse'
+import { getNfseEmitter, getNfseNote, findNoteByReceivableId, type NfseNote } from '@/services/nfse'
 import NfseForm, { type NfseFromReceivable } from '@/components/notas/NfseForm'
 import type { NfseEmitter } from '@/services/nfse'
+import NfseTransmissaoDialog from '@/components/notas/NfseTransmissaoDialog'
 import { NovaVendaServicoModal } from '@/components/vendas/NovaVendaServicoModal'
 
 const brl = (v: number) =>
@@ -84,7 +86,7 @@ const fmtDate = (iso: string) => {
     : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 
-type NfseInfo = { number: number | null; status?: string }
+type NfseInfo = { id?: string; number: number | null; status?: string }
 
 type SaleRow = SaleRecord & {
   customerName: string
@@ -119,12 +121,15 @@ export default function VendasServicos() {
   const [deleting, setDeleting] = useState(false)
 
   // Fluxo NFS-e (reaproveita NfseForm com receivable_id — sem segundo título)
-  const [nfseEmitter, setNfseEmitter] = useState<NfseEmitter | null>(null)
   const [nfseFrom, setNfseFrom] = useState<NfseFromReceivable | null>(null)
   const [nfseOpen, setNfseOpen] = useState(false)
   const [nfseBlockMsg, setNfseBlockMsg] = useState('')
   const [cloning, setCloning] = useState(false)
   const [novaVendaOpen, setNovaVendaOpen] = useState(false)
+  const [transmittingNote, setTransmittingNote] = useState<NfseNote | null>(null)
+  const [transmitOpen, setTransmitOpen] = useState(false)
+  const [nfseEmitter, setNfseEmitterState] = useState<NfseEmitter | null>(null)
+  const [nfseEmitterForTransmit, setNfseEmitterForTransmit] = useState<NfseEmitter | null>(null)
 
   const loadData = useCallback(async () => {
     try {
@@ -136,7 +141,7 @@ export default function VendasServicos() {
       })
       const map: Record<string, NfseInfo> = {}
       for (const n of notes as any[]) {
-        if (n.receivable_id) map[n.receivable_id] = { number: n.number, status: n.status }
+        if (n.receivable_id) map[n.receivable_id] = { id: n.id, number: n.number, status: n.status }
       }
       setNfseByReceivable(map)
     } catch (e) {
@@ -240,6 +245,31 @@ export default function VendasServicos() {
     })
   }
 
+  const openTransmission = async (row: SaleRow) => {
+    if (!row.nfse?.id) return
+    try {
+      const emitterCfg = nfseEmitter ?? (await getNfseEmitter())
+      if (!emitterCfg) {
+        toast({
+          title: 'Emissor não configurado',
+          description: 'Configure os dados do emissor em Notas > NFS-e > Configurações.',
+          variant: 'destructive',
+        })
+        return
+      }
+      setNfseEmitterForTransmit(emitterCfg)
+      const note = await getNfseNote(row.nfse.id)
+      setTransmittingNote(note)
+      setTransmitOpen(true)
+    } catch (err: any) {
+      toast({
+        title: 'Erro',
+        description: err?.message || 'Falha ao abrir a transmissão.',
+        variant: 'destructive',
+      })
+    }
+  }
+
   const openNfseFlow = async (row: SaleRow) => {
     if (!row.receivableId) {
       toast({
@@ -266,7 +296,8 @@ export default function VendasServicos() {
         )
         return
       }
-      setNfseEmitter(emitterCfg)
+      setNfseEmitterState(emitterCfg)
+      setNfseEmitterForTransmit(emitterCfg)
       setNfseFrom({
         receivableId: row.receivableId,
         description: row.receivable?.description || `Venda nº ${row.number}`,
@@ -589,9 +620,20 @@ export default function VendasServicos() {
                 </td>
                 <td className="p-3">
                   {row.nfse ? (
-                    <span className="text-[#024756]">
+                    <button
+                      className={cn(
+                        'text-[#024756] underline underline-offset-2 text-left',
+                        isNfseAutorizadaStatus(row.nfse.status) && 'text-emerald-700',
+                      )}
+                      onClick={() => openTransmission(row)}
+                    >
                       Visualizar nota fiscal (nº {row.nfse.number})
-                    </span>
+                      {isNfseAutorizadaStatus(row.nfse.status) && (
+                        <span className="ml-1 inline-flex items-center rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800">
+                          Autorizada
+                        </span>
+                      )}
+                    </button>
                   ) : (
                     <button
                       className="text-[#024756] underline underline-offset-2 disabled:opacity-50"
@@ -610,15 +652,26 @@ export default function VendasServicos() {
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-52">
-                      <DropdownMenuItem
-                        onClick={() => row.nfse && openNfseFlow(row)}
-                        disabled={!row.nfse}
-                      >
-                        <Eye className="w-4 h-4 mr-2" /> Visualizar nota fiscal
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => openNfseFlow(row)}>
-                        <FileSignature className="w-4 h-4 mr-2" /> Emitir NFS-e
-                      </DropdownMenuItem>
+                      {row.nfse && (
+                        <DropdownMenuItem onClick={() => openTransmission(row)}>
+                          <Eye className="w-4 h-4 mr-2" /> Visualizar nota fiscal
+                        </DropdownMenuItem>
+                      )}
+                      {row.nfse && isNfseAutorizadaStatus(row.nfse.status) && (
+                        <DropdownMenuItem onClick={() => openTransmission(row)}>
+                          <Receipt className="w-4 h-4 mr-2" /> Visualizar recibo
+                        </DropdownMenuItem>
+                      )}
+                      {row.nfse && !isNfseAutorizadaStatus(row.nfse.status) && (
+                        <DropdownMenuItem onClick={() => openTransmission(row)}>
+                          <Send className="w-4 h-4 mr-2" /> Transmitir
+                        </DropdownMenuItem>
+                      )}
+                      {!row.nfse && (
+                        <DropdownMenuItem onClick={() => openNfseFlow(row)}>
+                          <FileSignature className="w-4 h-4 mr-2" /> Emitir NFS-e
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem onClick={() => window.print()}>
                         <Printer className="w-4 h-4 mr-2" /> Imprimir
                       </DropdownMenuItem>
@@ -656,11 +709,18 @@ export default function VendasServicos() {
                 ? 'Como o título já está Recebido, a movimentação bancária será removida e o saldo da conta será estornado automaticamente pelos hooks do servidor.'
                 : 'Se houver título Pendente vinculado, ele também será excluído (sem impacto em saldo).'}
             </p>
-            {deleteTarget?.nfse && (
-              <p className="text-amber-700">
-                A NFS-e nº {deleteTarget.nfse.number} vinculada a esta venda também será excluída.
-              </p>
-            )}
+            {deleteTarget?.nfse &&
+              (isNfseAutorizadaStatus(deleteTarget.nfse.status) ? (
+                <p className="text-rose-700 font-medium">
+                  Atenção: a NFS-e nº {deleteTarget.nfse.number} vinculada a esta venda está
+                  Autorizada no fisco. Antes de excluir, CANCELE a nota no portal do Emissor
+                  Nacional (nfse.gov.br) — a exclusão no ERP não substitui o cancelamento fiscal.
+                </p>
+              ) : (
+                <p className="text-amber-700">
+                  A NFS-e nº {deleteTarget.nfse.number} vinculada a esta venda também será excluída.
+                </p>
+              ))}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeleteTarget(null)}>
@@ -711,6 +771,15 @@ export default function VendasServicos() {
         </DialogContent>
       </Dialog>
 
+      {/* Transmissão ao Emissor Nacional */}
+      <NfseTransmissaoDialog
+        note={transmittingNote}
+        emitter={nfseEmitterForTransmit}
+        open={transmitOpen}
+        onOpenChange={setTransmitOpen}
+        onAuthorized={loadData}
+      />
+
       {/* Nova venda de serviço — formulário em modal (Conta Azul), não o PDV */}
       <NovaVendaServicoModal
         open={novaVendaOpen}
@@ -720,6 +789,10 @@ export default function VendasServicos() {
       />
     </div>
   )
+}
+
+function isNfseAutorizadaStatus(status?: string) {
+  return status === 'autorizada' || status === 'transmitida'
 }
 
 function SituationBadge({ situation }: { situation: SaleRow['situation'] }) {

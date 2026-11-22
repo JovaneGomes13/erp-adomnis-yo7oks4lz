@@ -16,11 +16,18 @@ export type NfseEmitter = {
   updated: string
 }
 
+export type NfseNoteStatus =
+  | 'em_digitacao'
+  | 'pronta_para_transmissao'
+  | 'transmitida'
+  | 'cancelada'
+  | 'autorizada'
+
 export type NfseNote = {
   id: string
   user_id: string
   number: number
-  status: 'em_digitacao' | 'pronta_para_transmissao' | 'transmitida' | 'cancelada'
+  status: NfseNoteStatus
   dps_payload: Record<string, any>
   iss_value: number
   iss_retained: boolean
@@ -33,8 +40,41 @@ export type NfseNote = {
   gross_value: number
   net_value: number
   receivable_id: string
+  // Transmissão assistida (Emissor Nacional — portal gov.br): resultado registrado
+  // pelo usuário após emitir no portal. Nada é transmitido pela API do ERP.
+  access_key: string
+  fiscal_number: string
+  authorized_at: string
+  portal_protocol: string
   created: string
   updated: string
+}
+
+// Nota autorizada = transmitida no Emissor Nacional e validada ('transmitida' é
+// aceito por compatibilidade com registros criados antes do campo 'autorizada').
+export const isNfseAutorizada = (note?: Pick<NfseNote, 'status'> | null) =>
+  note?.status === 'autorizada' || note?.status === 'transmitida'
+
+// Registro da autorização: o usuário emite no portal nfse.gov.br/EmissorNacional
+// (login gov.br → Emitir → conferir → emitir) e cola aqui a chave de 44 dígitos e
+// o número da NFS-e. Grava status 'autorizada' + data/hora do fisco + protocolo.
+export const authorizeNfseNote = (
+  id: string,
+  data: {
+    access_key: string
+    fiscal_number: string
+    authorized_at?: string
+    portal_protocol?: string
+  },
+) => {
+  const payload: Record<string, any> = {
+    status: 'autorizada',
+    access_key: data.access_key,
+    fiscal_number: data.fiscal_number,
+  }
+  if (data.authorized_at) payload.authorized_at = data.authorized_at
+  if (data.portal_protocol) payload.portal_protocol = data.portal_protocol
+  return pb.collection('nfse_notes').update<NfseNote>(id, payload)
 }
 
 export const getNfseEmitter = async (): Promise<NfseEmitter | null> => {
