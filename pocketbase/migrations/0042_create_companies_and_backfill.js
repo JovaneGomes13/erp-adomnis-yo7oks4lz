@@ -5,15 +5,16 @@
 // Tudo idempotente: só acrescenta se o campo/coleção ainda não existir.
 //
 // Backfill: a empresa padrão "Minha Empresa" é criada (uma única vez) e TODOS
-// os registros existentes das coleções de negócio são apontados para ela —
-// contagem conferida no final (log com criadas/limpas). O campo `company` não
-// é required: registros legados sem vínculo continuam visíveis para o usuário
-// da empresa padrão (a regra de API trata company vazio como "da empresa").
+// os registros existentes das coleções de negócio são apontados para ela.
+// O backfill usa SQL BRUTO (UPDATE ... SET company) — NUNCA record.save:
+// salvar registros existentes dispararia os hooks de negócio (baixa de títulos,
+// saldo bancário) e duplicaria movimentações. O campo `company` não é required:
+// registros criados sem vínculo continuam visíveis (a regra de API trata
+// company vazio como "da empresa").
 //
 // Regras de API: list/view/update/delete restritas a registros da company do
 // usuário autenticado (além do user_id já existente). Registros sem company
-// (legado/backfill pendente) continuam visíveis para o dono (user_id) — a
-// empresa padrão fica com todos os registros antigos.
+// (legado) continuam visíveis para o dono (user_id).
 //
 // NÃO altera: saldos (on_bank_transaction_balance), baixa de títulos
 // (on_title_settlement), numeração de vendas/notas, fluxo NFS-e.
@@ -23,7 +24,7 @@ migrate(
     let companiesCol = null
     try {
       companiesCol = app.findCollectionByNameOrId('companies')
-    } catch (_) {
+    } catch (err) {
       companiesCol = null
     }
 
@@ -33,11 +34,11 @@ migrate(
         name: 'companies',
         type: 'base',
         listRule:
-          "@request.auth.id != '' && (owner_user = @request.auth.id || @request.auth.company = id)",
+          "@request.auth.id != '' && (owner_user.id = @request.auth.id || @request.auth.company.id = id)",
         viewRule:
-          "@request.auth.id != '' && (owner_user = @request.auth.id || @request.auth.company = id)",
+          "@request.auth.id != '' && (owner_user.id = @request.auth.id || @request.auth.company.id = id)",
         createRule: "@request.auth.id != ''",
-        updateRule: "@request.auth.id != '' && owner_user = @request.auth.id",
+        updateRule: "@request.auth.id != '' && owner_user.id = @request.auth.id",
         deleteRule: null,
         fields: [
           new TextField({ name: 'name', required: true, max: 200 }),
@@ -56,39 +57,52 @@ migrate(
         ],
       })
       app.save(companiesCol)
+      console.log('0042: coleção companies criada')
+    }
+    const companiesColId = app.findCollectionByNameOrId('companies').id
+
+    // ---------- 2) Campo company no usuário (ANTES das regras que usam
+    // @request.auth.company) + empresa padrão ----------
+    const usersCol = app.findCollectionByNameOrId('users')
+    if (!usersCol.fields.getByName('company')) {
+      usersCol.fields.add(
+        new RelationField({ name: 'company', collectionId: companiesColId, maxSelect: 1 }),
+      )
+      app.save(usersCol)
     }
 
-    // ---------- 2) Empresa padrão "Minha Empresa" (idempotente) ----------
-    let defaultCompany = null
+    // Empresa padrão "Minha Empresa" (idempotente; reaproveita qualquer empresa
+    // já existente antes de criar uma nova).
+    let defaultCompanyId = ''
     try {
-      defaultCompany = app.findFirstRecordByFilter('companies', "name = 'Minha Empresa'")
-    } catch (_) {
-      defaultCompany = null
+      const existing = app.findRecordsByFilter('companies', '', '-created', 1, 0)
+      if (existing.length > 0) {
+        defaultCompanyId = existing[0].id
+      }
+    } catch (err) {
+      defaultCompanyId = ''
     }
-    if (!defaultCompany) {
-      // Procura qualquer empresa já existente antes de criar (idempotência).
-      let any = []
+    if (!defaultCompanyId) {
+      const col = app.findCollectionByNameOrId('companies')
+      const defaultCompany = new Record(col)
+      defaultCompany.set('name', 'Minha Empresa')
+      defaultCompany.set('active', true)
+      // owner_user: usuário admin existente, se houver.
       try {
-        any = app.findRecordsByFilter('companies', '', '', 1, 0)
-      } catch (_) {
-        any = []
-      }
-      if (any.length > 0) {
-        defaultCompany = any[0]
-      } else {
-        const col = app.findCollectionByNameOrId('companies')
-        defaultCompany = new Record(col)
-        defaultCompany.set('name', 'Minha Empresa')
-        defaultCompany.set('active', true)
-        // owner_user: primeiro usuário admin existente, se houver.
-        try {
-          const admin = app.findFirstRecordByFilter('users', '', '-created')
-          if (admin) defaultCompany.set('owner_user', admin.id)
-        } catch (_) {}
-        app.save(defaultCompany)
-      }
+        const admin = app.findRecordsByFilter('users', '', '-created', 1, 0)
+        if (admin.length > 0) defaultCompany.set('owner_user', admin[0].id)
+      } catch (err) {}
+      app.save(defaultCompany)
+      defaultCompanyId = defaultCompany.id
+      console.log('0042: empresa padrão criada: ' + defaultCompanyId)
     }
-    const defaultCompanyId = defaultCompany.id
+
+    // Backfill dos usuários sem empresa -> empresa padrão (SQL bruto).
+    app
+      .db()
+      .newQuery("UPDATE users SET company = {:cid} WHERE company IS NULL OR company = ''")
+      .bind({ cid: defaultCompanyId })
+      .execute()
 
     // ---------- 3) Campo company nas coleções de negócio + backfill ----------
     const businessCollections = [
@@ -118,83 +132,45 @@ migrate(
       }
 
       if (!col.fields.getByName('company')) {
-        col.fields.add({
-          name: 'company',
-          type: 'relation',
-          collectionId: companiesCol.id,
-          maxSelect: 1,
-          required: false,
-        })
+        col.fields.add(
+          new RelationField({ name: 'company', collectionId: companiesColId, maxSelect: 1 }),
+        )
         app.save(col)
       }
 
-      // Backfill: aponta os registros sem empresa para a empresa padrão.
-      let records = []
+      // Backfill por SQL bruto: aponta os registros sem empresa para a empresa
+      // padrão. Nunca via record.save (dispararia hooks de negócio).
+      let count = 0
       try {
-        records = app.findRecordsByFilter(colName, "company = ''", '', 0, 0)
-      } catch (_) {
-        records = []
-      }
-      for (const rec of records) {
-        try {
-          rec.set('company', defaultCompanyId)
-          app.save(rec)
-          totalBackfilled++
-        } catch (err) {
-          console.log('0042: backfill falhou em ' + colName + '/' + rec.id + ':', err)
-        }
-      }
-    }
-
-    // ---------- 4) Campo company no usuário ----------
-    const usersCol2 = app.findCollectionByNameOrId('users')
-    if (!usersCol2.fields.getByName('company')) {
-      usersCol2.fields.add({
-        name: 'company',
-        type: 'relation',
-        collectionId: companiesCol.id,
-        maxSelect: 1,
-        required: false,
-      })
-      app.save(usersCol2)
-    }
-
-    // Backfill dos usuários sem empresa -> empresa padrão.
-    let users = []
-    try {
-      users = app.findRecordsByFilter('users', "company = ''", '', 0, 0)
-    } catch (_) {
-      users = []
-    }
-    let usersBackfilled = 0
-    for (const u of users) {
-      try {
-        u.set('company', defaultCompanyId)
-        app.save(u)
-        usersBackfilled++
+        const pending = app.findRecordsByFilter(colName, "company = ''", '', 0, 0)
+        count = pending.length
       } catch (err) {
-        console.log('0042: backfill de usuário falhou para ' + u.id + ':', err)
+        count = 0
+      }
+      if (count > 0) {
+        app
+          .db()
+          .newQuery(
+            'UPDATE ' + colName + " SET company = {:cid} WHERE company IS NULL OR company = ''",
+          )
+          .bind({ cid: defaultCompanyId })
+          .execute()
+        totalBackfilled += count
       }
     }
 
-    // ---------- 5) Regras de API por company ----------
+    // ---------- 4) Regras de API por company ----------
     // Padrão: list/view/update/delete por company do usuário autenticado.
     // Registros SEM company (legado) continuam acessíveis ao dono (user_id).
-    const rules = {
-      list: "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
-      view: "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
-      update:
-        "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
-      delete:
-        "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
-    }
+    const rule =
+      "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
     for (const colName of businessCollections) {
       try {
         const col = app.findCollectionByNameOrId(colName)
-        col.listRule = rules.list
-        col.viewRule = rules.view
-        col.updateRule = rules.update
-        col.deleteRule = rules.delete
+        col.listRule = rule
+        col.viewRule = rule
+        col.updateRule = rule
+        col.deleteRule = rule
         app.save(col)
       } catch (err) {
         console.log('0042: falha ao aplicar regras em ' + colName + ':', err)
@@ -205,9 +181,7 @@ migrate(
       '0042: empresa padrão = ' +
         defaultCompanyId +
         '; registros backfillados = ' +
-        totalBackfilled +
-        '; usuários backfillados = ' +
-        usersBackfilled,
+        totalBackfilled,
     )
   },
   (app) => {

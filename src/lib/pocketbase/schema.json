@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-23T23:26:07.032Z",
+  "generatedAt": "2026-11-23T23:41:23.798Z",
   "collections": [
     {
       "name": "users",
@@ -37,6 +37,13 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
         }
       ],
       "indexes": [
@@ -48,11 +55,11 @@
       "name": "customers",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && user_id = @request.auth.id",
-        "view": "@request.auth.id != '' && user_id = @request.auth.id",
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
         "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != '' && user_id = @request.auth.id",
-        "delete": "@request.auth.id != '' && user_id = @request.auth.id"
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
       },
       "fields": [
         {
@@ -142,6 +149,13 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
         }
       ],
       "indexes": [
@@ -152,11 +166,11 @@
       "name": "products",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && user_id = @request.auth.id",
-        "view": "@request.auth.id != '' && user_id = @request.auth.id",
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
         "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != '' && user_id = @request.auth.id",
-        "delete": "@request.auth.id != '' && user_id = @request.auth.id"
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
       },
       "fields": [
         {
@@ -234,6 +248,13 @@
           "required": false,
           "system": false,
           "selectValues": ["Ativo", "Inativo"]
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
         }
       ],
       "indexes": []
@@ -242,11 +263,11 @@
       "name": "suppliers",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && user_id = @request.auth.id",
-        "view": "@request.auth.id != '' && user_id = @request.auth.id",
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
         "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != '' && user_id = @request.auth.id",
-        "delete": "@request.auth.id != '' && user_id = @request.auth.id"
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
       },
       "fields": [
         {
@@ -329,6 +350,13 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
         }
       ],
       "indexes": [
@@ -339,11 +367,11 @@
       "name": "accounts_payable",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && user_id = @request.auth.id",
-        "view": "@request.auth.id != '' && user_id = @request.auth.id",
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
         "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != '' && user_id = @request.auth.id",
-        "delete": "@request.auth.id != '' && user_id = @request.auth.id"
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
       },
       "fields": [
         {
@@ -431,6 +459,13 @@
           "required": false,
           "system": false,
           "collectionRef": "financial_categories"
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
         }
       ],
       "indexes": []
@@ -439,11 +474,11 @@
       "name": "accounts_receivable",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && user_id = @request.auth.id",
-        "view": "@request.auth.id != '' && user_id = @request.auth.id",
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
         "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != '' && user_id = @request.auth.id",
-        "delete": "@request.auth.id != '' && user_id = @request.auth.id"
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
       },
       "fields": [
         {
@@ -525,6 +560,13 @@
           "required": false,
           "system": false,
           "collectionRef": "sales"
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
         }
       ],
       "indexes": []
@@ -533,11 +575,11 @@
       "name": "bank_accounts",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && user_id = @request.auth.id",
-        "view": "@request.auth.id != '' && user_id = @request.auth.id",
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
         "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != '' && user_id = @request.auth.id",
-        "delete": "@request.auth.id != '' && user_id = @request.auth.id"
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
       },
       "fields": [
         {
@@ -612,6 +654,13 @@
           "type": "date",
           "required": false,
           "system": false
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
         }
       ],
       "indexes": []
@@ -620,11 +669,11 @@
       "name": "bank_transactions",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && user_id = @request.auth.id",
-        "view": "@request.auth.id != '' && user_id = @request.auth.id",
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
         "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != '' && user_id = @request.auth.id",
-        "delete": "@request.auth.id != '' && user_id = @request.auth.id"
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
       },
       "fields": [
         {
@@ -706,6 +755,13 @@
           "required": false,
           "system": false,
           "collectionRef": "bank_transactions"
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
         }
       ],
       "indexes": [
@@ -716,11 +772,11 @@
       "name": "sales",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && user_id = @request.auth.id",
-        "view": "@request.auth.id != '' && user_id = @request.auth.id",
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
         "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != '' && user_id = @request.auth.id",
-        "delete": "@request.auth.id != '' && user_id = @request.auth.id"
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
       },
       "fields": [
         {
@@ -786,6 +842,13 @@
           "type": "text",
           "required": false,
           "system": false
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
         }
       ],
       "indexes": []
@@ -794,11 +857,11 @@
       "name": "sale_items",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && user_id = @request.auth.id",
-        "view": "@request.auth.id != '' && user_id = @request.auth.id",
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
         "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != '' && user_id = @request.auth.id",
-        "delete": "@request.auth.id != '' && user_id = @request.auth.id"
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
       },
       "fields": [
         {
@@ -853,6 +916,13 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
         }
       ],
       "indexes": []
@@ -861,11 +931,11 @@
       "name": "sellers",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && user_id = @request.auth.id",
-        "view": "@request.auth.id != '' && user_id = @request.auth.id",
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
         "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != '' && user_id = @request.auth.id",
-        "delete": "@request.auth.id != '' && user_id = @request.auth.id"
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
       },
       "fields": [
         {
@@ -912,6 +982,13 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
         }
       ],
       "indexes": []
@@ -920,11 +997,11 @@
       "name": "financial_categories",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && user_id = @request.auth.id",
-        "view": "@request.auth.id != '' && user_id = @request.auth.id",
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
         "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != '' && user_id = @request.auth.id",
-        "delete": "@request.auth.id != '' && user_id = @request.auth.id"
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
       },
       "fields": [
         {
@@ -967,6 +1044,13 @@
           "required": false,
           "system": false,
           "collectionRef": "financial_categories"
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
         }
       ],
       "indexes": []
@@ -975,11 +1059,11 @@
       "name": "nfse_emitters",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && user_id = @request.auth.id",
-        "view": "@request.auth.id != '' && user_id = @request.auth.id",
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
         "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != '' && user_id = @request.auth.id",
-        "delete": "@request.auth.id != '' && user_id = @request.auth.id"
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
       },
       "fields": [
         {
@@ -1064,6 +1148,13 @@
           "type": "number",
           "required": false,
           "system": false
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
         }
       ],
       "indexes": []
@@ -1072,11 +1163,11 @@
       "name": "nfse_notes",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && user_id = @request.auth.id",
-        "view": "@request.auth.id != '' && user_id = @request.auth.id",
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
         "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != '' && user_id = @request.auth.id",
-        "delete": "@request.auth.id != '' && user_id = @request.auth.id"
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
       },
       "fields": [
         {
@@ -1215,8 +1306,28 @@
           "type": "text",
           "required": false,
           "system": false
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
         }
       ],
+      "indexes": []
+    },
+    {
+      "name": "companies",
+      "type": "base",
+      "apiRules": {
+        "list": null,
+        "view": null,
+        "create": null,
+        "update": null,
+        "delete": null
+      },
+      "fields": [],
       "indexes": []
     }
   ]
