@@ -29,6 +29,7 @@ import {
   FolderTree,
   UserCheck,
   Terminal,
+  Building2,
   type LucideIcon,
 } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -112,6 +113,7 @@ const relatoriosItems: NavItem[] = [
 ]
 
 const configuracoesItems: NavItem[] = [
+  { label: 'Minha empresa', to: '/configuracoes/minha-empresa', icon: Building2 },
   { label: 'Emissor NFS-e (prestador)', to: '/notas/nfse', icon: Receipt },
   { label: 'Contas Financeiras', to: '/financeiro/contas', icon: Landmark },
   { label: 'Configurações Fiscais', to: '/notas/configuracoes', icon: FileCheck2 },

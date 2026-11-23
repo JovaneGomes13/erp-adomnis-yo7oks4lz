@@ -10,7 +10,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { useLocation } from 'react-router-dom'
+import { useLocation, Link } from 'react-router-dom'
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -66,6 +66,13 @@ const routeGroups: { prefix: string; group: string; names: Record<string, string
       '/notas/nfse': 'Emissor NFS-e',
       '/notas/historico': 'Histórico de Notas',
       '/notas/configuracoes': 'Configurações Fiscais',
+    },
+  },
+  {
+    prefix: '/configuracoes',
+    group: 'Configurações',
+    names: {
+      '/configuracoes/minha-empresa': 'Minha empresa',
     },
   },
   {
@@ -166,7 +173,9 @@ export function AppHeader() {
             <DropdownMenuContent align="end">
               <DropdownMenuLabel>Minha Conta</DropdownMenuLabel>
               <DropdownMenuSeparator />
-              <DropdownMenuItem>Configurações</DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <Link to="/configuracoes/minha-empresa">Minha empresa</Link>
+              </DropdownMenuItem>
               <DropdownMenuItem>Suporte</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem className="text-rose-500">Sair do sistema</DropdownMenuItem>

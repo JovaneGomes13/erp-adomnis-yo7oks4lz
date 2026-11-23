@@ -1,4 +1,5 @@
 import pb from '@/lib/pocketbase/client'
+import { withCompanyFilter, withCompany } from '@/lib/company'
 
 export type SaleRecord = {
   id: string
@@ -29,14 +30,17 @@ export type SaleItemRecord = {
 // para cliente não existe no schema — o cliente vem do título de Contas a
 // Receber vinculado (accounts_receivable.sale_id), montado na tela.
 export async function getSales(): Promise<SaleRecord[]> {
-  return (await pb.collection('sales').getFullList({ sort: '-created' })) as unknown as SaleRecord[]
+  return (await pb.collection('sales').getFullList({
+    sort: '-created',
+    filter: withCompanyFilter(),
+  })) as unknown as SaleRecord[]
 }
 
 // Títulos de Contas a Receber vinculados a vendas (accounts_receivable.sale_id):
 // fonte do cliente (expand) e da situação financeira de cada venda.
 export async function getReceivablesBySale(): Promise<any[]> {
   return (await pb.collection('accounts_receivable').getFullList({
-    filter: 'sale_id != ""',
+    filter: withCompanyFilter('sale_id != ""'),
     sort: '-created',
     expand: 'customer_id',
   })) as unknown as any[]
@@ -44,7 +48,7 @@ export async function getReceivablesBySale(): Promise<any[]> {
 
 export async function getSaleItems(saleId: string): Promise<SaleItemRecord[]> {
   return (await pb.collection('sale_items').getFullList({
-    filter: `sale_id = "${saleId}"`,
+    filter: withCompanyFilter(`sale_id = "${saleId}"`),
     sort: 'created',
     expand: 'product_id',
   })) as unknown as SaleItemRecord[]
@@ -67,11 +71,11 @@ export async function deleteSaleCascade(
 
   // 2) títulos vinculados à venda (e notas NFS-e deles)
   const receivables = await pb.collection('accounts_receivable').getFullList({
-    filter: `sale_id = "${saleId}"`,
+    filter: withCompanyFilter(`sale_id = "${saleId}"`),
   })
   for (const rec of receivables) {
     const notes = await pb.collection('nfse_notes').getFullList({
-      filter: `receivable_id = "${rec.id}"`,
+      filter: withCompanyFilter(`receivable_id = "${rec.id}"`),
     })
     for (const note of notes) {
       progress('Excluindo nota fiscal vinculada...')
@@ -83,7 +87,7 @@ export async function deleteSaleCascade(
 
   // 3) itens da venda
   const items = await pb.collection('sale_items').getFullList({
-    filter: `sale_id = "${saleId}"`,
+    filter: withCompanyFilter(`sale_id = "${saleId}"`),
   })
   for (const item of items) {
     progress('Excluindo itens da venda...')

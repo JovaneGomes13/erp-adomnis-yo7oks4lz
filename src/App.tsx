@@ -30,6 +30,7 @@ import NotasFiscaisPDV from './pages/pdv/NotasFiscais'
 import CurvaABC from './pages/relatorios/CurvaABC'
 import ImportarXML from './pages/compras/ImportarXML'
 import VendasServicos from './pages/servicos/VendasServicos'
+import MinhaEmpresa from './pages/configuracoes/MinhaEmpresa'
 import NotFound from './pages/NotFound'
 import {
   OrcamentosPage,
@@ -60,6 +61,7 @@ const App = () => (
             <Route path="/notas/nfse" element={<EmitirNFSe />} />
             <Route path="/notas/historico" element={<HistoricoNotas />} />
             <Route path="/notas/configuracoes" element={<ConfiguracoesFiscais />} />
+            <Route path="/configuracoes/minha-empresa" element={<MinhaEmpresa />} />
             <Route path="/cadastros/clientes" element={<Clientes />} />
             <Route path="/cadastros/fornecedores" element={<Fornecedores />} />
             <Route path="/cadastros/produtos" element={<Produtos />} />

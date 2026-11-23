@@ -1,4 +1,5 @@
 import pb from '@/lib/pocketbase/client'
+import { withCompanyFilter, withCompany } from '@/lib/company'
 
 export type NfseEmitter = {
   id: string
@@ -78,7 +79,7 @@ export const authorizeNfseNote = (
 }
 
 export const getNfseEmitter = async (): Promise<NfseEmitter | null> => {
-  const rows = await pb.collection('nfse_emitters').getList(1, 1)
+  const rows = await pb.collection('nfse_emitters').getList(1, 1, { filter: withCompanyFilter() })
   return (rows.items[0] as NfseEmitter) ?? null
 }
 
@@ -88,17 +89,23 @@ export const saveNfseEmitter = async (data: Partial<NfseEmitter>) => {
   if (existing) {
     return pb.collection('nfse_emitters').update<NfseEmitter>(existing.id, { ...data, user_id })
   }
-  return pb.collection('nfse_emitters').create<NfseEmitter>({ ...data, user_id })
+  return pb
+    .collection('nfse_emitters')
+    .create<NfseEmitter>({ ...withCompany(data as Record<string, any>), user_id })
 }
 
 export const getNfseNotes = () =>
-  pb.collection('nfse_notes').getFullList<NfseNote>({ sort: '-created', expand: 'receivable_id' })
+  pb.collection('nfse_notes').getFullList<NfseNote>({
+    sort: '-created',
+    filter: withCompanyFilter(),
+    expand: 'receivable_id',
+  })
 
 // Verifica se um título de Contas a Receber já tem NFS-e emitida/vinculada —
 // usado para bloquear a segunda emissão sobre o mesmo título.
 export const findNoteByReceivableId = async (receivableId: string) => {
   const rows = await pb.collection('nfse_notes').getList(1, 1, {
-    filter: `receivable_id = "${receivableId}"`,
+    filter: withCompanyFilter(`receivable_id = "${receivableId}"`),
   })
   return rows.items[0] ?? null
 }
@@ -111,7 +118,9 @@ export const getNfseNote = (id: string) => pb.collection('nfse_notes').getOne<Nf
 // nota apenas referencia o existente.
 export const createNfseNote = (data: Partial<NfseNote>) => {
   const user_id = pb.authStore.record?.id
-  return pb.collection('nfse_notes').create<NfseNote>({ ...data, user_id })
+  return pb
+    .collection('nfse_notes')
+    .create<NfseNote>({ ...withCompany(data as Record<string, any>), user_id })
 }
 
 // Exclui a nota; o hook on_nfse_note_delete.js exclui também o título em

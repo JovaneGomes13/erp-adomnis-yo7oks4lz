@@ -1,4 +1,5 @@
 import pb from '@/lib/pocketbase/client'
+import { withCompanyFilter, withCompany } from '@/lib/company'
 
 export type CustomerRecord = {
   id: string
@@ -19,12 +20,18 @@ export type CustomerRecord = {
 }
 
 export const getCustomers = () =>
-  pb.collection('customers').getFullList<CustomerRecord>({ sort: '-created' })
+  pb.collection('customers').getFullList<CustomerRecord>({
+    sort: '-created',
+    filter: withCompanyFilter(),
+  })
 
 export const createCustomer = async (data: Partial<CustomerRecord>) => {
   const user_id = pb.authStore.record?.id
   if (!user_id) throw new Error('Usuário não autenticado')
-  return pb.collection('customers').create<CustomerRecord>({ ...data, user_id })
+  return pb.collection('customers').create<CustomerRecord>({
+    ...withCompany(data as Record<string, any>),
+    user_id,
+  })
 }
 
 export const updateCustomer = (id: string, data: Partial<CustomerRecord>) =>

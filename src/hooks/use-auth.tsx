@@ -1,8 +1,20 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
 import pb from '@/lib/pocketbase/client'
 
+export type CompanyInfo = {
+  id: string
+  name: string
+  cnpj: string
+  email?: string
+  phone?: string
+}
+
 interface AuthContextType {
   user: any
+  company: CompanyInfo | null
+  companyId: string | undefined
+  /** Atualiza os dados da empresa em cache local (tela Minha Empresa). */
+  setCompany: (c: CompanyInfo | null) => void
   loading: boolean
 }
 
@@ -16,7 +28,31 @@ export const useAuth = () => {
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<any>(pb.authStore.record)
+  const [company, setCompany] = useState<CompanyInfo | null>(null)
   const [loading, setLoading] = useState(true)
+
+  // Carrega a empresa do usuário (users.company -> companies). Falha é silenciosa:
+  // sem empresa o app segue no modo legado (user_id only).
+  const loadCompany = async (record: any) => {
+    try {
+      const cid = record?.company
+      if (cid && typeof cid === 'string') {
+        const c = await pb.collection('companies').getOne(cid)
+        setCompany({
+          id: c.id,
+          name: c.name || '',
+          cnpj: c.cnpj || '',
+          email: c.email || undefined,
+          phone: c.phone || undefined,
+        })
+      } else {
+        setCompany(null)
+      }
+    } catch (e) {
+      console.error('Falha ao carregar a empresa do usuário', e)
+      setCompany(null)
+    }
+  }
 
   useEffect(() => {
     const autoLogin = async () => {
@@ -29,6 +65,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           console.error('Auto login failed', e)
         }
       }
+      await loadCompany(pb.authStore.record)
       setLoading(false)
     }
 
@@ -36,6 +73,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     const unsubscribe = pb.authStore.onChange((_token, record) => {
       setUser(record)
+      loadCompany(record)
     })
 
     return () => {
@@ -43,5 +81,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   }, [])
 
-  return <AuthContext.Provider value={{ user, loading }}>{children}</AuthContext.Provider>
+  return (
+    <AuthContext.Provider value={{ user, company, companyId: company?.id, setCompany, loading }}>
+      {children}
+    </AuthContext.Provider>
+  )
 }
