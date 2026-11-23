@@ -12,6 +12,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import pb from '@/lib/pocketbase/client'
+import { withCompanyFilter } from '@/lib/company'
 import { useRealtime } from '@/hooks/use-realtime'
 import { AjusteEstoqueModal } from '@/components/estoque/AjusteEstoqueModal'
 
@@ -23,7 +24,10 @@ export default function Estoque() {
 
   const loadData = async () => {
     try {
-      const data = await pb.collection('products').getFullList({ sort: '-created' })
+      const data = await pb.collection('products').getFullList({
+        sort: '-created',
+        filter: withCompanyFilter(),
+      })
       setProducts(data)
     } catch (e) {
       console.error(e)

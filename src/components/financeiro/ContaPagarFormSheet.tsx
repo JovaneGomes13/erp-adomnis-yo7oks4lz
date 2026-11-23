@@ -20,6 +20,7 @@ import {
 import { useAuth } from '@/hooks/use-auth'
 import pb from '@/lib/pocketbase/client'
 import { createAccountPayable, updateAccountPayable } from '@/services/financial'
+import { withCompanyFilter, withCompany } from '@/lib/company'
 import { parseNFeXML } from '@/lib/xml-parser'
 
 export function ContaPagarFormSheet({ modal, onClose, onSuccess, toast }: any) {
@@ -33,10 +34,16 @@ export function ContaPagarFormSheet({ modal, onClose, onSuccess, toast }: any) {
   useEffect(() => {
     if (open) {
       setXmlData({})
-      pb.collection('suppliers').getFullList().then(setSuppliers).catch(console.error)
-      pb.collection('bank_accounts').getFullList().then(setBankAccounts).catch(console.error)
+      pb.collection('suppliers')
+        .getFullList({ filter: withCompanyFilter() })
+        .then(setSuppliers)
+        .catch(console.error)
+      pb.collection('bank_accounts')
+        .getFullList({ filter: withCompanyFilter() })
+        .then(setBankAccounts)
+        .catch(console.error)
       pb.collection('financial_categories')
-        .getFullList({ filter: "type='Despesa'" })
+        .getFullList({ filter: withCompanyFilter("type='Despesa'") })
         .then(setCategories)
         .catch(console.error)
     }
@@ -57,15 +64,17 @@ export function ContaPagarFormSheet({ modal, onClose, onSuccess, toast }: any) {
       try {
         const existing = await pb
           .collection('suppliers')
-          .getFirstListItem(`document="${parsed.emitente.cnpj}"`)
+          .getFirstListItem(withCompanyFilter(`document="${parsed.emitente.cnpj}"`))
         supplierId = existing.id
       } catch {
         try {
-          const newSup = await pb.collection('suppliers').create({
-            user_id: user?.id,
-            document: parsed.emitente.cnpj,
-            name: parsed.emitente.nome,
-          })
+          const newSup = await pb.collection('suppliers').create(
+            withCompany({
+              user_id: user?.id,
+              document: parsed.emitente.cnpj,
+              name: parsed.emitente.nome,
+            }),
+          )
           supplierId = newSup.id
           setSuppliers((prev) => [...prev, newSup])
         } catch (err) {

@@ -35,6 +35,7 @@ import {
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/hooks/use-auth'
 import pb from '@/lib/pocketbase/client'
+import { withCompanyFilter, withCompany } from '@/lib/company'
 import { useRealtime } from '@/hooks/use-realtime'
 import { cn } from '@/lib/utils'
 
@@ -100,7 +101,10 @@ export default function ContasFinanceiras() {
 
   const loadData = async () => {
     try {
-      const data = await pb.collection('bank_accounts').getFullList({ sort: '-created' })
+      const data = await pb.collection('bank_accounts').getFullList({
+        sort: '-created',
+        filter: withCompanyFilter(),
+      })
       setAccounts(data)
     } catch (e) {
       console.error(e)
@@ -136,7 +140,7 @@ export default function ContasFinanceiras() {
         await pb.collection('bank_accounts').update(editingId, data)
         toast({ title: 'Sucesso', description: 'Conta financeira atualizada.' })
       } else {
-        await pb.collection('bank_accounts').create(data)
+        await pb.collection('bank_accounts').create(withCompany(data))
         toast({ title: 'Sucesso', description: 'Conta financeira adicionada.' })
       }
 

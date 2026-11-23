@@ -8,6 +8,7 @@ import { FornecedorFormModal } from '@/components/cadastros/FornecedorFormModal'
 import { ImportXMLModal } from '@/components/cadastros/ImportXMLModal'
 import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
+import { withCompanyFilter } from '@/lib/company'
 
 export default function Fornecedores() {
   const [suppliers, setSuppliers] = useState<any[]>([])
@@ -17,7 +18,10 @@ export default function Fornecedores() {
 
   const loadData = async () => {
     try {
-      const data = await pb.collection('suppliers').getFullList({ sort: 'name' })
+      const data = await pb.collection('suppliers').getFullList({
+        sort: 'name',
+        filter: withCompanyFilter(),
+      })
       setSuppliers(data)
     } catch (e) {
       console.error(e)

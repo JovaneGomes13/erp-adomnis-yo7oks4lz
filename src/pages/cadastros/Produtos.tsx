@@ -22,6 +22,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
+import { withCompanyFilter, withCompany } from '@/lib/company'
 import { useAuth } from '@/hooks/use-auth'
 import { useToast } from '@/hooks/use-toast'
 import { NovoProdutoModal } from '@/components/cadastros/NovoProdutoModal'
@@ -35,7 +36,10 @@ export default function Produtos() {
 
   const loadData = async () => {
     try {
-      const data = await pb.collection('products').getFullList({ sort: '-created' })
+      const data = await pb.collection('products').getFullList({
+        sort: '-created',
+        filter: withCompanyFilter(),
+      })
       setProducts(data)
     } catch (e) {
       console.error(e)
@@ -49,18 +53,20 @@ export default function Produtos() {
 
   const handleSaveProduto = async (data: any) => {
     try {
-      await pb.collection('products').create({
-        user_id: user?.id,
-        sku: data.sku || `PRD-${Math.floor(Math.random() * 1000)}`,
-        name: data.nome,
-        stock: data.estoque || 0,
-        cost_price: data.costPrice || 0,
-        price: data.preco || 0,
-        ncm: data.ncm || '0000.00.00',
-        description: data.ean || '',
-        unit_of_measure: data.um || 'UN',
-        status: data.status || 'Ativo',
-      })
+      await pb.collection('products').create(
+        withCompany({
+          user_id: user?.id,
+          sku: data.sku || `PRD-${Math.floor(Math.random() * 1000)}`,
+          name: data.nome,
+          stock: data.estoque || 0,
+          cost_price: data.costPrice || 0,
+          price: data.preco || 0,
+          ncm: data.ncm || '0000.00.00',
+          description: data.ean || '',
+          unit_of_measure: data.um || 'UN',
+          status: data.status || 'Ativo',
+        }),
+      )
       toast({ title: 'Produto Cadastrado', className: 'bg-emerald-50 border-emerald-200' })
     } catch (e) {
       toast({ title: 'Erro', variant: 'destructive' })
@@ -90,18 +96,20 @@ export default function Produtos() {
 
   const handleClone = async (prod: any) => {
     try {
-      await pb.collection('products').create({
-        user_id: user?.id,
-        name: `${prod.name} (Cópia)`,
-        sku: `${prod.sku}-COPY`,
-        stock: 0,
-        cost_price: prod.cost_price,
-        price: prod.price,
-        ncm: prod.ncm,
-        description: prod.description,
-        unit_of_measure: prod.unit_of_measure,
-        status: 'Ativo',
-      })
+      await pb.collection('products').create(
+        withCompany({
+          user_id: user?.id,
+          name: `${prod.name} (Cópia)`,
+          sku: `${prod.sku}-COPY`,
+          stock: 0,
+          cost_price: prod.cost_price,
+          price: prod.price,
+          ncm: prod.ncm,
+          description: prod.description,
+          unit_of_measure: prod.unit_of_measure,
+          status: 'Ativo',
+        }),
+      )
       toast({ title: 'Produto Clonado' })
     } catch (e) {
       toast({ title: 'Erro ao clonar', variant: 'destructive' })

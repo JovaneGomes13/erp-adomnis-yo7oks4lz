@@ -19,6 +19,7 @@ import {
 import { useAuth } from '@/hooks/use-auth'
 import pb from '@/lib/pocketbase/client'
 import { createAccountReceivable, updateAccountReceivable } from '@/services/financial'
+import { withCompanyFilter, withCompany } from '@/lib/company'
 
 export function ContaReceberFormSheet({ modal, onClose, onSuccess, toast }: any) {
   const { user } = useAuth()
@@ -32,19 +33,19 @@ export function ContaReceberFormSheet({ modal, onClose, onSuccess, toast }: any)
   useEffect(() => {
     if (open) {
       pb.collection('customers')
-        .getFullList()
+        .getFullList({ filter: withCompanyFilter() })
         .then(setCustomers)
         .catch(() => {})
       pb.collection('sellers')
-        .getFullList()
+        .getFullList({ filter: withCompanyFilter() })
         .then(setSellers)
         .catch(() => {})
       pb.collection('bank_accounts')
-        .getFullList()
+        .getFullList({ filter: withCompanyFilter() })
         .then(setBankAccounts)
         .catch(() => {})
       pb.collection('financial_categories')
-        .getFullList({ filter: "type='Receita'" })
+        .getFullList({ filter: withCompanyFilter("type='Receita'") })
         .then(setCategories)
         .catch(() => {})
     }
@@ -104,13 +105,15 @@ export function ContaReceberFormSheet({ modal, onClose, onSuccess, toast }: any)
 
         let saleId = null
         if (fd.get('seller_id')) {
-          const sale = await pb.collection('sales').create({
-            user_id: user?.id,
-            total: totalAmount,
-            payment_method: fd.get('payment_method'),
-            status: 'Concluída',
-            seller_id: fd.get('seller_id'),
-          })
+          const sale = await pb.collection('sales').create(
+            withCompany({
+              user_id: user?.id,
+              total: totalAmount,
+              payment_method: fd.get('payment_method'),
+              status: 'Concluída',
+              seller_id: fd.get('seller_id') || undefined,
+            }),
+          )
           saleId = sale.id
         }
 

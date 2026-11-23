@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
 import pb from '@/lib/pocketbase/client'
+import { withCompanyFilter } from '@/lib/company'
 import { useRealtime } from '@/hooks/use-realtime'
 
 export default function CurvaABC() {
@@ -20,8 +21,8 @@ export default function CurvaABC() {
   const loadData = async () => {
     try {
       const [pData, sData] = await Promise.all([
-        pb.collection('products').getFullList(),
-        pb.collection('sale_items').getFullList(),
+        pb.collection('products').getFullList({ filter: withCompanyFilter() }),
+        pb.collection('sale_items').getFullList({ filter: withCompanyFilter() }),
       ])
       setProducts(pData)
       setSaleItems(sData)

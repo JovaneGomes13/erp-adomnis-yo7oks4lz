@@ -12,6 +12,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import pb from '@/lib/pocketbase/client'
+import { withCompanyFilter } from '@/lib/company'
 import { useAuth } from '@/hooks/use-auth'
 
 export function ImportHistory() {
@@ -26,6 +27,7 @@ export function ImportHistory() {
         const records = await pb.collection('purchase_imports').getList(1, 50, {
           sort: '-created',
           expand: 'supplier_id',
+          filter: withCompanyFilter(),
         })
         setHistory(records.items)
       } catch (error) {

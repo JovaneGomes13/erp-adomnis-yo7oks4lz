@@ -24,6 +24,7 @@ import {
 import { CashFlowChart } from '@/components/dashboard/CashFlowChart'
 import { SalesChart } from '@/components/dashboard/SalesChart'
 import pb from '@/lib/pocketbase/client'
+import { withCompanyFilter } from '@/lib/company'
 import { getAccountsPayable, getAccountsReceivable, getBankAccounts } from '@/services/financial'
 import { getSales } from '@/services/sales'
 import { useRealtime } from '@/hooks/use-realtime'
@@ -47,7 +48,7 @@ export default function Index() {
         getAccountsReceivable(),
         getBankAccounts(),
         getSales(),
-        pb.collection('products').getFullList(),
+        pb.collection('products').getFullList({ filter: withCompanyFilter() }),
       ])
 
       const todayStr = new Date().toISOString().split('T')[0]

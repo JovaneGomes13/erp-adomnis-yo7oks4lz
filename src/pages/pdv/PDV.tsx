@@ -30,6 +30,7 @@ import { addMovement } from '@/stores/useFinancialStore'
 import { addNfce } from '@/stores/useNfceStore'
 import pb from '@/lib/pocketbase/client'
 import { getBankAccounts } from '@/services/financial'
+import { withCompanyFilter, withCompany } from '@/lib/company'
 import { useRealtime } from '@/hooks/use-realtime'
 import { useAuth } from '@/hooks/use-auth'
 import {
@@ -83,7 +84,10 @@ export default function PDV() {
 
   const loadProducts = async () => {
     try {
-      const data = await pb.collection('products').getFullList({ sort: '-created' })
+      const data = await pb.collection('products').getFullList({
+        sort: '-created',
+        filter: withCompanyFilter(),
+      })
       setProducts(data)
     } catch (e) {
       console.error(e)
@@ -104,7 +108,7 @@ export default function PDV() {
   const loadSalesCategory = async () => {
     try {
       const cats = await pb.collection('financial_categories').getList(1, 1, {
-        filter: "type='Receita' && name~'Receitas de Mercadorias'",
+        filter: withCompanyFilter("type='Receita' && name~'Receitas de Mercadorias'"),
       })
       setSalesCategoryId(cats.items[0]?.id || '')
     } catch (e) {
@@ -268,13 +272,15 @@ export default function PDV() {
       const dateTime = dateStr + ' 12:00:00.000Z'
 
       // 2. Persiste a venda (coleção sales) — fonte real para relatórios.
-      const sale = await pb.collection('sales').create({
-        user_id,
-        total: finalTotal,
-        payment_method: paymentMethod,
-        status: 'Concluída',
-        seller_id: undefined,
-      })
+      const sale = await pb.collection('sales').create(
+        withCompany({
+          user_id,
+          total: finalTotal,
+          payment_method: paymentMethod,
+          status: 'Concluída',
+          seller_id: undefined,
+        }),
+      )
 
       // 3. Itens da venda: o hook on_sale_item_stock no servidor valida e
       // desconta o estoque (products.stock) — o frontend nunca mexe no saldo.
@@ -308,18 +314,20 @@ export default function PDV() {
       const dueStr = dueDate.toISOString().split('T')[0] + ' 12:00:00.000Z'
 
       // 4. Geração de cobrança real: título em accounts_receivable.
-      await pb.collection('accounts_receivable').create({
-        user_id,
-        sale_id: sale.id,
-        category_id: salesCategoryId || undefined,
-        description: `Venda PDV - ${paymentMethod}`,
-        amount: finalTotal,
-        competence_date: dateTime,
-        due_date: dueStr,
-        status: cash ? 'Recebido' : 'Pendente',
-        bank_account_id: cash ? bankAccountId : undefined,
-        ...(cash ? { receipt_date: dateTime } : {}),
-      })
+      await pb.collection('accounts_receivable').create(
+        withCompany({
+          user_id,
+          sale_id: sale.id,
+          category_id: salesCategoryId || undefined,
+          description: `Venda PDV - ${paymentMethod}`,
+          amount: finalTotal,
+          competence_date: dateTime,
+          due_date: dueStr,
+          status: cash ? 'Recebido' : 'Pendente',
+          bank_account_id: cash ? bankAccountId : undefined,
+          ...(cash ? { receipt_date: dateTime } : {}),
+        }),
+      )
 
       // 5. Fila NFC-e local (visual) — não é mais a única referência da venda.
       addNfce({

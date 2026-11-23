@@ -42,6 +42,7 @@ import { cn } from '@/lib/utils'
 import useFiscalStore, { addInvoice } from '@/stores/useFiscalStore'
 import { addReceivable } from '@/stores/useFinancialStore'
 import pb from '@/lib/pocketbase/client'
+import { withCompanyFilter } from '@/lib/company'
 import type { CustomerRecord } from '@/services/customers'
 
 type InvoiceItem = {
@@ -100,7 +101,7 @@ export default function EmitirNFe() {
           filter = `name ~ "${debouncedQuery}" || document ~ "${debouncedQuery}"`
         }
         const res = await pb.collection('customers').getList<CustomerRecord>(1, 50, {
-          filter,
+          filter: withCompanyFilter(filter),
           sort: 'name',
         })
         setCustomers(res.items)
@@ -124,13 +125,12 @@ export default function EmitirNFe() {
     async function fetchProducts() {
       setLoadingProducts(true)
       try {
-        const userId = pb.authStore.record?.id || ''
-        let filter = `stock > 0 && user_id = "${userId}"`
+        let filter = 'stock > 0'
         if (productDebouncedQuery) {
           filter += ` && (name ~ "${productDebouncedQuery}" || sku ~ "${productDebouncedQuery}")`
         }
         const res = await pb.collection('products').getList(1, 50, {
-          filter,
+          filter: withCompanyFilter(filter),
           sort: 'name',
         })
         setDbProducts(res.items)

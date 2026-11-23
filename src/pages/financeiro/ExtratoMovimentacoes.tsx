@@ -31,6 +31,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
+import { withCompanyFilter } from '@/lib/company'
 import { cn } from '@/lib/utils'
 
 /** Valor com sinal de uma movimentação: Entrada soma, Saída subtrai (mesma regra do hook de saldo). */
@@ -99,7 +100,9 @@ export default function ExtratoMovimentacoes() {
       const accountFilter =
         selectedAccount !== 'all' ? ` && bank_account_id = '${selectedAccount}'` : ''
 
-      const accounts = await pb.collection('bank_accounts').getFullList()
+      const accounts = await pb.collection('bank_accounts').getFullList({
+        filter: withCompanyFilter(),
+      })
       setBankAccounts(accounts)
 
       // Saldo real vem das movimentações bancárias (o mesmo dado que o hook de saldo usa).
@@ -108,13 +111,18 @@ export default function ExtratoMovimentacoes() {
         pb.collection('bank_transactions').getFullList({
           sort: 'date,created',
           expand: 'bank_account_id,receivable_id,payable_id',
+          filter: withCompanyFilter(),
         }),
         // Títulos Pendentes são apenas indicadores "em aberto"; não entram no saldo.
         pb.collection('accounts_payable').getFullList({
-          filter: `status = 'Pendente' && due_date >= '${start}' && due_date <= '${end}'${accountFilter}`,
+          filter: withCompanyFilter(
+            `status = 'Pendente' && due_date >= '${start}' && due_date <= '${end}'${accountFilter}`,
+          ),
         }),
         pb.collection('accounts_receivable').getFullList({
-          filter: `status = 'Pendente' && due_date >= '${start}' && due_date <= '${end}'${accountFilter}`,
+          filter: withCompanyFilter(
+            `status = 'Pendente' && due_date >= '${start}' && due_date <= '${end}'${accountFilter}`,
+          ),
         }),
       ])
       setTransactions(txs)

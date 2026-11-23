@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
+import { withCompanyFilter } from '@/lib/company'
 import { useToast } from '@/hooks/use-toast'
 
 export default function DRE() {
@@ -23,8 +24,8 @@ export default function DRE() {
   const loadData = async () => {
     try {
       const [sData, pData] = await Promise.all([
-        pb.collection('sales').getFullList(),
-        pb.collection('accounts_payable').getFullList(),
+        pb.collection('sales').getFullList({ filter: withCompanyFilter() }),
+        pb.collection('accounts_payable').getFullList({ filter: withCompanyFilter() }),
       ])
       setSales(sData)
       setPayables(pData)

@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
 import pb from '@/lib/pocketbase/client'
+import { withCompanyFilter, withCompany } from '@/lib/company'
 import { useAuth } from '@/hooks/use-auth'
 import { parseNFeXML } from '@/lib/xml-parser'
 
@@ -59,7 +60,7 @@ export function ImportXMLModal({ onImported }: { onImported?: () => void }) {
       try {
         existing = await pb
           .collection('suppliers')
-          .getFirstListItem(`document="${parsedData.document}"`)
+          .getFirstListItem(withCompanyFilter(`document="${parsedData.document}"`))
       } catch (e) {
         // Not found
       }
@@ -72,10 +73,12 @@ export function ImportXMLModal({ onImported }: { onImported?: () => void }) {
           className: 'bg-emerald-50 border-emerald-200',
         })
       } else {
-        await pb.collection('suppliers').create({
-          ...parsedData,
-          user_id: user?.id,
-        })
+        await pb.collection('suppliers').create(
+          withCompany({
+            ...parsedData,
+            user_id: user?.id,
+          }),
+        )
         toast({
           title: 'Fornecedor Cadastrado',
           description: 'Novo fornecedor criado a partir do XML da nota.',

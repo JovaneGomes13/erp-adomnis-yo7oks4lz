@@ -23,6 +23,7 @@ import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/hooks/use-toast'
 import { parseNFeXML, ParsedXML } from '@/lib/xml-parser'
 import pb from '@/lib/pocketbase/client'
+import { withCompanyFilter, withCompany } from '@/lib/company'
 import { useAuth } from '@/hooks/use-auth'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { addPayable } from '@/stores/useFinancialStore'
@@ -98,7 +99,9 @@ export default function ImportarXML() {
     try {
       // Check if already imported by checking financial records
       const existing = await pb.collection('accounts_payable').getList(1, 1, {
-        filter: `xml_reference = '${parsedData.nfeKey}' && user_id = '${user.id}'`,
+        filter: withCompanyFilter(
+          `xml_reference = '${parsedData.nfeKey}' && user_id = '${user.id}'`,
+        ),
       })
 
       if (existing.items.length > 0) {
@@ -114,7 +117,9 @@ export default function ImportarXML() {
       let supplier
       try {
         const records = await pb.collection('suppliers').getList(1, 1, {
-          filter: `document = '${parsedData.emitente.cnpj}' && user_id = '${user.id}'`,
+          filter: withCompanyFilter(
+            `document = '${parsedData.emitente.cnpj}' && user_id = '${user.id}'`,
+          ),
         })
         if (records.items.length > 0) supplier = records.items[0]
       } catch {
@@ -122,18 +127,20 @@ export default function ImportarXML() {
       }
 
       if (!supplier) {
-        supplier = await pb.collection('suppliers').create({
-          user_id: user.id,
-          document: parsedData.emitente.cnpj,
-          name: parsedData.emitente.nome,
-          phone: parsedData.emitente.fone || '',
-          zip_code: parsedData.emitente.cep || '',
-          street: parsedData.emitente.logradouro || '',
-          number: parsedData.emitente.numero || '',
-          complement: parsedData.emitente.complemento || '',
-          city: parsedData.emitente.municipio || '',
-          state: parsedData.emitente.uf || '',
-        })
+        supplier = await pb.collection('suppliers').create(
+          withCompany({
+            user_id: user.id,
+            document: parsedData.emitente.cnpj,
+            name: parsedData.emitente.nome,
+            phone: parsedData.emitente.fone || '',
+            zip_code: parsedData.emitente.cep || '',
+            street: parsedData.emitente.logradouro || '',
+            number: parsedData.emitente.numero || '',
+            complement: parsedData.emitente.complemento || '',
+            city: parsedData.emitente.municipio || '',
+            state: parsedData.emitente.uf || '',
+          }),
+        )
       }
 
       let processedItemsCount = 0
@@ -145,7 +152,9 @@ export default function ImportarXML() {
             const safeSku = prod.cProd.replace(/'/g, "\\'")
             const safeName = prod.xProd.replace(/'/g, "\\'")
             const pRecords = await pb.collection('products').getList(1, 1, {
-              filter: `(sku = '${safeSku}' || name = '${safeName}') && user_id = '${user.id}'`,
+              filter: withCompanyFilter(
+                `(sku = '${safeSku}' || name = '${safeName}') && user_id = '${user.id}'`,
+              ),
             })
             if (pRecords.items.length > 0) product = pRecords.items[0]
           } catch {
@@ -177,17 +186,19 @@ export default function ImportarXML() {
             ])
             processedItemsCount++
           } else {
-            await pb.collection('products').create({
-              user_id: user.id,
-              name: prod.xProd,
-              sku: prod.cProd,
-              price: prod.vUnCom * 1.5,
-              cost_price: prod.vUnCom,
-              stock: prod.qCom,
-              ncm: prod.ncm,
-              unit_of_measure: prod.uCom || 'UN',
-              status: 'Ativo',
-            })
+            await pb.collection('products').create(
+              withCompany({
+                user_id: user.id,
+                name: prod.xProd,
+                sku: prod.cProd,
+                price: prod.vUnCom * 1.5,
+                cost_price: prod.vUnCom,
+                stock: prod.qCom,
+                ncm: prod.ncm,
+                unit_of_measure: prod.uCom || 'UN',
+                status: 'Ativo',
+              }),
+            )
             addProduct({
               name: prod.xProd,
               sku: prod.cProd,
@@ -220,16 +231,18 @@ export default function ImportarXML() {
       let financialsCreated = 0
       for (const dup of parsedData.cobranca) {
         try {
-          await pb.collection('accounts_payable').create({
-            user_id: user.id,
-            supplier_id: supplier.id,
-            description: `NF ${parsedData.nfeKey.slice(-9)} - Parc ${dup.nDup}`,
-            amount: dup.vDup,
-            due_date: new Date(dup.dVenc).toISOString(),
-            status: 'Pendente',
-            category,
-            xml_reference: parsedData.nfeKey,
-          })
+          await pb.collection('accounts_payable').create(
+            withCompany({
+              user_id: user.id,
+              supplier_id: supplier.id,
+              description: `NF ${parsedData.nfeKey.slice(-9)} - Parc ${dup.nDup}`,
+              amount: dup.vDup,
+              due_date: new Date(dup.dVenc).toISOString(),
+              status: 'Pendente',
+              category,
+              xml_reference: parsedData.nfeKey,
+            }),
+          )
 
           addPayable({
             id: `ap_${Date.now()}_${dup.nDup}`,

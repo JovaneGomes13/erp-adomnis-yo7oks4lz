@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
 import pb from '@/lib/pocketbase/client'
+import { withCompany } from '@/lib/company'
 import { useAuth } from '@/hooks/use-auth'
 
 type Props = {
@@ -125,7 +126,7 @@ export function FornecedorFormModal({
           description: 'Os dados do fornecedor foram salvos com sucesso.',
         })
       } else {
-        await pb.collection('suppliers').create({ ...formData, user_id: user?.id })
+        await pb.collection('suppliers').create(withCompany({ ...formData, user_id: user?.id }))
         toast({
           title: 'Fornecedor Cadastrado',
           description: 'O novo fornecedor foi adicionado à sua base.',

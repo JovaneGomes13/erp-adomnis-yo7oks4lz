@@ -25,6 +25,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/hooks/use-auth'
 import pb from '@/lib/pocketbase/client'
+import { withCompanyFilter, withCompany } from '@/lib/company'
 import {
   Select,
   SelectContent,
@@ -55,31 +56,36 @@ export default function ConciliacaoBancaria() {
 
   const loadData = async () => {
     try {
-      const acc = await pb.collection('bank_accounts').getFullList()
+      const acc = await pb.collection('bank_accounts').getFullList({ filter: withCompanyFilter() })
       setAccounts(acc)
 
       // Fetch all transactions and sort ascending as required
-      const tx = await pb
-        .collection('bank_transactions')
-        .getFullList({ expand: 'bank_account_id,payable_id.supplier_id,receivable_id.customer_id' })
+      const tx = await pb.collection('bank_transactions').getFullList({
+        expand: 'bank_account_id,payable_id.supplier_id,receivable_id.customer_id',
+        filter: withCompanyFilter(),
+      })
       tx.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
       setTransactions(tx)
 
-      const p = await pb
-        .collection('accounts_payable')
-        .getFullList({ filter: `status = "Pendente"`, expand: 'supplier_id,category_id' })
+      const p = await pb.collection('accounts_payable').getFullList({
+        filter: withCompanyFilter(`status = "Pendente"`),
+        expand: 'supplier_id,category_id',
+      })
       setPayables(p)
 
-      const r = await pb
-        .collection('accounts_receivable')
-        .getFullList({ filter: `status = "Pendente"`, expand: 'customer_id,category_id' })
+      const r = await pb.collection('accounts_receivable').getFullList({
+        filter: withCompanyFilter(`status = "Pendente"`),
+        expand: 'customer_id,category_id',
+      })
       setReceivables(r)
 
-      const c = await pb.collection('financial_categories').getFullList()
+      const c = await pb.collection('financial_categories').getFullList({
+        filter: withCompanyFilter(),
+      })
       setCategories(c)
 
-      pb.collection('suppliers').getFullList().then(setSuppliers)
-      pb.collection('customers').getFullList().then(setCustomers)
+      pb.collection('suppliers').getFullList({ filter: withCompanyFilter() }).then(setSuppliers)
+      pb.collection('customers').getFullList({ filter: withCompanyFilter() }).then(setCustomers)
     } catch (e) {
       console.error(e)
     }
@@ -133,7 +139,7 @@ export default function ConciliacaoBancaria() {
       try {
         await pb
           .collection('bank_transactions')
-          .create({ user_id: user?.id, bank_account_id: selectedAccount, ...t })
+          .create(withCompany({ user_id: user?.id, bank_account_id: selectedAccount, ...t }))
         imported++
       } catch (err) {
         console.error('Erro ao importar transação OFX', err)
@@ -213,28 +219,32 @@ export default function ConciliacaoBancaria() {
     const fd = new FormData(e.target as HTMLFormElement)
     try {
       if (selectedTx.type === 'Saída') {
-        const p = await pb.collection('accounts_payable').create({
-          user_id: user?.id,
-          supplier_id: fd.get('supplier_id') || null,
-          category_id: fd.get('category_id') || null,
-          bank_account_id: selectedTx.bank_account_id,
-          description: fd.get('description'),
-          amount: selectedTx.amount,
-          due_date: selectedTx.date,
-          status: 'Pago',
-        })
+        const p = await pb.collection('accounts_payable').create(
+          withCompany({
+            user_id: user?.id,
+            supplier_id: fd.get('supplier_id') || null,
+            category_id: fd.get('category_id') || null,
+            bank_account_id: selectedTx.bank_account_id,
+            description: fd.get('description'),
+            amount: selectedTx.amount,
+            due_date: selectedTx.date,
+            status: 'Pago',
+          }),
+        )
         await pb.collection('bank_transactions').update(selectedTx.id, { payable_id: p.id })
       } else {
-        const r = await pb.collection('accounts_receivable').create({
-          user_id: user?.id,
-          customer_id: fd.get('customer_id') || null,
-          category_id: fd.get('category_id') || null,
-          bank_account_id: selectedTx.bank_account_id,
-          description: fd.get('description'),
-          amount: selectedTx.amount,
-          due_date: selectedTx.date,
-          status: 'Recebido',
-        })
+        const r = await pb.collection('accounts_receivable').create(
+          withCompany({
+            user_id: user?.id,
+            customer_id: fd.get('customer_id') || null,
+            category_id: fd.get('category_id') || null,
+            bank_account_id: selectedTx.bank_account_id,
+            description: fd.get('description'),
+            amount: selectedTx.amount,
+            due_date: selectedTx.date,
+            status: 'Recebido',
+          }),
+        )
         await pb.collection('bank_transactions').update(selectedTx.id, { receivable_id: r.id })
       }
       // O saldo é atualizado automaticamente pelo hook on_bank_transaction_balance
@@ -256,15 +266,17 @@ export default function ConciliacaoBancaria() {
       // Cria o lançamento espelho na conta destino e vincula os dois lados
       // via transfer_pair_id (migração 0029). O saldo é atualizado pelo hook
       // on_bank_transaction_balance no backend — sem ajuste manual aqui.
-      const mirror = await pb.collection('bank_transactions').create({
-        user_id: user?.id,
-        bank_account_id: targetAccountId,
-        description: `Transferência: ${selectedTx.description}`,
-        amount: selectedTx.amount,
-        date: selectedTx.date,
-        type: selectedTx.type === 'Saída' ? 'Entrada' : 'Saída',
-        transfer_pair_id: selectedTx.id,
-      })
+      const mirror = await pb.collection('bank_transactions').create(
+        withCompany({
+          user_id: user?.id,
+          bank_account_id: targetAccountId,
+          description: `Transferência: ${selectedTx.description}`,
+          amount: selectedTx.amount,
+          date: selectedTx.date,
+          type: selectedTx.type === 'Saída' ? 'Entrada' : 'Saída',
+          transfer_pair_id: selectedTx.id,
+        }),
+      )
       await pb.collection('bank_transactions').update(selectedTx.id, {
         transfer_pair_id: mirror.id,
       })

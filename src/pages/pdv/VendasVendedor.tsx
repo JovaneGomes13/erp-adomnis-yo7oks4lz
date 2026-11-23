@@ -22,6 +22,7 @@ import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/hooks/use-auth'
 import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
+import { withCompanyFilter, withCompany } from '@/lib/company'
 import { NovaVendaModal } from '@/components/pdv/NovaVendaModal'
 
 export default function VendasVendedor() {
@@ -34,9 +35,12 @@ export default function VendasVendedor() {
   const loadData = async () => {
     try {
       const [sData, selData, pData] = await Promise.all([
-        pb.collection('sales').getFullList({ expand: 'seller_id' }),
-        pb.collection('sellers').getFullList(),
-        pb.collection('products').getFullList(),
+        pb.collection('sales').getFullList({
+          expand: 'seller_id',
+          filter: withCompanyFilter(),
+        }),
+        pb.collection('sellers').getFullList({ filter: withCompanyFilter() }),
+        pb.collection('products').getFullList({ filter: withCompanyFilter() }),
       ])
       setSales(sData)
       setSellers(selData)
@@ -55,22 +59,26 @@ export default function VendasVendedor() {
 
   const handleSaveVenda = async (novaVenda: any) => {
     try {
-      const sale = await pb.collection('sales').create({
-        user_id: user?.id,
-        total: novaVenda.total,
-        payment_method: novaVenda.paymentMethod,
-        status: 'Concluída',
-        seller_id: novaVenda.sellerId || null,
-      })
-      for (const item of novaVenda.items) {
-        await pb.collection('sale_items').create({
+      const sale = await pb.collection('sales').create(
+        withCompany({
           user_id: user?.id,
-          sale_id: sale.id,
-          product_id: item.productId || null,
-          quantity: item.qty,
-          unit_price: item.price,
-          total_price: item.qty * item.price,
-        })
+          total: novaVenda.total,
+          payment_method: novaVenda.paymentMethod,
+          status: 'Concluída',
+          seller_id: novaVenda.sellerId || null,
+        }),
+      )
+      for (const item of novaVenda.items) {
+        await pb.collection('sale_items').create(
+          withCompany({
+            user_id: user?.id,
+            sale_id: sale.id,
+            product_id: item.productId || null,
+            quantity: item.qty,
+            unit_price: item.price,
+            total_price: item.qty * item.price,
+          }),
+        )
         if (item.productId) {
           try {
             const p = await pb.collection('products').getOne(item.productId)

@@ -47,6 +47,7 @@ import {
 import { useToast } from '@/hooks/use-toast'
 import { useRealtime } from '@/hooks/use-realtime'
 import pb from '@/lib/pocketbase/client'
+import { withCompanyFilter } from '@/lib/company'
 import { cn } from '@/lib/utils'
 import {
   getSales,
@@ -137,7 +138,7 @@ export default function VendasServicos() {
       setSales(s)
       setReceivables(r)
       const notes = await pb.collection('nfse_notes').getFullList({
-        filter: 'receivable_id != ""',
+        filter: withCompanyFilter('receivable_id != ""'),
       })
       const map: Record<string, NfseInfo> = {}
       for (const n of notes as any[]) {

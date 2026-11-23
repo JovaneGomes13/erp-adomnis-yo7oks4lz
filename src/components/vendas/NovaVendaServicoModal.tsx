@@ -54,6 +54,7 @@ import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/hooks/use-auth'
 import pb from '@/lib/pocketbase/client'
 import { getCustomers, createCustomer, type CustomerRecord } from '@/services/customers'
+import { withCompanyFilter, withCompany } from '@/lib/company'
 import { getBankAccounts } from '@/services/financial'
 import { getSales } from '@/services/sales'
 import { brl, todayISO } from '@/lib/format'
@@ -217,27 +218,31 @@ function NovaVendaFormContent({
       }
 
       // 1) venda (numeração automática vem do hook on_sale_create_number)
-      const sale = await pb.collection('sales').create({
-        total: totalLiquido,
-        payment_method: parcelaUnica.forma || 'Dinheiro',
-        status: situacao,
-        user_id: user?.id,
-        seller_id: vendedorId || undefined,
-        ...fiscalExtras,
-      })
+      const sale = await pb.collection('sales').create(
+        withCompany({
+          total: totalLiquido,
+          payment_method: parcelaUnica.forma || 'Dinheiro',
+          status: situacao,
+          user_id: user?.id,
+          seller_id: vendedorId || undefined,
+          ...fiscalExtras,
+        }),
+      )
 
       // 2) itens — venda de serviço não tem product_id (estoque é intocado)
       if (detalharItens) {
         for (const it of itens) {
           if (!it.descricao && !it.valorUnit) continue
-          await pb.collection('sale_items').create({
-            sale_id: sale.id,
-            user_id: user?.id,
-            quantity: Number(it.qtd) || 1,
-            unit_price: Number(it.valorUnit) || 0,
-            total_price:
-              Math.round((Number(it.qtd) || 1) * (Number(it.valorUnit) || 0) * 100) / 100,
-          })
+          await pb.collection('sale_items').create(
+            withCompany({
+              sale_id: sale.id,
+              user_id: user?.id,
+              quantity: Number(it.qtd) || 1,
+              unit_price: Number(it.valorUnit) || 0,
+              total_price:
+                Math.round((Number(it.qtd) || 1) * (Number(it.valorUnit) || 0) * 100) / 100,
+            }),
+          )
         }
       }
 
@@ -250,35 +255,39 @@ function NovaVendaFormContent({
         if (!parcelado) {
           // À vista: título nasce "Recebido" (o hook on_title_settlement cria a
           // bank_transaction e o saldo sobe — nunca mexemos no saldo aqui).
-          await pb.collection('accounts_receivable').create({
-            user_id: user?.id,
-            sale_id: sale.id,
-            customer_id: temCliente ? clienteId : undefined,
-            description: descVenda,
-            amount: totalLiquido,
-            due_date: dataVenda,
-            competence_date: dataVenda,
-            status: 'Recebido',
-            receipt_date: dataVenda,
-            bank_account_id: parcelaUnica.contaId || undefined,
-            category_id: categoriaId || undefined,
-          })
+          await pb.collection('accounts_receivable').create(
+            withCompany({
+              user_id: user?.id,
+              sale_id: sale.id,
+              customer_id: temCliente ? clienteId : undefined,
+              description: descVenda,
+              amount: totalLiquido,
+              due_date: dataVenda,
+              competence_date: dataVenda,
+              status: 'Recebido',
+              receipt_date: dataVenda,
+              bank_account_id: parcelaUnica.contaId || undefined,
+              category_id: categoriaId || undefined,
+            }),
+          )
         } else {
           // Parcelado: N títulos Pendentes com os vencimentos das parcelas.
           const totalParcelas = parcelasUsadas.length
           for (let i = 0; i < totalParcelas; i++) {
             const p = parcelasUsadas[i]
-            await pb.collection('accounts_receivable').create({
-              user_id: user?.id,
-              sale_id: sale.id,
-              customer_id: temCliente ? clienteId : undefined,
-              description: `${descVenda} (${i + 1}/${totalParcelas})`,
-              amount: Number(p.valor) || 0,
-              due_date: p.vencimento,
-              competence_date: p.vencimento,
-              status: 'Pendente',
-              category_id: categoriaId || undefined,
-            })
+            await pb.collection('accounts_receivable').create(
+              withCompany({
+                user_id: user?.id,
+                sale_id: sale.id,
+                customer_id: temCliente ? clienteId : undefined,
+                description: `${descVenda} (${i + 1}/${totalParcelas})`,
+                amount: Number(p.valor) || 0,
+                due_date: p.vencimento,
+                competence_date: p.vencimento,
+                status: 'Pendente',
+                category_id: categoriaId || undefined,
+              }),
+            )
           }
         }
       }
@@ -1016,7 +1025,7 @@ export function NovaVendaServicoModal({ open, onOpenChange, tipo = 'servico', on
       .then((bs) => setBankAccounts(bs.map((b) => ({ id: b.id, name: b.name }))))
       .catch(() => {})
     pb.collection('financial_categories')
-      .getFullList({ sort: 'name' })
+      .getFullList({ sort: 'name', filter: withCompanyFilter() })
       .then((cs) => {
         const receitas = cs.filter((c) => c.type === 'Receita')
         // "Centro de custo" não existe como módulo no banco — usamos as
@@ -1030,7 +1039,7 @@ export function NovaVendaServicoModal({ open, onOpenChange, tipo = 'servico', on
       })
       .catch(() => {})
     pb.collection('sellers')
-      .getFullList({ sort: 'name' })
+      .getFullList({ sort: 'name', filter: withCompanyFilter() })
       .then((ss) => setSellers(ss.map((s) => ({ id: s.id, name: s.name }))))
       .catch(() => {})
   }, [open])

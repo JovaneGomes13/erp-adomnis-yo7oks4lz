@@ -12,13 +12,17 @@ import {
 import { Button } from '@/components/ui/button'
 import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
+import { withCompanyFilter } from '@/lib/company'
 
 export default function Comissoes() {
   const [sales, setSales] = useState<any[]>([])
 
   const loadData = async () => {
     try {
-      const data = await pb.collection('sales').getFullList({ expand: 'seller_id' })
+      const data = await pb.collection('sales').getFullList({
+        expand: 'seller_id',
+        filter: withCompanyFilter(),
+      })
       setSales(data)
     } catch (e) {
       console.error(e)

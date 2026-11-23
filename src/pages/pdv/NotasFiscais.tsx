@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import { useToast } from '@/hooks/use-toast'
 import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
+import { withCompanyFilter } from '@/lib/company'
 
 export default function NotasFiscaisPDV() {
   const { toast } = useToast()
@@ -25,7 +26,10 @@ export default function NotasFiscaisPDV() {
 
   const loadData = async () => {
     try {
-      const data = await pb.collection('sales').getFullList({ sort: '-created' })
+      const data = await pb.collection('sales').getFullList({
+        sort: '-created',
+        filter: withCompanyFilter(),
+      })
       setSales(data)
     } catch (e) {
       console.error(e)

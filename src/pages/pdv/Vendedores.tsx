@@ -24,6 +24,7 @@ import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/hooks/use-auth'
 import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
+import { withCompanyFilter, withCompany } from '@/lib/company'
 
 export default function Vendedores() {
   const { user } = useAuth()
@@ -34,7 +35,10 @@ export default function Vendedores() {
 
   const loadData = async () => {
     try {
-      const data = await pb.collection('sellers').getFullList({ sort: '-created' })
+      const data = await pb.collection('sellers').getFullList({
+        sort: '-created',
+        filter: withCompanyFilter(),
+      })
       setSellers(data)
     } catch (e) {
       console.error(e)
@@ -61,7 +65,7 @@ export default function Vendedores() {
         await pb.collection('sellers').update(editingId, data)
         toast({ title: 'Vendedor atualizado' })
       } else {
-        await pb.collection('sellers').create(data)
+        await pb.collection('sellers').create(withCompany(data))
         toast({ title: 'Vendedor cadastrado' })
       }
       setOpen(false)
