@@ -1,5 +1,4 @@
 import pb from '@/lib/pocketbase/client'
-import { withCompanyFilter, withCompany } from '@/lib/company'
 import type { CompanyInfo } from '@/hooks/use-auth'
 
 /**
@@ -18,25 +17,47 @@ const toInfo = (r: any): CompanyInfo => ({
   im: r.im || undefined,
 })
 
-export const getMyCompany = async (): Promise<CompanyInfo | null> => {
+/**
+ * Resolve o id da empresa do usuário. Aceita tanto string (forma crua da
+ * relação) quanto objeto (relação expandida) — evita depender do formato
+ * exato em que o PocketBase devolve users.company.
+ */
+export const resolveCompanyId = (record: any): string | undefined => {
+  const raw = record?.company
+  if (typeof raw === 'string' && raw) return raw
+  if (raw && typeof raw === 'object' && typeof raw.id === 'string') return raw.id
+  return undefined
+}
+
+/**
+ * Busca a empresa do usuário logado. O id pode vir por parâmetro (auth
+ * context, que já passou pelo auto-login) ou é resolvido do authStore.
+ * Erros NÃO são silenciados em sucesso falso: a tela distingue
+ * "carregando" de "sem empresa vinculada".
+ */
+export const getMyCompany = async (companyId?: string): Promise<CompanyInfo | null> => {
+  const cid = companyId || resolveCompanyId(pb.authStore.record)
+  if (!cid) return null
   try {
-    const cid = pb.authStore.record?.company
-    if (!cid || typeof cid !== 'string') return null
     return toInfo(await pb.collection('companies').getOne(cid))
-  } catch (e) {
-    console.error('Falha ao carregar a empresa do usuário', e)
-    return null
+  } catch (e: any) {
+    console.error(`Falha ao carregar a empresa ${cid}`, e)
+    throw new Error(e?.message || 'Não foi possível carregar a empresa')
   }
 }
 
+/**
+ * Atualiza a empresa do usuário. Envia apenas os campos definidos —
+ * um update parcial (ex.: só telefone) nunca zera os demais dados.
+ */
 export const updateMyCompany = async (id: string, data: Partial<CompanyInfo>) => {
-  const r = await pb.collection('companies').update(id, {
-    name: data.name,
-    cnpj: data.cnpj,
-    email: data.email ?? '',
-    phone: data.phone ?? '',
-    endereco: data.endereco ?? '',
-    im: data.im ?? '',
-  })
+  const payload: Record<string, string> = {}
+  if (data.name !== undefined) payload.name = data.name
+  if (data.cnpj !== undefined) payload.cnpj = data.cnpj
+  if (data.email !== undefined) payload.email = data.email
+  if (data.phone !== undefined) payload.phone = data.phone
+  if (data.endereco !== undefined) payload.endereco = data.endereco
+  if (data.im !== undefined) payload.im = data.im
+  const r = await pb.collection('companies').update(id, payload)
   return toInfo(r)
 }

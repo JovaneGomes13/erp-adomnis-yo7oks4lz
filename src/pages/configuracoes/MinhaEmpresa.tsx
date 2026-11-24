@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/hooks/use-toast'
-import { Building2 } from 'lucide-react'
+import { Building2, AlertTriangle } from 'lucide-react'
 
 const fmtCnpj = (v: string) => {
   const d = v.replace(/\D/g, '').slice(0, 14)
@@ -20,22 +20,43 @@ const fmtCnpj = (v: string) => {
 }
 
 /**
- * MULTI-EMPRESA — "Minha empresa": nome e CNPJ da empresa do usuário logado.
+ * MULTI-EMPRESA — "Minha empresa": dados da empresa do usuário logado.
  * Sem seletor de múltiplas empresas: cada usuário pertence a UMA empresa.
+ *
+ * A leitura observa o auth context (users.company resolvido APÓS o
+ * auto-login): enquanto o contexto carrega, a tela mostra "carregando" e
+ * só depois decide entre exibir os dados ou "sem empresa vinculada".
  */
 export default function MinhaEmpresa() {
-  const { companyId, setCompany } = useAuth()
+  const { company, companyId, setCompany, loading: authLoading } = useAuth()
   const { toast } = useToast()
   const [form, setForm] = useState<CompanyInfo | null>(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [retry, setRetry] = useState(0)
 
   useEffect(() => {
-    getMyCompany().then((c) => {
-      setForm(c)
-      setLoading(false)
-    })
-  }, [])
+    if (authLoading) return // aguarda o auto-login terminar
+    let cancelled = false
+    setLoading(true)
+    setError(null)
+    getMyCompany(companyId)
+      .then((c) => {
+        if (cancelled) return
+        setForm(c)
+        setLoading(false)
+      })
+      .catch((e) => {
+        if (cancelled) return
+        setForm(null)
+        setError(e?.message ?? 'Erro ao carregar a empresa')
+        setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [companyId, authLoading, retry])
 
   const handleSave = async () => {
     if (!form || !companyId) return
@@ -48,9 +69,10 @@ export default function MinhaEmpresa() {
       const updated = await updateMyCompany(companyId, {
         name: form.name,
         cnpj: form.cnpj,
-        email: form.email,
-        endereco: form.endereco,
-        im: form.im,
+        email: form.email ?? '',
+        phone: form.phone ?? '',
+        endereco: form.endereco ?? '',
+        im: form.im ?? '',
       })
       setForm(updated)
       setCompany(updated)
@@ -80,13 +102,31 @@ export default function MinhaEmpresa() {
         </p>
       </div>
 
+      {error && (
+        <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive max-w-xl">
+          <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+          <div>
+            <p className="font-medium">Não foi possível carregar os dados da empresa.</p>
+            <p className="text-xs mt-0.5">{error}</p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="ml-auto shrink-0"
+            onClick={() => setRetry((r) => r + 1)}
+          >
+            Tentar novamente
+          </Button>
+        </div>
+      )}
+
       <Card className="max-w-xl">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Building2 className="h-5 w-5" /> Dados da empresa
           </CardTitle>
           <CardDescription>
-            Nome e CNPJ exibidos nos documentos e usados na organização dos dados.
+            Nome, CNPJ, IM e contatos exibidos nos documentos e usados na organização dos dados.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -137,6 +177,15 @@ export default function MinhaEmpresa() {
                   type="email"
                   value={form.email ?? ''}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="company-phone">Telefone</Label>
+                <Input
+                  id="company-phone"
+                  value={form.phone ?? ''}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  placeholder="(00) 00000-0000"
                 />
               </div>
               <div className="space-y-2">
