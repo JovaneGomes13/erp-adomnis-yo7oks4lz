@@ -292,14 +292,16 @@ export default function PDV() {
           throw new Error(`Quantidade inválida para o produto: ${item.product.name}`)
         if (isNaN(price) || price < 0)
           throw new Error(`Preço inválido para o produto: ${item.product.name}`)
-        await pb.collection('sale_items').create({
-          user_id,
-          sale_id: sale.id,
-          product_id: item.product.id,
-          quantity: qty,
-          unit_price: price,
-          total_price: Number((qty * price).toFixed(2)),
-        })
+        await pb.collection('sale_items').create(
+          withCompany({
+            user_id,
+            sale_id: sale.id,
+            product_id: item.product.id,
+            quantity: qty,
+            unit_price: price,
+            total_price: Number((qty * price).toFixed(2)),
+          }),
+        )
       }
 
       // 4. Geração de cobrança real: título em accounts_receivable.
