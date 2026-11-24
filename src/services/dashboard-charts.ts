@@ -88,7 +88,9 @@ export async function getCashFlowData(): Promise<CashFlowPoint[]> {
   const cursor = new Date(oldest)
   while (cursor <= todayUtc) {
     const key = ymd(cursor)
-    points.push({ date: key, inflow: inflow.get(key) ?? 0, outflow: outflow.get(key) ?? 0 })
+    // Rótulo no padrão visual original do gráfico (ex.: 01/Mar)
+    const label = `${cursor.getUTCDate()}/${MESES[cursor.getUTCMonth()]}`
+    points.push({ date: label, inflow: inflow.get(key) ?? 0, outflow: outflow.get(key) ?? 0 })
     cursor.setUTCDate(cursor.getUTCDate() + 1)
   }
   return points
