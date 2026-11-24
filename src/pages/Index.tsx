@@ -59,6 +59,7 @@ export default function Index() {
   const [data, setData] = useState({
     payablesToday: 0,
     payablesOverdue: 0,
+    payablesUpcoming: 0,
     receivablesToday: 0,
     receivablesOverdue: 0,
     receivablesUpcoming: 0,
@@ -80,6 +81,7 @@ export default function Index() {
       const todayStr = todayLocal()
       let pT = 0,
         pO = 0,
+        pU = 0,
         rT = 0,
         rO = 0,
         rU = 0,
@@ -94,6 +96,7 @@ export default function Index() {
             const d = dayOf(p.due_date)
             if (d === todayStr) pT += Number(p.amount) || 0
             if (d < todayStr) pO += Number(p.amount) || 0
+            if (d > todayStr) pU += Number(p.amount) || 0
           }
         } catch (e) {
           console.error('Conta a pagar com dados inválidos', p?.id, e)
@@ -126,6 +129,7 @@ export default function Index() {
       setData({
         payablesToday: pT,
         payablesOverdue: pO,
+        payablesUpcoming: pU,
         receivablesToday: rT,
         receivablesOverdue: rO,
         receivablesUpcoming: rU,
@@ -233,6 +237,12 @@ export default function Index() {
               <span className="text-muted-foreground font-medium">Vencem hoje</span>
               <span className="text-foreground font-bold text-lg">
                 R$ {data.payablesToday.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+              </span>
+            </div>
+            <div className="flex justify-between items-center">
+              <span className="text-muted-foreground font-medium">A vencer</span>
+              <span className="text-foreground font-bold text-lg">
+                R$ {data.payablesUpcoming.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
               </span>
             </div>
           </CardContent>
