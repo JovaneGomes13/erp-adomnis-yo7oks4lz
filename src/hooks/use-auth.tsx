@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, ReactNode } from 'react'
 import pb from '@/lib/pocketbase/client'
+import { resolveCompanyId } from '@/services/companies'
 
 export type CompanyInfo = {
   id: string
@@ -37,8 +38,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   // sem empresa o app segue no modo legado (user_id only).
   const loadCompany = async (record: any) => {
     try {
-      const cid = record?.company
-      if (cid && typeof cid === 'string') {
+      const cid = resolveCompanyId(record)
+      if (cid) {
         const c = await pb.collection('companies').getOne(cid)
         setCompany({
           id: c.id,
@@ -67,6 +68,22 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
             .authWithPassword('jovanegomes13@hotmail.com', 'securepassword123')
         } catch (e) {
           console.error('Auto login failed', e)
+        }
+      } else {
+        // Sessão vinda do localStorage pode ser antiga: o record em cache pode
+        // não ter users.company (gravado antes do campo existir). authRefresh
+        // traz o registro atual do servidor antes de resolver a empresa.
+        try {
+          await pb.collection('users').authRefresh()
+        } catch (e) {
+          console.error('Auth refresh failed — tentando relogin automático', e)
+          try {
+            await pb
+              .collection('users')
+              .authWithPassword('jovanegomes13@hotmail.com', 'securepassword123')
+          } catch (e2) {
+            console.error('Auto login failed', e2)
+          }
         }
       }
       await loadCompany(pb.authStore.record)

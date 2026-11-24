@@ -29,19 +29,25 @@ export const resolveCompanyId = (record: any): string | undefined => {
   return undefined
 }
 
+export const toCompanyInfo = toInfo
+
 /**
  * Busca a empresa do usuário logado. O id pode vir por parâmetro (auth
  * context, que já passou pelo auto-login) ou é resolvido do authStore.
- * Erros NÃO são silenciados em sucesso falso: a tela distingue
- * "carregando" de "sem empresa vinculada".
+ *
+ * Sem id resolúvel (sessão antiga sem users.company), cai no getList: a regra
+ * de list da coleção só devolve @request.auth.company = id (a própria empresa
+ * do usuário), então é seguro. Erros NÃO são silenciados em sucesso falso: a
+ * tela distingue "carregando" de "sem empresa vinculada".
  */
 export const getMyCompany = async (companyId?: string): Promise<CompanyInfo | null> => {
   const cid = companyId || resolveCompanyId(pb.authStore.record)
-  if (!cid) return null
   try {
-    return toInfo(await pb.collection('companies').getOne(cid))
+    if (cid) return toInfo(await pb.collection('companies').getOne(cid))
+    const list = await pb.collection('companies').getList(1, 1)
+    return list.items.length > 0 ? toInfo(list.items[0]) : null
   } catch (e: any) {
-    console.error(`Falha ao carregar a empresa ${cid}`, e)
+    console.error(`Falha ao carregar a empresa ${cid ?? '(sem id)'}`, e)
     throw new Error(e?.message || 'Não foi possível carregar a empresa')
   }
 }

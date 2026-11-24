@@ -120,6 +120,28 @@ export default function MinhaEmpresa() {
         </div>
       )}
 
+      {!error && !loading && !authLoading && !companyId && (
+        <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400 max-w-xl">
+          <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+          <div>
+            <p className="font-medium">Sessão sem empresa vinculada.</p>
+            <p className="text-xs mt-0.5">
+              O usuário autenticado não tem empresa associada. Faça logout/login novamente para
+              atualizar a sessão. Se persistir, contate o suporte — o vínculo é gravado no cadastro
+              do usuário.
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            className="ml-auto shrink-0"
+            onClick={() => setRetry((r) => r + 1)}
+          >
+            Recarregar
+          </Button>
+        </div>
+      )}
+
       <Card className="max-w-xl">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
