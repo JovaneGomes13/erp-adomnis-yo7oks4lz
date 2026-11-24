@@ -31,6 +31,28 @@ import { getCashFlowData, getSalesChartData } from '@/services/dashboard-charts'
 import type { CashFlowPoint, SalesPoint } from '@/services/dashboard-charts'
 import { useRealtime } from '@/hooks/use-realtime'
 
+// Converte qualquer formato de data (string 'YYYY-MM-DD HH:mm:ss', ISO com 'T',
+// ou Date já convertido pelo SDK) em 'YYYY-MM-DD', sem depender do fuso: datas
+// gravadas como '2026-11-30 12:00:00.000Z' e '2026-11-22T00:00:00Z' devem cair
+// sempre no MESMO dia. Nunca usa new Date(...).toISOString(), que desloca a
+// data no fuso de Fortaleza (UTC-3).
+function dayOf(value: unknown): string {
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(
+      value.getDate(),
+    ).padStart(2, '0')}`
+  }
+  return String(value ?? '').slice(0, 10)
+}
+
+// 'Hoje' no fuso local do usuário (não UTC), no formato YYYY-MM-DD.
+function todayLocal(): string {
+  const n = new Date()
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(
+    n.getDate(),
+  ).padStart(2, '0')}`
+}
+
 export default function Index() {
   const [cashFlowData, setCashFlowData] = useState<CashFlowPoint[]>([])
   const [salesData, setSalesChartData] = useState<SalesPoint[]>([])
@@ -55,7 +77,7 @@ export default function Index() {
         pb.collection('products').getFullList({ filter: withCompanyFilter() }),
       ])
 
-      const todayStr = new Date().toISOString().split('T')[0]
+      const todayStr = todayLocal()
       let pT = 0,
         pO = 0,
         rT = 0,
@@ -63,28 +85,43 @@ export default function Index() {
         rU = 0,
         sT = 0
 
+      // Agregação por registro: um título com data malformada não pode
+      // derrubar o dashboard inteiro (antes, um único .split() em null/Date
+      // lançava TypeError e o catch silencioso zerava TODOS os cards).
       ap.forEach((p) => {
-        if (p.status !== 'Pago') {
-          const d = p.due_date.split(' ')[0]
-          if (d === todayStr) pT += p.amount
-          if (d < todayStr) pO += p.amount
+        try {
+          if (p.status !== 'Pago') {
+            const d = dayOf(p.due_date)
+            if (d === todayStr) pT += Number(p.amount) || 0
+            if (d < todayStr) pO += Number(p.amount) || 0
+          }
+        } catch (e) {
+          console.error('Conta a pagar com dados inválidos', p?.id, e)
         }
       })
 
       ar.forEach((r) => {
-        if (r.status !== 'Recebido') {
-          const d = r.due_date.split(' ')[0]
-          if (d === todayStr) rT += r.amount
-          if (d < todayStr) rO += r.amount
-          if (d > todayStr) rU += r.amount
+        try {
+          if (r.status !== 'Recebido') {
+            const d = dayOf(r.due_date)
+            if (d === todayStr) rT += Number(r.amount) || 0
+            if (d < todayStr) rO += Number(r.amount) || 0
+            if (d > todayStr) rU += Number(r.amount) || 0
+          }
+        } catch (e) {
+          console.error('Conta a receber com dados inválidos', r?.id, e)
         }
       })
 
       sales.forEach((s) => {
-        if (s.created.split(' ')[0] === todayStr) sT += s.total
+        try {
+          if (dayOf(s.created) === todayStr) sT += Number(s.total) || 0
+        } catch (e) {
+          console.error('Venda com dados inválidos', s?.id, e)
+        }
       })
 
-      const lowStock = products.filter((p) => p.stock <= 5)
+      const lowStock = products.filter((p) => Number(p.stock) <= 5)
 
       setData({
         payablesToday: pT,
