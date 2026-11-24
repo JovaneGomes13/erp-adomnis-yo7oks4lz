@@ -13,6 +13,8 @@ export type NfseEmitter = {
   endereco: string
   email: string
   ambiente: 'Homologação' | 'Produção'
+  /** Último número de nota emitido/importado (continuidade da sequência fiscal). */
+  last_note_number?: number
   created: string
   updated: string
 }

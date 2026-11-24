@@ -8,6 +8,7 @@ import {
   Send,
   Settings2,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -35,6 +36,7 @@ import {
 import NfseEmissorConfig from '@/components/notas/NfseEmissorConfig'
 import NfseDeleteDialog from '@/components/notas/NfseDeleteDialog'
 import NfseForm from '@/components/notas/NfseForm'
+import NfseImportXmlDialog from '@/components/notas/NfseImportXmlDialog'
 import NfseTransmissaoDialog from '@/components/notas/NfseTransmissaoDialog'
 
 const STATUS_LABEL: Record<string, { label: string; cls: string }> = {
@@ -61,6 +63,7 @@ export default function EmitirNFSe() {
   const [deleting, setDeleting] = useState<NfseNote | null>(null)
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [transmitting, setTransmitting] = useState<NfseNote | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
 
   const reload = () => {
     setLoading(true)
@@ -182,6 +185,16 @@ export default function EmitirNFSe() {
               Histórico de NFS-e com número sequencial, tomador, valores e status.
             </CardDescription>
           </CardHeader>
+          <div className="px-6 pb-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-[#024756] text-[#024756] hover:bg-[#024756]/5"
+              onClick={() => setImportOpen(true)}
+            >
+              <Upload className="mr-2 h-4 w-4" /> Importar XML
+            </Button>
+          </div>
           <CardContent>
             {notes.length === 0 ? (
               <p className="py-8 text-center text-sm text-muted-foreground">
@@ -408,6 +421,8 @@ export default function EmitirNFSe() {
         onOpenChange={(o) => !o && setTransmitting(null)}
         onAuthorized={reload}
       />
+
+      <NfseImportXmlDialog open={importOpen} onOpenChange={setImportOpen} onImported={reload} />
     </div>
   )
 }
