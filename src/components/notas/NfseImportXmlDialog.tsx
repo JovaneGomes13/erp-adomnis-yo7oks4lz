@@ -521,39 +521,6 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
             </Button>
           </div>
         </DialogFooter>
-    </DialogContent>
-  </Dialog>
-)
-}
-                className="text-rose-600 hover:text-rose-700"
-                onClick={reset}
-              >
-                <Trash2 className="mr-2 h-4 w-4" /> Limpar lista
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => handleOpenChange(false)}
-              disabled={importing}
-            >
-              {done ? 'Fechar' : 'Cancelar'}
-            </Button>
-            <Button
-              type="button"
-              className="bg-[#024756] hover:bg-[#024756]/90 text-white"
-              onClick={handleImport}
-              disabled={importable.length === 0 || importing || !!done}
-            >
-              {importing ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <CheckCircle2 className="mr-2 h-4 w-4" />
-              )}
-              {importing ? 'Importando...' : `Importar ${importable.length} nota(s)`}
-            </Button>
-          </div>
-        </DialogFooter>
       </DialogContent>
     </Dialog>
   )
