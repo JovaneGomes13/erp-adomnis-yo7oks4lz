@@ -7,15 +7,7 @@ import {
 } from '@/components/ui/chart'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { TrendingUp } from 'lucide-react'
-
-const chartData = [
-  { month: 'Out', sales: 42000 },
-  { month: 'Nov', sales: 38000 },
-  { month: 'Dez', sales: 55000 },
-  { month: 'Jan', sales: 31000 },
-  { month: 'Fev', sales: 28000 },
-  { month: 'Mar', sales: 45000 },
-]
+import type { SalesPoint } from '@/services/dashboard-charts'
 
 const chartConfig = {
   sales: {
@@ -24,7 +16,9 @@ const chartConfig = {
   },
 } satisfies ChartConfig
 
-export function SalesChart() {
+type Props = { data: SalesPoint[] }
+
+export function SalesChart({ data: chartData }: Props) {
   return (
     <Card className="border-[#e6e6e6] shadow-sm">
       <CardHeader className="border-b border-[#e6e6e6] pb-4 bg-[#fdfdfd] rounded-t-lg">

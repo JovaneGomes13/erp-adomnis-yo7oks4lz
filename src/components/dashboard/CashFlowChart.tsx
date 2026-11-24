@@ -7,16 +7,7 @@ import {
 } from '@/components/ui/chart'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { LineChart } from 'lucide-react'
-
-const chartData = [
-  { date: '01/Mar', inflow: 14000, outflow: 8400 },
-  { date: '05/Mar', inflow: 13000, outflow: 11398 },
-  { date: '10/Mar', inflow: 12000, outflow: 9800 },
-  { date: '15/Mar', inflow: 12780, outflow: 13908 },
-  { date: '20/Mar', inflow: 11890, outflow: 8800 },
-  { date: '25/Mar', inflow: 12390, outflow: 13800 },
-  { date: '30/Mar', inflow: 13490, outflow: 4300 },
-]
+import type { CashFlowPoint } from '@/services/dashboard-charts'
 
 const chartConfig = {
   inflow: {
@@ -29,7 +20,9 @@ const chartConfig = {
   },
 } satisfies ChartConfig
 
-export function CashFlowChart() {
+type Props = { data: CashFlowPoint[] }
+
+export function CashFlowChart({ data: chartData }: Props) {
   return (
     <Card className="border-[#e6e6e6] shadow-sm">
       <CardHeader className="border-b border-[#e6e6e6] pb-4 bg-[#fdfdfd] rounded-t-lg">

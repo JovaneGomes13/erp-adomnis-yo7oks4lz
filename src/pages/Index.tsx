@@ -27,9 +27,13 @@ import pb from '@/lib/pocketbase/client'
 import { withCompanyFilter } from '@/lib/company'
 import { getAccountsPayable, getAccountsReceivable, getBankAccounts } from '@/services/financial'
 import { getSales } from '@/services/sales'
+import { getCashFlowData, getSalesChartData } from '@/services/dashboard-charts'
+import type { CashFlowPoint, SalesPoint } from '@/services/dashboard-charts'
 import { useRealtime } from '@/hooks/use-realtime'
 
 export default function Index() {
+  const [cashFlowData, setCashFlowData] = useState<CashFlowPoint[]>([])
+  const [salesData, setSalesChartData] = useState<SalesPoint[]>([])
   const [data, setData] = useState({
     payablesToday: 0,
     payablesOverdue: 0,
@@ -97,13 +101,28 @@ export default function Index() {
     }
   }
 
+  const loadCharts = async () => {
+    try {
+      const [cashFlow, salesChart] = await Promise.all([getCashFlowData(), getSalesChartData()])
+      setCashFlowData(cashFlow)
+      setSalesChartData(salesChart)
+    } catch (e) {
+      console.error(e)
+    }
+  }
+
   useEffect(() => {
     loadData()
+    loadCharts()
   }, [])
   useRealtime('accounts_payable', loadData)
   useRealtime('accounts_receivable', loadData)
   useRealtime('bank_accounts', loadData)
-  useRealtime('bank_transactions', loadData)
+  useRealtime('bank_transactions', () => {
+    loadData()
+    loadCharts()
+  })
+  useRealtime('sales', loadCharts)
 
   const bankTotal = data.banks.reduce((acc, b) => acc + b.current_balance, 0)
 
@@ -212,8 +231,8 @@ export default function Index() {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         <div className="xl:col-span-2 grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <CashFlowChart />
-          <SalesChart />
+          <CashFlowChart data={cashFlowData} />
+          <SalesChart data={salesData} />
         </div>
         <div className="xl:col-span-1 h-full">
           <Card className="flex flex-col h-full border-[#e6e6e6] shadow-sm overflow-hidden">
