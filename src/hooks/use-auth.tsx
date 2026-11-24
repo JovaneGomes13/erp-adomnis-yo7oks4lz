@@ -7,6 +7,8 @@ export type CompanyInfo = {
   cnpj: string
   email?: string
   phone?: string
+  endereco?: string
+  im?: string
 }
 
 interface AuthContextType {
@@ -44,6 +46,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           cnpj: c.cnpj || '',
           email: c.email || undefined,
           phone: c.phone || undefined,
+          endereco: c.endereco || undefined,
+          im: c.im || undefined,
         })
       } else {
         setCompany(null)

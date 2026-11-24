@@ -45,7 +45,13 @@ export default function MinhaEmpresa() {
     }
     setSaving(true)
     try {
-      const updated = await updateMyCompany(companyId, { name: form.name, cnpj: form.cnpj })
+      const updated = await updateMyCompany(companyId, {
+        name: form.name,
+        cnpj: form.cnpj,
+        email: form.email,
+        endereco: form.endereco,
+        im: form.im,
+      })
       setForm(updated)
       setCompany(updated)
       toast({ title: 'Dados da empresa atualizados' })
@@ -114,6 +120,31 @@ export default function MinhaEmpresa() {
                   onChange={(e) => setForm({ ...form, cnpj: fmtCnpj(e.target.value) })}
                   placeholder="00.000.000/0000-00"
                   inputMode="numeric"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="company-im">Inscrição municipal</Label>
+                <Input
+                  id="company-im"
+                  value={form.im ?? ''}
+                  onChange={(e) => setForm({ ...form, im: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="company-email">E-mail</Label>
+                <Input
+                  id="company-email"
+                  type="email"
+                  value={form.email ?? ''}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="company-endereco">Endereço</Label>
+                <Input
+                  id="company-endereco"
+                  value={form.endereco ?? ''}
+                  onChange={(e) => setForm({ ...form, endereco: e.target.value })}
                 />
               </div>
               <Button type="submit" disabled={saving}>

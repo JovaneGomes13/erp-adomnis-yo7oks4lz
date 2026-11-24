@@ -14,6 +14,8 @@ const toInfo = (r: any): CompanyInfo => ({
   cnpj: r.cnpj || '',
   email: r.email || undefined,
   phone: r.phone || undefined,
+  endereco: r.endereco || undefined,
+  im: r.im || undefined,
 })
 
 export const getMyCompany = async (): Promise<CompanyInfo | null> => {
@@ -33,6 +35,8 @@ export const updateMyCompany = async (id: string, data: Partial<CompanyInfo>) =>
     cnpj: data.cnpj,
     email: data.email ?? '',
     phone: data.phone ?? '',
+    endereco: data.endereco ?? '',
+    im: data.im ?? '',
   })
   return toInfo(r)
 }
