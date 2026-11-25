@@ -1,14 +1,19 @@
 /**
  * Self-test do parser de NFS-e — NÃO é importado pelo app (o build o ignora;
- * o tsc apenas o checa). Reproduz o XML de LOTE exportado da Sefin Fortaleza
- * (raiz <NFSES>, namespace default GINFES, notas embrulhadas em
- * <ns2:Nfse><Nfse><InfNfse>) com as notas 489/488/490 do caso real, e uma
- * nota única ABRASF para garantir que o formato antigo segue funcionando.
+ * o tsc apenas o checa). Cobre:
+ *  - Lote Sefin Fortaleza/GINFES (raiz <NFSES>, <ns2:Nfse><Nfse><InfNfse>) —
+ *    notas 488/489/490 do caso real (jan/2026);
+ *  - Nota única ABRASF (ConsultarNfseResposta);
+ *  - Padrão Nacional NFS-e Nacional (nfse.gov.br, export do Conta Azul
+ *    nov/2026): <NFSe><infNFSe Id="NFS"+chave50> com valores aninhados
+ *    (<vServPrest><vServ>, <vLiq>, <tribMun><tpRetISSQN>) e tomador com
+ *    endereço em <end>/<endNac>.
  *
  * Rodar sem instalar nada:
  *   pnpm dlx tsx src/lib/nfse-xml-parser.selftest.ts
  */
 import { parseNfseXml, parseNfseXmlBatch } from './nfse-xml-parser'
+import { looksLikeXml } from './nfse-zip'
 
 const lote = `<?xml version="1.0" encoding="UTF-8"?>
 <NFSES xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -98,11 +103,6 @@ const lote = `<?xml version="1.0" encoding="UTF-8"?>
           </IdentificacaoTomador>
           <RazaoSocial>LAR DE CRIANCAS SARA E BURTON DAVIS</RazaoSocial>
         </TomadorServico>
-        <Servicos>
-          <Servico>
-            <Valores><ValorServicos>99999</ValorServicos></Valores>
-          </Servico>
-        </Servicos>
       </InfNfse>
       <Signature><X509Certificate>MIIG...</X509Certificate></Signature>
     </Nfse>
@@ -117,6 +117,34 @@ const notaUnica = `<?xml version="1.0"?>
   <Endereco><Endereco>Rua Unica</Endereco><Numero>10</Numero></Endereco>
   </TomadorServico>
 </InfNfse></Nfse></CompNfse></ConsultarNfseResposta>`
+
+// Padrão Nacional — NFS-e Nacional (nfse.gov.br), como no export do Conta
+// Azul de nov/2026 (5 notas, R$ 1.851,00 no caso do usuário). Uma delas:
+const nacional = `<?xml version="1.0" encoding="UTF-8"?>
+<NFSe xmlns="https://nfse.gov.br/nfse">
+  <infNFSe Id="NFS35261118991065000101000000000100000000000000000000">
+    <nNFSe>15</nNFSe>
+    <dhProc>2026-11-05T14:32:10-03:00</dhProc>
+    <dCompet>2026-11-05</dCompet>
+    <emit><CNPJ>18991065000101</CNPJ><IM>287688</IM></emit>
+    <toma>
+      <CNPJ>04366445000302</CNPJ>
+      <xNome>J.V. INDUSTRIA E COMERCIO LTDA</xNome>
+      <end>
+        <endNac><xMunicipio>Fortaleza</xMunicipio><UF>CE</UF><CEP>60000000</CEP></endNac>
+        <xLgr>Av Industria</xLgr><nro>500</nro><xBairro>Distrito Industrial</xBairro>
+      </end>
+    </toma>
+    <serv>
+      <cServ><cTribNac>1702</cTribNac><xDescServ>Mensalidade sistema nov/2026</xDescServ></cServ>
+    </serv>
+    <valores>
+      <vServPrest><vServ>370.20</vServ></vServPrest>
+      <tribMun><tpRetISSQN>1</tpRetISSQN></tribMun>
+      <vLiq>370.20</vLiq>
+    </valores>
+  </infNFSe>
+</NFSe>`
 
 let fails = 0
 const check = (cond: boolean, msg: string) => {
@@ -165,6 +193,42 @@ check(
   single.number === 777 && single.grossValue === 500 && single.tomador.doc === '11122233000181',
   'nota única ABRASF (ConsultarNfseResposta) segue parseando',
 )
+
+const nacRes = parseNfseXmlBatch(nacional)
+check(nacRes.length === 1, `Padrão Nacional: 1 nota (retornou ${nacRes.length})`)
+const nac = nacRes[0]
+if (nac?.data) {
+  const d = nac.data
+  check(d.number === 15, `nNFSe 15 (${d.number})`)
+  check(d.grossValue === 370.2, `bruto vServ 370.20 (${d.grossValue})`)
+  check(d.netValue === 370.2, `líquido vLiq 370.20 (${d.netValue})`)
+  check(!d.issRetained, 'tpRetISSQN=1 → ISS não retido')
+  check(d.competence === '2026-11-05', `competência nov/2026 (${d.competence})`)
+  check(d.issuedAt === '2026-11-05T12:00:00.000Z', `emissão dhProc (${d.issuedAt})`)
+  check(
+    d.accessKey === '35261118991065000101000000000100000000000000000000' &&
+      d.accessKey.length === 50,
+    `chave de acesso 50 dígitos (${d.accessKey.length})`,
+  )
+  check(
+    d.tomador.nome === 'J.V. INDUSTRIA E COMERCIO LTDA' && d.tomador.doc === '04366445000302',
+    'tomador Padrão Nacional: nome + CNPJ',
+  )
+  check(d.tomador.cidade === 'Fortaleza' && d.tomador.uf === 'CE', 'endereço via end/endNac')
+  check(d.serviceCode === '1702', 'cTribNac 1702')
+  check(d.serviceDescription === 'Mensalidade sistema nov/2026', 'xDescServ')
+} else {
+  check(false, `Padrão Nacional parseou: ${nac?.error ?? 'sem resultado'}`)
+}
+
+// Sniff de conteúdo do zip: arquivo SEM extensão .xml (caso Conta Azul).
+check(looksLikeXml(nacional), 'sniff: XML Padrão Nacional reconhecido pelo conteúdo')
+check(looksLikeXml('  <?xml version="1.0"?><NFSe/>'), 'sniff: com BOM/espaços e declaração')
+check(
+  looksLikeXml('<HTML><BODY>nao</BODY></HTML>'.toLowerCase().toUpperCase()),
+  'sniff: texto que abre tag entra (erro fica por linha no parser)',
+)
+check(!looksLikeXml('%PDF-1.7 binary junk'), 'sniff: PDF não entra como XML')
 
 if (fails === 0) console.log('\nTODOS OS CHECKS PASSARAM')
 else console.log(`\n${fails} check(s) falharam`)

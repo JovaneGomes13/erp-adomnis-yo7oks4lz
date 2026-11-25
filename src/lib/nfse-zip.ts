@@ -10,7 +10,7 @@ import JSZip from 'jszip'
 export type ZipExtraction = {
   /** XMLs extraídos (nomes com caminho interno do zip, ex.: "lote/nota.xml"). */
   xmlFiles: File[]
-  /** Nomes dos arquivos do zip que não são .xml (contados para o aviso). */
+  /** Nomes dos arquivos do zip que não são XML (contados para o aviso). */
   skippedNames: string[]
 }
 
@@ -20,11 +20,26 @@ const isZipFile = (file: File): boolean => /\.zip$/i.test(file.name) || /zip/i.t
 export const isZip = isZipFile
 
 /**
- * Lê um .zip e devolve todos os .xml de dentro (qualquer profundidade),
- * preservando a ordem de leitura do zip. Arquivos que não são .xml (PDF,
- * imagens, pastas, __MACOSX) são ignorados e devolvidos em skippedNames.
- * Um xml vazio/corrompido segue no resultado — o parser do diálogo sinaliza
- * o erro por linha, como já faz com XML solto.
+ * Detecta XML pelo CONTEÚDO (sniff), não pela extensão: o export do Conta Azul
+ * do Padrão Nacional traz os XMLs sem a extensão .xml (nomes como
+ * "NFSe_000123.pdf" ou só o número da nota), então estender a extensão não
+ * resolve — precisa ler o arquivo e decidir pelo conteúdo.
+ */
+export const looksLikeXml = (text: string): boolean => {
+  const t = (text || '').replace(/^\uFEFF/, '').trimStart()
+  // Declaração XML ou qualquer documento que abra uma tag — o parser do
+  // diálogo sinaliza o erro por linha quando o conteúdo não é uma NFS-e.
+  return t.startsWith('<?xml') || /^<[A-Za-z_]/.test(t)
+}
+
+/**
+ * Lê um .zip e devolve todos os XMLs de dentro (qualquer profundidade),
+ * preservando a ordem de leitura do zip. A seleção é por CONTEÚDO: arquivos
+ * de texto que comecem com "<?xml" ou com uma tag (mesmo sem extensão .xml —
+ * caso do export do Conta Azul no Padrão Nacional) entram no fluxo; binários
+ * (PDF, imagens, assinaturas) são ignorados e devolvidos em skippedNames.
+ * Um XML que não é NFS-e segue no resultado — o parser do diálogo sinaliza o
+ * erro por linha, como já faz com XML solto.
  */
 export async function extractXmlsFromZip(file: File): Promise<ZipExtraction> {
   const zip = await JSZip.loadAsync(file)
@@ -33,11 +48,11 @@ export async function extractXmlsFromZip(file: File): Promise<ZipExtraction> {
 
   const entries = Object.values(zip.files).filter((e) => !e.dir)
   for (const entry of entries) {
-    if (!/\.xml$/i.test(entry.name)) {
+    const text = await entry.async('string')
+    if (!looksLikeXml(text)) {
       skippedNames.push(entry.name)
       continue
     }
-    const text = await entry.async('string')
     xmlFiles.push(new File([text], entry.name, { type: 'text/xml' }))
   }
   return { xmlFiles, skippedNames }

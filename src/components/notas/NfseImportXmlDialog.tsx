@@ -4,7 +4,6 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import {
   Dialog,
   DialogContent,
@@ -25,7 +24,7 @@ import pb from '@/lib/pocketbase/client'
 import { withCompany, withCompanyFilter } from '@/lib/company'
 import { todayISO, brl, fmtDate } from '@/lib/format'
 import { parseNfseXmlBatch, type NfseXmlData } from '@/lib/nfse-xml-parser'
-import { extractXmlsFromZip, isZip } from '@/lib/nfse-zip'
+import { extractXmlsFromZip, isZip, looksLikeXml } from '@/lib/nfse-zip'
 import { createNfseNote, cleanupOrphanNfseReceivables, getNfseNotes } from '@/services/nfse'
 import { createCustomer, getCustomers } from '@/services/customers'
 
@@ -146,7 +145,7 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
         newRows.push({
           rowId: `row-ignored-${++seq}`,
           fileName: `${ignoredInZips} arquivo(s) dentro do(s) .zip ignorado(s)`,
-          error: `${ignoredInZips} arquivo(s) ignorado(s) — não são XML.`,
+          error: `${ignoredInZips} arquivo(s) ignorado(s) — não são XML de NFS-e (PDF, imagem ou outro formato).`,
           dueDate: '',
           status: 'erro',
         })
@@ -156,11 +155,9 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
         // O export do fisco pode vir com nome/extension variados: aceita .xml,
         // mime xml ou CONTEÚDO que comece com declaração/tag de NFS-e.
         const text = await file.text().catch(() => '')
-        const looksXml =
-          /\.xml$/i.test(file.name) ||
-          /xml/i.test(file.type) ||
-          /^\uFEFF?\s*<\?xml/i.test(text) ||
-          /<(NFSES|NFSe|Nfse|ConsultarNfse|CompNfse)[\s>]/i.test(text)
+        // Mesmo critério do zip: conteúdo (declaração/abertura de tag), não só
+        // extensão — o export do Conta Azul traz XMLs sem .xml no nome.
+        const looksXml = /\.xml$/i.test(file.name) || /xml/i.test(file.type) || looksLikeXml(text)
         if (!looksXml) {
           newRows.push({
             rowId: `row-${++seq}`,
@@ -466,7 +463,8 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
           <FileUp className="mx-auto h-8 w-8 text-muted-foreground" />
           <p className="mt-2 text-sm text-muted-foreground">
             Arraste os arquivos .xml aqui ou selecione no botão abaixo. Período sugerido: jan/2026
-            até hoje. Aceita também .zip com os XMLs dentro (ex.: export do Conta Azul).
+            até hoje. Aceita também .zip com os XMLs dentro (ex.: export do Conta Azul) — os XMLs
+            são reconhecidos pelo conteúdo, mesmo sem extensão .xml no nome.
           </p>
           <div className="mt-3 flex items-center justify-center gap-2">
             <input
@@ -503,9 +501,13 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
         </div>
 
         {rows.length > 0 && (
-          <ScrollArea className="flex-1 min-h-0 rounded-lg border border-[#e6e6e6]">
+          // Barra de rolagem explícita: o Radix ScrollArea não limitava a
+          // altura dentro do flex do diálogo e a tabela crescia por cima do
+          // rodapé (todas as linhas precisam ficar visíveis antes E depois de
+          // importar). Header fixo para não perder as colunas ao rolar.
+          <div className="max-h-[45vh] overflow-y-auto rounded-lg border border-[#e6e6e6] motion-safe:scroll-smooth">
             <Table>
-              <TableHeader>
+              <TableHeader className="sticky top-0 z-10 bg-background">
                 <TableRow>
                   <TableHead>Arquivo / Nº</TableHead>
                   <TableHead>Tomador</TableHead>
@@ -604,7 +606,7 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
                 ))}
               </TableBody>
             </Table>
-          </ScrollArea>
+          </div>
         )}
 
         <DialogFooter className="flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">

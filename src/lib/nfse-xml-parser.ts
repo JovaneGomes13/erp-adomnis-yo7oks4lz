@@ -4,8 +4,14 @@
  * Três formatos aceitos, lidos como TEXTO puro (sem DOMParser) para sobreviver
  * a namespaces variáveis e a prefixos (`ns:`, `ns2:`, default ns):
  *
- * 1) Padronização Nacional (Padrão Nacional NFS-e / DPS+XML — nfse.gov.br):
- *    <NFSe><infNFSe Id="NFSnnn...">... <nNFSe>, <dhProc>, <emit>/<toma> ...
+ * 1) Padrão Nacional (NFS-e Nacional / ENCAT — nfse.gov.br; é o layout do
+ *    export do Conta Azul sob a nova regra): <NFSe><infNFSe Id="NFS" + chave
+ *    de 50 dígitos> com <nNFSe> (número da nota), <dhProc>/<dEmi> (emissão),
+ *    <dCompet> (competência), tomador em <toma> (xNome, CPF/CNPJ, endereço
+ *    sob <end> — xLgr/nro/xBairro e <endNac><xMunicipio>/<CEP>), serviço em
+ *    <serv><cServ><cTribNac>/<xDescServ> e valores em <valores>: bruto em
+ *    <vServPrest><vServ>, líquido em <vLiq>, ISS em <vISSQN>/<vISSRet> e
+ *    retenção em <trib><tribMun><tpRetISSQN> (2 = retido; 1 = não retido).
  * 2) ABRASF 2.x/1.x — nota única: <ConsultarNfseResposta>/<CompNfse><Nfse>
  *    <InfNfse> (<Numero>, <DataEmissao>, <Servico>/<Valores> ...) ou nota
  *    direta <Nfse>.
@@ -45,11 +51,11 @@ export type NfseXmlTomador = {
 export type NfseXmlData = {
   /** Número da nota no fisco (nNFSe / Numero). */
   number: number
-  /** Chave de acesso (44 dígitos) quando presente. */
+  /** Chave de acesso (44 dígitos no ABRASF; 50 no Padrão Nacional). */
   accessKey: string
   /** Data/hora de emissão no fisco (dhProc / DataEmissao). */
   issuedAt?: string
-  /** Competência (dhCompet / Competencia / DataCompetencia) — só a data. */
+  /** Competência (dCompet / dhCompet / Competencia) — só a data. */
   competence?: string
   /** Data de pagamento/vencimento informada no XML (dPagto), se existir. */
   paymentDate?: string
@@ -93,12 +99,22 @@ const toNumber = (v: string): number => {
   if (!v) return 0
   const n = Number(
     String(v)
+      // Padrão Nacional: grupos como <vServPrest><vServ>370.00</vServ></vServPrest>
+      // podem chegar aqui como bloco — as tags somem antes de converter o número.
+      .replace(/<[^>]+>/g, '')
       .replace(/\s/g, '')
       .replace(/\.(?=\d{3}\b)/g, '')
       .replace(',', '.'),
   )
   return Number.isFinite(n) ? n : 0
 }
+
+/** Texto puro de um bloco que pode ter vindo com tags de sub-elementos. */
+const tagText = (v: string): string =>
+  (v || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 
 /** aceita 2026-01-15, 2026-01-15T10:30:00-03:00, 2026-01-20-03:00, 15/01/2026 */
 const parseDate = (v: string): string | undefined => {
@@ -318,40 +334,64 @@ const parseAbrasfNote = (region: string, inf: string): NfseXmlData => {
 }
 
 // ---------------------------------------------------------------------------
-// Padrão Nacional (nfse.gov.br)
+// Padrão Nacional (nfse.gov.br / NFS-e Nacional — layout do export Conta Azul)
 // ---------------------------------------------------------------------------
 const parseNacionalNote = (region: string, inf: string): NfseXmlData => {
   let number = toNumber(read(region, 'nNFSe'))
   const idAttr = inf.match(/\bId="([^"]*)"/)?.[1] || ''
   const idDigits = idAttr.replace(/\D/g, '')
   if (!number && idDigits) number = toNumber(idDigits.replace(/^NFS/, '').slice(-9))
-  const accessKey = dig(idAttr) || dig(read(inf, 'ChaveAcesso'))
+  // Chave de acesso do Padrão Nacional tem 50 dígitos (Id = "NFS" + chave).
+  const accessKey = dig(idAttr) || dig(read(inf, 'ChaveAcesso') || read(region, 'chNFSe'))
 
   const issuedAt = parseDateTime(
     read(region, 'dhProc') || read(region, 'dhEmi') || read(inf, 'dhProc'),
   )
   const competence = parseDate(
-    read(region, 'dhCompet') || read(inf, 'dhCompet') || read(region, 'Competencia'),
+    read(region, 'dCompet') ||
+      read(inf, 'dCompet') ||
+      read(region, 'dhCompet') ||
+      read(inf, 'dhCompet') ||
+      read(region, 'Competencia'),
   )
   const paymentDate = parseDate(read(region, 'dPagto') || read(region, 'dVenc'))
 
   const serv = block(inf, 'Servico') || block(inf, 'serv')
-  const serviceCode = read(serv, 'cServ') || read(serv, 'cTribNac') || read(serv, 'cTribMun')
+  // <cServ> é GRUPO no Padrão Nacional (<cServ><cTribNac>..</cTribNac>
+  // <xDescServ>..</xDescServ></cServ>) — ler as folhas dentro dele.
+  const cServ = block(serv, 'cServ') || serv
+  const serviceCode = tagText(
+    read(cServ, 'cTribNac') || read(cServ, 'cTribMun') || read(serv, 'cServ'),
+  )
   const serviceDescription =
-    read(serv, 'xDesc') || read(serv, 'xDescServ') || read(serv, 'Discriminacao')
+    tagText(read(cServ, 'xDescServ') || read(serv, 'xDescServ') || read(serv, 'xDesc')) ||
+    read(serv, 'Discriminacao')
 
   const vals = block(inf, 'Valores') || block(inf, 'valores')
+  // Bruto: <valores><vServPrest><vServ>...</vServ></vServPrest> (grupo).
+  const servPrest = block(vals, 'vServPrest') || block(inf, 'vServPrest')
   const grossValue = toNumber(
-    read(vals, 'vServPrest') || read(region, 'vServPrest') || read(inf, 'vServPrest'),
+    read(servPrest, 'vServ') || read(vals, 'vServPrest') || read(region, 'vServPrest'),
   )
-  const netValue =
-    toNumber(read(vals, 'vLiq') || read(inf, 'vLiq')) || toNumber(read(inf, 'vTotal'))
+  // Líquido: <vLiq> direto em <valores>; fallback = bruto - total retido.
+  let netValue = toNumber(read(vals, 'vLiq') || read(inf, 'vLiq'))
+  if (!netValue) {
+    const totalRet = toNumber(read(vals, 'vTotalRet') || read(inf, 'vTotalRet'))
+    netValue = totalRet > 0 ? grossValue - totalRet : grossValue
+  }
   const issValue =
-    toNumber(read(vals, 'vISS') || read(inf, 'vISS')) ||
-    toNumber(read(vals, 'vISSRet') || read(inf, 'vISSRet'))
+    toNumber(
+      read(vals, 'vISSQN') || read(vals, 'vISS') || read(inf, 'vISSQN') || read(inf, 'vISS'),
+    ) || toNumber(read(vals, 'vISSRet') || read(inf, 'vISSRet'))
+  // tpRetISSQN no Padrão Nacional: 1 = NÃO retido, 2 = retido (o oposto do
+  // IssRetido do ABRASF, onde 1 = retido).
+  const tribMun = block(vals, 'tribMun') || block(inf, 'tribMun')
+  const tpRetIss =
+    read(tribMun, 'tpRetISSQN') || read(tribMun, 'tpRetISS') || read(inf, 'tpRetISSQN')
   const issRetained =
-    read(inf, 'tpRetISS') === '1' ||
-    (read(vals, 'vISSRet') !== '' && toNumber(read(vals, 'vISSRet')) > 0)
+    tpRetIss === '2' ||
+    (read(vals, 'vISSRet') !== '' && toNumber(read(vals, 'vISSRet')) > 0) ||
+    (read(inf, 'vISSRet') !== '' && toNumber(read(inf, 'vISSRet')) > 0)
   const cbsValue = toNumber(read(inf, 'vCBS') || read(vals, 'vCBS'))
   const ibsValue = toNumber(read(inf, 'vIBS') || read(vals, 'vIBS'))
 
@@ -359,6 +399,8 @@ const parseNacionalNote = (region: string, inf: string): NfseXmlData => {
   // Tomador: <toma> (com <CPFCNPJTomador> opcional) — Padrão Nacional
   const toma = block(inf, 'toma') || block(region, 'toma')
   if (toma) {
+    const end = block(toma, 'end')
+    const endNac = block(end, 'endNac')
     const docRaw = dig(
       read(toma, 'CNPJ') ||
         read(toma, 'CPF') ||
@@ -372,12 +414,16 @@ const parseNacionalNote = (region: string, inf: string): NfseXmlData => {
       docTipo: docType(docRaw),
       doc: docRaw,
       email: read(toma, 'email') || undefined,
-      logradouro: read(block(toma, 'end'), 'xLgr') || read(toma, 'xLgr') || undefined,
-      numero: read(block(toma, 'end'), 'nro') || read(toma, 'nro') || undefined,
-      bairro: read(block(toma, 'end'), 'xBairro') || read(toma, 'xBairro') || undefined,
-      cidade: read(block(toma, 'end'), 'xMunicipio') || read(toma, 'xMunicipio') || undefined,
-      uf: read(block(toma, 'end'), 'UF') || read(toma, 'UF') || undefined,
-      cep: read(block(toma, 'end'), 'CEP') || read(toma, 'CEP') || undefined,
+      logradouro: tagText(read(end, 'xLgr')) || read(toma, 'xLgr') || undefined,
+      numero: read(end, 'nro') || read(toma, 'nro') || undefined,
+      bairro: read(end, 'xBairro') || read(toma, 'xBairro') || undefined,
+      cidade:
+        read(endNac, 'xMunicipio') ||
+        read(end, 'xMunicipio') ||
+        read(toma, 'xMunicipio') ||
+        undefined,
+      uf: read(endNac, 'UF') || read(end, 'UF') || read(toma, 'UF') || undefined,
+      cep: read(endNac, 'CEP') || read(end, 'CEP') || read(toma, 'CEP') || undefined,
     }
   }
   if (!tomador.nome) {
