@@ -43,6 +43,8 @@ export type NfseNote = {
   gross_value: number
   net_value: number
   receivable_id: string
+  /** Título vinculado expandido (getNfseNotes usa expand: 'receivable_id'). */
+  expand?: { receivable_id?: { id: string; status: string; sale_id?: string } }
   // Transmissão assistida (Emissor Nacional — portal gov.br): resultado registrado
   // pelo usuário após emitir no portal. Nada é transmitido pela API do ERP.
   access_key: string
@@ -129,6 +131,50 @@ export const createNfseNote = (data: Partial<NfseNote>) => {
 // Contas a Receber vinculado (e, se ele já tiver sido recebido, a movimentação
 // bancária é removida e o saldo estornado pelos hooks financeiros existentes).
 export const deleteNfseNote = (id: string) => pb.collection('nfse_notes').delete(id)
+
+/**
+ * Cancelamento de NFS-e (lista "Notas emitidas") — NUNCA apaga registros:
+ * 1) Bloqueia quando o título vinculado já foi RECEBIDO (baixado). Nesse caso
+ *    existe bank_transaction e saldo movimentado — o estorno é manual (o usuário
+ *    reverte o recebimento em Contas a Receber); o ERP nunca estorna sozinho.
+ * 2) Nota: status -> 'cancelada'; motivo/observação vai DENTRO do dps_payload
+ *    (cancellation_reason) — não há coluna própria para isso no schema.
+ * 3) Título em Contas a Receiber: status -> 'Cancelado' (o hook
+ *    on_receivable_update só cria/estorna movimentação em transições de/para
+ *    'Recebido', que estão bloqueadas acima — saldos intactos aqui).
+ */
+export const cancelNfseNote = async (id: string, motivo?: string) => {
+  const note = await pb.collection('nfse_notes').getOne<NfseNote>(id)
+  if (note.status === 'cancelada') return note
+
+  if (note.receivable_id) {
+    let rec: { id: string; status: string } | null = null
+    try {
+      rec = await pb
+        .collection('accounts_receivable')
+        .getOne<{ id: string; status: string }>(note.receivable_id)
+    } catch {
+      rec = null // título já excluído: cancela só a nota
+    }
+    if (rec?.status === 'Recebido') {
+      throw new Error(
+        'O título vinculado já foi RECEBIDO (baixado). Estorne o recebimento em Contas a Receber antes de cancelar a nota — o ERP não estorna movimentações bancárias automaticamente.',
+      )
+    }
+    if (rec && rec.status !== 'Cancelado') {
+      await pb.collection('accounts_receivable').update(rec.id, { status: 'Cancelado' })
+    }
+  }
+
+  return pb.collection('nfse_notes').update<NfseNote>(id, {
+    status: 'cancelada',
+    dps_payload: {
+      ...(note.dps_payload || {}),
+      cancellation_reason: motivo?.trim() || '',
+      cancelled_at: new Date().toISOString(),
+    },
+  })
+}
 
 // Limpeza de resíduos de importações que falharam na criação da nota DEPOIS de
 // criar o título: títulos "NFS-e ..." em Contas a Receber sem nfse_notes
