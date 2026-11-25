@@ -25,6 +25,7 @@ import pb from '@/lib/pocketbase/client'
 import { withCompany, withCompanyFilter } from '@/lib/company'
 import { todayISO, brl, fmtDate } from '@/lib/format'
 import { parseNfseXmlBatch, type NfseXmlData } from '@/lib/nfse-xml-parser'
+import { extractXmlsFromZip, isZip } from '@/lib/nfse-zip'
 import { createNfseNote, cleanupOrphanNfseReceivables, getNfseNotes } from '@/services/nfse'
 import { createCustomer, getCustomers } from '@/services/customers'
 
@@ -127,7 +128,31 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
       const seenInBatch = new Set<number>()
       let seq = 0
 
+      // Zips aceitos além de XMLs soltos: cada .xml dentro do zip (inclusive
+      // em subpastas) entra como se tivesse sido selecionado individualmente;
+      // o que não é XML é ignorado com aviso ("X arquivo(s) ignorado(s)").
+      const workList: File[] = []
+      let ignoredInZips = 0
       for (const file of fileList) {
+        if (isZip(file)) {
+          const { xmlFiles, skippedNames } = await extractXmlsFromZip(file)
+          ignoredInZips += skippedNames.length
+          workList.push(...xmlFiles)
+        } else {
+          workList.push(file)
+        }
+      }
+      if (ignoredInZips > 0) {
+        newRows.push({
+          rowId: `row-ignored-${++seq}`,
+          fileName: `${ignoredInZips} arquivo(s) dentro do(s) .zip ignorado(s)`,
+          error: `${ignoredInZips} arquivo(s) ignorado(s) — não são XML.`,
+          dueDate: '',
+          status: 'erro',
+        })
+      }
+
+      for (const file of workList) {
         // O export do fisco pode vir com nome/extension variados: aceita .xml,
         // mime xml ou CONTEÚDO que comece com declaração/tag de NFS-e.
         const text = await file.text().catch(() => '')
@@ -441,14 +466,14 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
           <FileUp className="mx-auto h-8 w-8 text-muted-foreground" />
           <p className="mt-2 text-sm text-muted-foreground">
             Arraste os arquivos .xml aqui ou selecione no botão abaixo. Período sugerido: jan/2026
-            até hoje.
+            até hoje. Aceita também .zip com os XMLs dentro (ex.: export do Conta Azul).
           </p>
           <div className="mt-3 flex items-center justify-center gap-2">
             <input
               ref={fileInputRef}
               id="nfse-import-xml-input"
               type="file"
-              accept=".xml,text/xml,application/xml"
+              accept=".xml,.zip,text/xml,application/xml,application/zip"
               multiple
               className="hidden"
               onChange={(e) => {
@@ -473,7 +498,7 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
             </Button>
           </div>
           <Label htmlFor="nfse-import-xml-input" className="sr-only">
-            Selecionar arquivos XML de NFS-e
+            Selecionar arquivos XML ou ZIP de NFS-e
           </Label>
         </div>
 
