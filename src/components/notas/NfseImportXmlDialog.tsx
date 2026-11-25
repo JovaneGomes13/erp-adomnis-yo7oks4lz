@@ -98,6 +98,10 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
   }
 
   const readFiles = async (files: FileList | File[]) => {
+    // Snapshot SÍNCRONO antes de qualquer await: FileList e dataTransfer.files
+    // são coleções "live" — o onChange reseta input.value logo após chamar
+    // esta função, e isso esvaziaria a lista se a cópia fosse feita depois.
+    const fileList = Array.from(files)
     setParsing(true)
     setDone(null)
     try {
@@ -109,7 +113,7 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
       const seenInBatch = new Set<number>()
       let seq = 0
 
-      for (const file of Array.from(files)) {
+      for (const file of fileList) {
         // O export do fisco pode vir com nome/extension variados: aceita .xml,
         // mime xml ou CONTEÚDO que comece com declaração/tag de NFS-e.
         const text = await file.text().catch(() => '')
@@ -166,7 +170,10 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
         newRows.push({
           rowId: 'row-empty',
           fileName: '—',
-          error: 'Nenhum arquivo .xml selecionado.',
+          error:
+            fileList.length === 0
+              ? 'Nenhum arquivo .xml selecionado.'
+              : 'Nenhuma nota de NFS-e reconhecida no(s) arquivo(s) selecionado(s). Verifique se o XML veio do portal do fisco.',
           dueDate: '',
           status: 'erro',
         })
@@ -356,7 +363,8 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
           onDrop={(e) => {
             e.preventDefault()
             setDragOver(false)
-            if (e.dataTransfer.files?.length) readFiles(e.dataTransfer.files)
+            // dataTransfer.files deixa de valer após o evento: copia já.
+            if (e.dataTransfer.files?.length) readFiles(Array.from(e.dataTransfer.files))
           }}
         >
           <FileUp className="mx-auto h-8 w-8 text-muted-foreground" />
@@ -373,7 +381,9 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
               multiple
               className="hidden"
               onChange={(e) => {
-                if (e.target.files?.length) readFiles(e.target.files)
+                // Array.from AQUI também: e.target.value = '' logo abaixo
+                // esvazia o FileList "live" antes de qualquer await interno.
+                if (e.target.files?.length) readFiles(Array.from(e.target.files))
                 e.target.value = ''
               }}
             />
