@@ -1,14 +1,13 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   AlertCircle,
   CheckCircle2,
   Upload,
   Link as LinkIcon,
-  Edit,
   Unlink,
-  Plus,
   Search,
   ArrowRightLeft,
+  Loader2,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -24,8 +23,8 @@ import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/hooks/use-auth'
-import pb from '@/lib/pocketbase/client'
-import { withCompanyFilter, withCompany } from '@/lib/company'
+import { pb } from '@/lib/pocketbase/client'
+import { withCompanyFilter, withCompany, getUserCompanyId } from '@/lib/company'
 import {
   Select,
   SelectContent,
@@ -37,16 +36,21 @@ import { useRealtime } from '@/hooks/use-realtime'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { parseOfx } from '@/lib/ofx-parser'
+import { brl } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 export default function ConciliacaoBancaria() {
   const { user } = useAuth()
   const { toast } = useToast()
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const [transactions, setTransactions] = useState<any[]>([])
   const [accounts, setAccounts] = useState<any[]>([])
   const [selectedAccount, setSelectedAccount] = useState<string>('all')
   const [selectedTx, setSelectedTx] = useState<any>(null)
   const [actionTab, setActionTab] = useState<'match' | 'new' | 'transfer'>('match')
+  const [importing, setImporting] = useState(false)
 
   const [payables, setPayables] = useState<any[]>([])
   const [receivables, setReceivables] = useState<any[]>([])
@@ -58,13 +62,15 @@ export default function ConciliacaoBancaria() {
     try {
       const acc = await pb.collection('bank_accounts').getFullList({ filter: withCompanyFilter() })
       setAccounts(acc)
+      // Com apenas uma conta cadastrada, seleciona automaticamente — o botão de
+      // importar OFX exige conta definida (não "Todas as contas").
+      setSelectedAccount((prev) => (prev === 'all' && acc.length === 1 ? acc[0].id : prev))
 
-      // Fetch all transactions and sort ascending as required
       const tx = await pb.collection('bank_transactions').getFullList({
         expand: 'bank_account_id,payable_id.supplier_id,receivable_id.customer_id',
         filter: withCompanyFilter(),
+        sort: 'date',
       })
-      tx.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
       setTransactions(tx)
 
       const p = await pb.collection('accounts_payable').getFullList({
@@ -96,57 +102,113 @@ export default function ConciliacaoBancaria() {
   }, [])
   useRealtime('bank_transactions', loadData)
 
-  const parseOFX = (ofxString: string) => {
-    const parsed = []
-    const stmtTrnRegex = /<STMTTRN>([\s\S]*?)<\/STMTTRN>/g
-    let match
-    while ((match = stmtTrnRegex.exec(ofxString)) !== null) {
-      const block = match[1]
-      const amtMatch = /<TRNAMT>([^<]+)/.exec(block)
-      const idMatch = /<FITID>([^<]+)/.exec(block)
-      const memoMatch = /<MEMO>([^<]+)/.exec(block)
-      const dateMatch = /<DTPOSTED>([^<]+)/.exec(block)
+  const canImport = !!selectedAccount && selectedAccount !== 'all' && !importing
 
-      if (amtMatch && idMatch) {
-        const amount = parseFloat(amtMatch[1])
-        const dateStr = dateMatch ? dateMatch[1].substring(0, 8) : ''
-        let date = new Date().toISOString()
-        if (dateStr.length === 8) {
-          date = new Date(
-            `${dateStr.substring(0, 4)}-${dateStr.substring(4, 6)}-${dateStr.substring(6, 8)}T12:00:00Z`,
-          ).toISOString()
-        }
-        parsed.push({
-          type: amount < 0 ? 'Saída' : 'Entrada',
-          date,
-          amount: Math.abs(amount),
-          ofx_id: idMatch[1].trim(),
-          description: memoMatch ? memoMatch[1].trim() : 'Transação',
-        })
-      }
-    }
-    return parsed
-  }
+  /** Motivo pelo qual o botão de importação está desabilitado (para tooltip/dica). */
+  const importDisabledReason: string | null = importing
+    ? 'Importação em andamento…'
+    : !selectedAccount || selectedAccount === 'all'
+      ? 'Selecione uma conta bancária para importar o extrato OFX'
+      : null
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    // FileList é "live": copiar o arquivo de forma síncrona antes de qualquer await
     const file = e.target.files?.[0]
-    if (!file || !selectedAccount || selectedAccount === 'all') return
-    const text = await file.text()
-    const parsedTxs = parseOFX(text)
+    e.target.value = ''
+    if (!file) return
 
-    let imported = 0
-    for (const t of parsedTxs) {
-      try {
-        await pb
-          .collection('bank_transactions')
-          .create(withCompany({ user_id: user?.id, bank_account_id: selectedAccount, ...t }))
-        imported++
-      } catch (err) {
-        console.error('Erro ao importar transação OFX', err)
-      }
+    if (!selectedAccount || selectedAccount === 'all') {
+      toast({
+        title: 'Selecione uma conta bancária',
+        description: 'Escolha para qual conta o extrato OFX será importado.',
+        variant: 'destructive',
+      })
+      return
     }
-    toast({ title: 'Importação concluída', description: `${imported} transações importadas.` })
-    loadData()
+
+    setImporting(true)
+    try {
+      const text = await file.text()
+      const statement = parseOfx(text)
+
+      if (statement.transactions.length === 0) {
+        toast({
+          title: 'Nenhuma transação encontrada',
+          description:
+            'O arquivo não contém blocos STMTTRN válidos. Verifique se é um extrato OFX bancário.',
+          variant: 'destructive',
+        })
+        return
+      }
+
+      // Dedupe: busca os ofx_id já gravados para esta conta (e em qualquer conta)
+      // e reimporta apenas o que não existe — reimportar o mesmo arquivo não duplica.
+      const importIds = statement.transactions.map((t) => t.ofxId)
+      const existingIds = new Set<string>()
+      for (let i = 0; i < importIds.length; i += 60) {
+        const chunk = importIds.slice(i, i + 60)
+        const chunkFilter = chunk
+          .map((id) => `ofx_id = "${id.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`)
+          .join(' || ')
+        const existing = await pb.collection('bank_transactions').getFullList({
+          filter: chunkFilter,
+          fields: 'ofx_id',
+        })
+        for (const t of existing) existingIds.add(t.ofx_id)
+      }
+
+      const newTxs = statement.transactions.filter((t) => !existingIds.has(t.ofxId))
+      let imported = 0
+      for (const t of newTxs) {
+        try {
+          await pb.collection('bank_transactions').create(
+            withCompany({
+              user_id: user?.id,
+              bank_account_id: selectedAccount,
+              description: t.description,
+              amount: t.amount,
+              date: t.date,
+              type: t.type,
+              ofx_id: t.ofxId,
+            }),
+          )
+          imported++
+        } catch (err: any) {
+          // Corrida/conflito com índice único de ofx_id: conta como já existente
+          if (err?.status === 400) {
+            console.warn('Transação OFX já existia (índice único):', t.ofxId)
+          } else {
+            console.error('Erro ao importar transação OFX', err)
+          }
+        }
+      }
+
+      toast({
+        title: 'Importação concluída',
+        description:
+          newTxs.length === 0
+            ? 'Todas as transações deste arquivo já haviam sido importadas.'
+            : `${imported} transações importadas${statement.transactions.length - newTxs.length > 0 ? `, ${statement.transactions.length - newTxs.length} já existentes` : ''}.`,
+      })
+      loadData()
+    } catch (err: any) {
+      console.error(err)
+      toast({
+        title: 'Erro ao ler o arquivo OFX',
+        description: err?.message ?? 'Não foi possível processar o extrato.',
+        variant: 'destructive',
+      })
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  const handleSelectFileClick = () => {
+    if (!canImport && importDisabledReason) {
+      toast({ title: importDisabledReason, variant: 'destructive' })
+      return
+    }
+    fileInputRef.current?.click()
   }
 
   const handleConciliate = async (
@@ -263,9 +325,6 @@ export default function ConciliacaoBancaria() {
     const fd = new FormData(e.target as HTMLFormElement)
     const targetAccountId = fd.get('target_account_id') as string
     try {
-      // Cria o lançamento espelho na conta destino e vincula os dois lados
-      // via transfer_pair_id (migração 0029). O saldo é atualizado pelo hook
-      // on_bank_transaction_balance no backend — sem ajuste manual aqui.
       const mirror = await pb.collection('bank_transactions').create(
         withCompany({
           user_id: user?.id,
@@ -296,17 +355,16 @@ export default function ConciliacaoBancaria() {
   const pendingTxs = displayTxs.filter((t) => !t.payable_id && !t.receivable_id && !isTransfer(t))
   const conciliatedTxs = displayTxs.filter((t) => t.payable_id || t.receivable_id || isTransfer(t))
 
-  // Saldos aggregation
   const sysTotal = accounts.reduce((acc, a) => acc + a.current_balance, 0)
   const ofxNet = displayTxs.reduce(
     (acc, t) => acc + (t.type === 'Entrada' ? t.amount : -t.amount),
     0,
   )
   const simulatedInitial = sysTotal - ofxNet
-  const diff = Math.abs(sysTotal - (simulatedInitial + ofxNet)) // Should be 0 conceptually
+  const diff = Math.abs(sysTotal - (simulatedInitial + ofxNet))
 
   return (
-    <div className="flex flex-col h-[calc(100vh-100px)] space-y-4">
+    <div className="flex flex-col h-[calc(100dvh-100px)] space-y-4">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 shrink-0">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Conciliação Bancária</h1>
@@ -316,7 +374,7 @@ export default function ConciliacaoBancaria() {
         </div>
         <div className="flex gap-2">
           <Select value={selectedAccount} onValueChange={setSelectedAccount}>
-            <SelectTrigger className="w-[250px]">
+            <SelectTrigger className="w-[250px]" aria-label="Conta bancária">
               <SelectValue placeholder="Conta bancária..." />
             </SelectTrigger>
             <SelectContent>
@@ -328,21 +386,49 @@ export default function ConciliacaoBancaria() {
               ))}
             </SelectContent>
           </Select>
-          <Button
-            className="relative bg-[#024756] hover:bg-[#024756]/90 text-white"
-            disabled={!selectedAccount || selectedAccount === 'all'}
+          <span
+            className="inline-block"
+            title={importDisabledReason ?? 'Selecione o extrato OFX (.ofx) para importar'}
           >
-            <Upload className="w-4 h-4 mr-2" /> OFX
-            <input
-              type="file"
-              accept=".ofx"
-              onChange={handleUpload}
-              className="absolute inset-0 opacity-0 cursor-pointer"
-              disabled={!selectedAccount || selectedAccount === 'all'}
-            />
-          </Button>
+            <Button
+              type="button"
+              className={cn(
+                'relative bg-[#024756] hover:bg-[#024756]/90 text-white',
+                !canImport && 'cursor-not-allowed opacity-60',
+              )}
+              disabled={!canImport}
+              aria-disabled={!canImport}
+              aria-describedby="ofx-import-hint"
+              onClick={handleSelectFileClick}
+            >
+              {importing ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" aria-hidden="true" />
+              ) : (
+                <Upload className="w-4 h-4 mr-2" aria-hidden="true" />
+              )}
+              {importing ? 'Importando…' : 'Importar OFX'}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".ofx"
+                onChange={handleUpload}
+                className="hidden"
+                aria-hidden="true"
+                tabIndex={-1}
+              />
+            </Button>
+          </span>
+          <p id="ofx-import-hint" className="sr-only">
+            {importDisabledReason ??
+              'Com a conta bancária selecionada, clique para escolher o arquivo OFX do extrato.'}
+          </p>
         </div>
       </div>
+      {!canImport && (
+        <p className="text-sm text-amber-700 -mt-2 shrink-0" role="status">
+          {importDisabledReason}. Após selecionar a conta, o botão de importar OFX fica ativo.
+        </p>
+      )}
 
       <Tabs defaultValue="pendentes" className="flex flex-col flex-1 overflow-hidden">
         <TabsList className="w-full justify-start rounded-none border-b bg-transparent px-4 py-6">
@@ -374,13 +460,14 @@ export default function ConciliacaoBancaria() {
             <ScrollArea className="flex-1">
               <div className="p-2 space-y-2">
                 {pendingTxs.map((tx) => (
-                  <div
+                  <button
                     key={tx.id}
+                    type="button"
                     onClick={() => {
                       setSelectedTx(tx)
                       setActionTab('match')
                     }}
-                    className={`p-3 rounded-md cursor-pointer border transition-colors ${selectedTx?.id === tx.id ? 'border-blue-500 bg-blue-50' : 'border-transparent hover:bg-slate-100'}`}
+                    className={`w-full text-left p-3 rounded-md cursor-pointer border transition-colors ${selectedTx?.id === tx.id ? 'border-blue-500 bg-blue-50' : 'border-transparent hover:bg-slate-100'}`}
                   >
                     <div className="flex justify-between items-start mb-1">
                       <span className="text-xs text-muted-foreground">
@@ -389,12 +476,11 @@ export default function ConciliacaoBancaria() {
                       <span
                         className={`text-sm font-bold ${tx.type === 'Entrada' ? 'text-emerald-600' : 'text-rose-600'}`}
                       >
-                        {tx.type === 'Entrada' ? '+' : '-'} R${' '}
-                        {tx.amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                        {tx.type === 'Entrada' ? '+' : '-'} {brl(tx.amount)}
                       </span>
                     </div>
                     <p className="text-sm font-medium line-clamp-1">{tx.description}</p>
-                  </div>
+                  </button>
                 ))}
                 {pendingTxs.length === 0 && (
                   <p className="text-sm text-center py-8 text-muted-foreground">
@@ -411,7 +497,7 @@ export default function ConciliacaoBancaria() {
             <div className="flex-1 overflow-y-auto p-6 bg-[#fdfdfd]">
               {!selectedTx ? (
                 <div className="h-full flex flex-col items-center justify-center text-muted-foreground">
-                  <LinkIcon className="w-12 h-12 mb-4 opacity-20" />
+                  <LinkIcon className="w-12 h-12 mb-4 opacity-20" aria-hidden="true" />
                   <p>Selecione uma transação à esquerda para conciliar.</p>
                 </div>
               ) : (
@@ -426,7 +512,7 @@ export default function ConciliacaoBancaria() {
                     <div
                       className={`text-2xl font-bold ${selectedTx.type === 'Entrada' ? 'text-emerald-600' : 'text-rose-600'}`}
                     >
-                      R$ {selectedTx.amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                      {brl(selectedTx.amount)}
                     </div>
                   </div>
                   <Tabs value={actionTab} onValueChange={(v: any) => setActionTab(v)}>
@@ -469,9 +555,7 @@ export default function ConciliacaoBancaria() {
                               </p>
                             </div>
                             <div className="flex items-center gap-4">
-                              <span className="font-bold text-sm">
-                                R$ {s.amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                              </span>
+                              <span className="font-bold text-sm">{brl(s.amount)}</span>
                               <Button
                                 size="sm"
                                 className="bg-blue-600 hover:bg-blue-700 text-white"
@@ -493,17 +577,18 @@ export default function ConciliacaoBancaria() {
                     <TabsContent value="new" className="mt-4">
                       <form onSubmit={handleNewEntry} className="space-y-4 max-w-md">
                         <div className="space-y-2">
-                          <Label>Descrição</Label>
+                          <Label htmlFor="new-entry-description">Descrição</Label>
                           <Input
+                            id="new-entry-description"
                             name="description"
                             required
                             defaultValue={selectedTx.description}
                           />
                         </div>
                         <div className="space-y-2">
-                          <Label>Categoria</Label>
+                          <Label htmlFor="new-entry-category">Categoria</Label>
                           <Select name="category_id">
-                            <SelectTrigger>
+                            <SelectTrigger id="new-entry-category">
                               <SelectValue placeholder="Selecione..." />
                             </SelectTrigger>
                             <SelectContent>
@@ -533,12 +618,12 @@ export default function ConciliacaoBancaria() {
                           transação.
                         </div>
                         <div className="space-y-2">
-                          <Label>
+                          <Label htmlFor="transfer-target">
                             Conta Destino (que {selectedTx.type === 'Saída' ? 'recebeu' : 'enviou'}{' '}
                             o valor)
                           </Label>
                           <Select name="target_account_id" required>
-                            <SelectTrigger>
+                            <SelectTrigger id="transfer-target">
                               <SelectValue placeholder="Selecione..." />
                             </SelectTrigger>
                             <SelectContent>
@@ -603,9 +688,7 @@ export default function ConciliacaoBancaria() {
                         {tx.type}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-right font-medium">
-                      R$ {tx.amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                    </TableCell>
+                    <TableCell className="text-right font-medium">{brl(tx.amount)}</TableCell>
                     <TableCell className="text-center">
                       <Button
                         variant="ghost"
@@ -615,8 +698,9 @@ export default function ConciliacaoBancaria() {
                           handleUnlink()
                         }}
                         className="text-rose-600 hover:bg-rose-50"
+                        aria-label="Desvincular movimentação"
                       >
-                        <Unlink className="w-4 h-4" />
+                        <Unlink className="w-4 h-4" aria-hidden="true" />
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -640,9 +724,7 @@ export default function ConciliacaoBancaria() {
                 <p className="text-sm font-semibold text-muted-foreground uppercase">
                   Saldo Inicial (Simulado)
                 </p>
-                <p className="text-3xl font-bold mt-2">
-                  R$ {simulatedInitial.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                </p>
+                <p className="text-3xl font-bold mt-2">{brl(simulatedInitial)}</p>
               </CardContent>
             </Card>
             <Card className="bg-slate-50 border-[#e6e6e6]">
@@ -653,8 +735,7 @@ export default function ConciliacaoBancaria() {
                 <p
                   className={`text-3xl font-bold mt-2 ${ofxNet >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}
                 >
-                  {ofxNet >= 0 ? '+' : '-'} R${' '}
-                  {Math.abs(ofxNet).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                  {ofxNet >= 0 ? '+' : '-'} {brl(Math.abs(ofxNet))}
                 </p>
               </CardContent>
             </Card>
@@ -663,22 +744,18 @@ export default function ConciliacaoBancaria() {
                 <p className="text-sm font-semibold text-muted-foreground uppercase">
                   Saldo Sistema
                 </p>
-                <p className="text-3xl font-bold mt-2 text-[#024756]">
-                  R$ {sysTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                </p>
+                <p className="text-3xl font-bold mt-2 text-[#024756]">{brl(sysTotal)}</p>
               </CardContent>
             </Card>
           </div>
           {diff > 0 && (
             <div className="mt-6 p-4 bg-amber-50 border border-amber-200 rounded-lg flex items-start">
-              <AlertCircle className="w-5 h-5 text-amber-600 mt-0.5 mr-3" />
+              <AlertCircle className="w-5 h-5 text-amber-600 mt-0.5 mr-3" aria-hidden="true" />
               <div>
                 <h4 className="font-bold text-amber-800">Diferença Encontrada</h4>
                 <p className="text-sm text-amber-700 mt-1">
-                  Existe uma diferença de R${' '}
-                  {diff.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} entre as
-                  movimentações computadas e o saldo real das contas. Certifique-se de que todos os
-                  lançamentos foram importados.
+                  Existe uma diferença de {brl(diff)} entre as movimentações computadas e o saldo
+                  real das contas. Certifique-se de que todos os lançamentos foram importados.
                 </p>
               </div>
             </div>
