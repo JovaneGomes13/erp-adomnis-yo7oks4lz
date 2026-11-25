@@ -23,8 +23,8 @@ import {
 } from '@/components/ui/table'
 import pb from '@/lib/pocketbase/client'
 import { withCompany, withCompanyFilter } from '@/lib/company'
-import { todayISO, brl } from '@/lib/format'
-import { parseNfseXml, type NfseXmlData } from '@/lib/nfse-xml-parser'
+import { todayISO, brl, fmtDate } from '@/lib/format'
+import { parseNfseXmlBatch, type NfseXmlData } from '@/lib/nfse-xml-parser'
 import { createNfseNote, getNfseNotes } from '@/services/nfse'
 import { createCustomer, getCustomers } from '@/services/customers'
 
@@ -45,6 +45,8 @@ import { createCustomer, getCustomers } from '@/services/customers'
 // fluxo já existente (hook cria a bank_transaction e atualiza o saldo).
 
 type ImportRow = {
+  /** Identificador único da linha (um arquivo em lote gera N linhas). */
+  rowId: string
   fileName: string
   data?: NfseXmlData
   error?: string
@@ -62,9 +64,12 @@ type Props = {
 
 const digits = (v: string) => (v || '').replace(/\D/g, '')
 
-const firstOfMonthISO = () => {
-  const d = new Date()
-  return `${d.getFullYear()}-01-01`
+// 04366445000302 -> 04.366.445/0003-02 · 12345678901 -> 123.456.789-01
+const formatDoc = (doc: string): string => {
+  const d = digits(doc)
+  if (d.length === 14) return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')
+  if (d.length === 11) return d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4')
+  return doc || '—'
 }
 
 export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: Props) {
@@ -100,18 +105,50 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
       const existing = await getNfseNotes()
       const existingNumbers = new Set(existing.map((n) => Number(n.number)))
 
-      const fileArr = Array.from(files).filter((f) => /\.xml$/i.test(f.name) || /xml/i.test(f.type))
       const newRows: ImportRow[] = []
       const seenInBatch = new Set<number>()
+      let seq = 0
 
-      for (const file of fileArr) {
-        try {
-          const text = await file.text()
-          const data = parseNfseXml(text)
-          const duplicate =
-            existingNumbers.has(Number(data.number)) || seenInBatch.has(Number(data.number))
-          seenInBatch.add(Number(data.number))
+      for (const file of Array.from(files)) {
+        // O export do fisco pode vir com nome/extension variados: aceita .xml,
+        // mime xml ou CONTEÚDO que comece com declaração/tag de NFS-e.
+        const text = await file.text().catch(() => '')
+        const looksXml =
+          /\.xml$/i.test(file.name) ||
+          /xml/i.test(file.type) ||
+          /^\uFEFF?\s*<\?xml/i.test(text) ||
+          /<(NFSES|NFSe|Nfse|ConsultarNfse|CompNfse)[\s>]/i.test(text)
+        if (!looksXml) {
           newRows.push({
+            rowId: `row-${++seq}`,
+            fileName: file.name,
+            error: 'Arquivo ignorado: não parece ser um XML.',
+            dueDate: '',
+            status: 'erro',
+          })
+          continue
+        }
+
+        // UM arquivo pode conter um LOTE (ex.: Sefin Fortaleza <NFSES> com
+        // várias <InfNfse>): uma linha de revisão por nota retornada.
+        const results = parseNfseXmlBatch(text)
+        for (const res of results) {
+          if (res.error || !res.data) {
+            newRows.push({
+              rowId: `row-${++seq}`,
+              fileName: file.name,
+              error: res.error || 'XML não reconhecido como NFS-e.',
+              dueDate: '',
+              status: 'erro',
+            })
+            continue
+          }
+          const data = res.data
+          const num = Number(data.number)
+          const duplicate = existingNumbers.has(num) || seenInBatch.has(num)
+          seenInBatch.add(num)
+          newRows.push({
+            rowId: `row-${++seq}`,
             fileName: file.name,
             data,
             duplicate,
@@ -122,18 +159,12 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
             status: duplicate ? 'erro' : undefined,
             resultMsg: duplicate ? `Nota nº ${data.number} já está importada.` : undefined,
           })
-        } catch (err: any) {
-          newRows.push({
-            fileName: file.name,
-            error: err?.message || 'XML não reconhecido como NFS-e.',
-            dueDate: '',
-            status: 'erro',
-          })
         }
       }
 
       if (newRows.length === 0) {
         newRows.push({
+          rowId: 'row-empty',
           fileName: '—',
           error: 'Nenhum arquivo .xml selecionado.',
           dueDate: '',
@@ -144,6 +175,7 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
     } catch (err: any) {
       setRows([
         {
+          rowId: 'row-fatal',
           fileName: '—',
           error: err?.message || 'Falha ao ler os arquivos.',
           dueDate: '',
@@ -184,9 +216,7 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
 
     for (const row of importable) {
       const data = row.data!
-      setRows((prev) =>
-        prev.map((r) => (r.fileName === row.fileName ? { ...r, status: 'gravando' } : r)),
-      )
+      setRows((prev) => prev.map((r) => (r.rowId === row.rowId ? { ...r, status: 'gravando' } : r)))
       try {
         // 1) Cliente: vincula pelo documento, cria quando não existe.
         let customerId = ''
@@ -254,7 +284,7 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
         ok++
         setRows((prev) =>
           prev.map((r) =>
-            r.fileName === row.fileName
+            r.rowId === row.rowId
               ? { ...r, status: 'gravado', resultMsg: 'Nota e título gravados.' }
               : r,
           ),
@@ -263,7 +293,7 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
         fail++
         setRows((prev) =>
           prev.map((r) =>
-            r.fileName === row.fileName
+            r.rowId === row.rowId
               ? {
                   ...r,
                   status: 'erro',
@@ -381,7 +411,7 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
               </TableHeader>
               <TableBody>
                 {rows.map((r) => (
-                  <TableRow key={r.fileName + (r.data?.number ?? '')}>
+                  <TableRow key={r.rowId}>
                     <TableCell className="max-w-[220px]">
                       <p className="truncate text-sm font-medium" title={r.fileName}>
                         {r.fileName}
@@ -389,7 +419,7 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
                       {r.data && (
                         <p className="text-xs text-muted-foreground">
                           Nota nº {r.data.number}
-                          {r.data.competence ? ` · competência ${r.data.competence}` : ''}
+                          {r.data.competence ? ` · competência ${fmtDate(r.data.competence)}` : ''}
                           {r.data.accessKey ? ' · com chave' : ''}
                         </p>
                       )}
@@ -407,7 +437,7 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
                         <>
                           <p className="truncate text-sm">{r.data.tomador.nome || '—'}</p>
                           <p className="text-xs text-muted-foreground">
-                            {r.data.tomador.doc || '—'}
+                            {formatDoc(r.data.tomador.doc)}
                           </p>
                         </>
                       ) : (
@@ -430,7 +460,7 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
                           onChange={(e) =>
                             setRows((prev) =>
                               prev.map((x) =>
-                                x.fileName === r.fileName ? { ...x, dueDate: e.target.value } : x,
+                                x.rowId === r.rowId ? { ...x, dueDate: e.target.value } : x,
                               ),
                             )
                           }

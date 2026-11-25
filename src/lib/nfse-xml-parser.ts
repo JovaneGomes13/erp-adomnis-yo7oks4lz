@@ -1,13 +1,21 @@
 /**
  * Parser de XML de NFS-e (módulo "Notas Fiscais de Serviços" → Importar XML).
  *
- * Dois layouts aceitos, lidos como TEXTO puro (sem DOMParser) para sobreviver a
- * namespaces variáveis e a prefixos (`ns:`, `nfse:`, default ns):
+ * Três formatos aceitos, lidos como TEXTO puro (sem DOMParser) para sobreviver
+ * a namespaces variáveis e a prefixos (`ns:`, `ns2:`, default ns):
  *
  * 1) Padronização Nacional (Padrão Nacional NFS-e / DPS+XML — nfse.gov.br):
  *    <NFSe><infNFSe Id="NFSnnn...">... <nNFSe>, <dhProc>, <emit>/<toma> ...
- * 2) ABRASF 2.x/1.x: <ConsultarNfseResposta>/<CompNfse><Nfse><InfNfse>
- *    (<Numero>, <DataEmissao>, <Servico>/<Valores> ...) ou nota direta <Nfse>.
+ * 2) ABRASF 2.x/1.x — nota única: <ConsultarNfseResposta>/<CompNfse><Nfse>
+ *    <InfNfse> (<Numero>, <DataEmissao>, <Servico>/<Valores> ...) ou nota
+ *    direta <Nfse>.
+ * 3) LOTE (ex.: export da Sefin Fortaleza — layout GINFES/ABRASF): tag raiz
+ *    <NFSES> com N notas, cada uma embrulhada em camadas:
+ *    <ns2:Nfse><Nfse><InfNfse Id="...">...</InfNfse></Nfse></ns2:Nfse>.
+ *    O parser localiza TODOS os blocos InfNfse/infNFSe do documento (qualquer
+ *    profundidade, com ou sem prefixo de namespace) e retorna UMA NOTA POR
+ *    BLOCO — parseNfseXmlBatch. parseNfseXml segue existindo como wrapper de
+ *    compatibilidade (primeira nota do arquivo).
  *
  * A leitura por regex de tags locais é deliberada: os layouts misturam
  * namespaces (xmlns não é garantido), e o DOMParser do browser derrubaria a
@@ -15,6 +23,10 @@
  * MESMO nome local em ramos diferentes (ex.: <Servico> do ABRASF vs do Padrão
  * Nacional) são desambiguadas POR RAMO — os helpers aceitam um bloco de
  * contexto extraído antes da leitura, nunca o XML inteiro.
+ *
+ * ATENÇÃO ao caso: os blocos estruturais são detectados com regex CASE-
+ * SENSITIVE (InfNfse ≠ infNFSe — são schemas diferentes); só as leituras de
+ * campos usam 'i', para tolerar variações de caixa entre prefeituras.
  */
 
 export type NfseXmlTomador = {
@@ -50,7 +62,13 @@ export type NfseXmlData = {
   issRetained: boolean
   cbsValue: number
   ibsValue: number
+  /** Código de verificação do fisco (CodigoVerificacao), quando presente. */
+  verificationCode?: string
+  /** Prestador identificado no XML (CNPJ/Inscrição Municipal), se presente. */
+  prestador?: { cnpj: string; inscricaoMunicipal: string }
 }
+
+export type NfseXmlParseResult = { data?: NfseXmlData; error?: string }
 
 export class NfseXmlError extends Error {}
 
@@ -82,7 +100,7 @@ const toNumber = (v: string): number => {
   return Number.isFinite(n) ? n : 0
 }
 
-/** aceita 2026-01-15, 2026-01-15T10:30:00-03:00, 15/01/2026, 15/01/2026 10:30 */
+/** aceita 2026-01-15, 2026-01-15T10:30:00-03:00, 2026-01-20-03:00, 15/01/2026 */
 const parseDate = (v: string): string | undefined => {
   const s = (v || '').trim()
   if (!s) return undefined
@@ -111,6 +129,39 @@ const block = (xml: string, tag: string): string => {
   return rest.slice(0, c.index)
 }
 
+type InfBlock = {
+  kind: 'nacional' | 'abrasf'
+  openIndex: number
+  contentStart: number
+  end: number
+}
+
+/**
+ * Encontra TODOS os blocos <tag>...</tag> (qualquer profundidade, com ou sem
+ * prefixo de namespace), com aninhamento de mesmo nome tratado por pilha.
+ * Case-sensitive de propósito: InfNfse (ABRASF) e infNFSe (Padrão Nacional)
+ * são tags distintas e não podem se confundir.
+ */
+const extractBlocks = (
+  xml: string,
+  tag: string,
+): Array<{ openIndex: number; contentStart: number; end: number }> => {
+  const re = new RegExp(`<(/?)(?:[A-Za-z0-9_.-]+:)?${tag}(?=[\\s/>])(?:\\s[^>]*)?>`, 'g')
+  const stack: number[] = []
+  const out: Array<{ openIndex: number; contentStart: number; end: number }> = []
+  let m: RegExpExecArray | null
+  while ((m = re.exec(xml)) !== null) {
+    if (m[1] === '/') {
+      const start = stack.pop()
+      if (start !== undefined) out.push({ openIndex: m.index, contentStart: start, end: m.index })
+    } else {
+      if (m[0].endsWith('/>')) continue
+      stack.push(m.index + m[0].length)
+    }
+  }
+  return out
+}
+
 /** Localiza o id interno do tomador a partir do elemento <toma...> (CP xx). */
 const tomadorRefId = (nfseXml: string): string => {
   for (const t of ['toma', 'tomador', 'tomaTerceiro', 'tomadorServico']) {
@@ -131,169 +182,103 @@ const dig = (v: string) => (v || '').replace(/\D/g, '')
 const docType = (d: string): 'cpf' | 'cnpj' | '' =>
   d.length === 11 ? 'cpf' : d.length === 14 ? 'cnpj' : ''
 
-export function parseNfseXml(rawXml: string): NfseXmlData {
-  if (!rawXml || !rawXml.trim()) throw new NfseXmlError('Arquivo vazio.')
-  const xml = stripComments(rawXml)
-  if (/<\?xml/i.test(xml) === false && /<(NFSe|Nfse|ConsultarNfse|CompNfse)/i.test(xml) === false) {
-    throw new NfseXmlError('O arquivo não parece ser um XML.')
+/** Endereço do tomador ABRASF: <Endereco><Endereco>rua</Endereco><Numero>... */
+const tomadorLogradouro = (tomaBlock: string): string => {
+  const raw = read(tomaBlock, 'Logradouro') || read(tomaBlock, 'Endereco') || ''
+  if (raw.includes('<')) {
+    return read(raw, 'Endereco') || read(raw, 'Logradouro') || raw.replace(/<[^>]+>/g, ' ').trim()
   }
+  return raw
+}
 
-  // Layout Padrão Nacional (nfse.gov.br): <NFSe> ... <infNFSe Id="NFS...">
-  const infNfse = block(xml, 'infNFSe')
-  const isNacional = !!infNfse || read(xml, 'nNFSe') !== ''
+// ---------------------------------------------------------------------------
+// ABRASF 2.x / 1.x (também é o layout do lote GINFES/Sefin Fortaleza)
+// ---------------------------------------------------------------------------
+const parseAbrasfNote = (region: string, inf: string): NfseXmlData => {
+  const number = toNumber(read(inf, 'Numero'))
 
-  // Layout ABRASF: <Nfse> ... <InfNfse> (resposta de consulta ou nota avulsa)
-  const infAbrasf = block(xml, 'InfNfse')
+  // Código de verificação + chave de acesso (Fortaleza traz ChaveAcesso de 44
+  // dígitos; pode morar dentro do InfNfse ou no embrulho <Nfse> da nota).
+  const verificationCode = read(inf, 'CodigoVerificacao') || read(region, 'CodigoVerificacao')
+  const chave = dig(read(inf, 'ChaveAcesso'))
+  const idAttr = inf.match(/\bId="([^"]*)"/)?.[1] || ''
+  const accessKey =
+    chave.length >= 20
+      ? chave
+      : dig(idAttr).length === 44
+        ? dig(idAttr)
+        : chave || dig(read(region, 'ChaveAcesso'))
 
-  if (!infNfse && !infAbrasf) {
-    throw new NfseXmlError('XML não reconhecido como NFS-e (não é Padrão Nacional nem ABRASF).')
-  }
+  const issuedAt = parseDateTime(read(inf, 'DataEmissao'))
+  const competence = parseDate(
+    read(inf, 'Competencia') || read(inf, 'DataCompetencia') || read(inf, 'DataEmissao'),
+  )
+  const paymentDate = parseDate(read(inf, 'DataPagamento') || read(inf, 'dPagto'))
 
-  let number = 0
-  let accessKey = ''
-  let issuedAt: string | undefined
-  let competence: string | undefined
-  let paymentDate: string | undefined
-  let serviceCode = ''
-  let serviceDescription = ''
-  let grossValue = 0
-  let netValue = 0
-  let issValue = 0
-  let issRetained = false
-  let cbsValue = 0
-  let ibsValue = 0
-  let tomador: NfseXmlTomador = { nome: '', docTipo: '', doc: '' }
+  const serv = block(inf, 'Servico') || block(inf, 'DadosServico')
+  const vals = block(serv, 'Valores') || block(inf, 'Valores')
+  const serviceCode =
+    read(serv, 'ItemListaServico') ||
+    read(serv, 'CodigoTributacaoMunicipio') ||
+    read(serv, 'CodigoCnae')
+  const serviceDescription = read(inf, 'Discriminacao') || read(serv, 'Discriminacao')
 
-  if (isNacional && infNfse) {
-    // ---- Padrão Nacional -------------------------------------------------
-    number = toNumber(read(xml, 'nNFSe'))
-    const idAttr = (infNfse.match(/\bId="([^"]*)"/)?.[1] || '').replace(/\D/g, '')
-    if (!number && idAttr) number = toNumber(idAttr.replace(/^NFS/, '').slice(-9))
-    accessKey = dig(idAttr)
-
-    issuedAt = parseDateTime(read(xml, 'dhProc') || read(xml, 'dhEmi') || read(infNfse, 'dhProc'))
-    competence = parseDate(
-      read(xml, 'dhCompet') || read(infNfse, 'dhCompet') || read(xml, 'Competencia'),
-    )
-    paymentDate = parseDate(read(xml, 'dPagto') || read(xml, 'dVenc'))
-
-    const serv = block(infNfse, 'Servico') || block(infNfse, 'serv')
-    serviceCode = read(serv, 'cServ') || read(serv, 'cTribNac') || read(serv, 'cTribMun')
-    serviceDescription =
-      read(serv, 'xDesc') || read(serv, 'xDescServ') || read(serv, 'Discriminacao')
-
-    const vals = block(infNfse, 'Valores') || block(infNfse, 'valores')
-    grossValue = toNumber(
-      read(vals, 'vServPrest') || read(xml, 'vServPrest') || read(infNfse, 'vServPrest'),
-    )
+  const grossValue = toNumber(read(vals, 'ValorServicos'))
+  const iss = toNumber(read(vals, 'ValorIss'))
+  const issRet = toNumber(read(vals, 'ValorIssRetido'))
+  const issValue = iss || issRet
+  // IssRetido: 1 = retido na fonte, 2 = não retido (padrão GINFES/ABRASF).
+  const issRetained = issRet > 0 || read(vals, 'IssRetido') === '1'
+  let netValue = toNumber(read(vals, 'ValorLiquidoNfse'))
+  if (!netValue)
     netValue =
-      toNumber(read(vals, 'vLiq') || read(infNfse, 'vLiq')) || toNumber(read(infNfse, 'vTotal'))
-    issValue =
-      toNumber(read(vals, 'vISS') || read(infNfse, 'vISS')) ||
-      toNumber(read(vals, 'vISSRet') || read(infNfse, 'vISSRet'))
-    issRetained =
-      read(infNfse, 'tpRetISS') === '1' ||
-      (read(vals, 'vISSRet') !== '' && toNumber(read(vals, 'vISSRet')) > 0)
-    cbsValue = toNumber(read(infNfse, 'vCBS') || read(vals, 'vCBS'))
-    ibsValue = toNumber(read(infNfse, 'vIBS') || read(vals, 'vIBS'))
+      grossValue -
+      issRet -
+      toNumber(read(vals, 'ValorPis')) -
+      toNumber(read(vals, 'ValorCofins')) -
+      toNumber(read(vals, 'ValorInss')) -
+      toNumber(read(vals, 'ValorIr')) -
+      toNumber(read(vals, 'ValorCsll'))
+  if (!netValue) netValue = grossValue
 
-    // Tomador: <toma> (com <CPFCNPJTomador> opcional) — Padrão Nacional
-    const toma = block(infNfse, 'toma') || block(xml, 'toma')
-    if (toma) {
-      const docRaw = dig(
-        read(toma, 'CNPJ') ||
-          read(toma, 'CPF') ||
-          read(toma, 'CNPJTomador') ||
-          read(toma, 'CPFTomador') ||
-          read(block(toma, 'CPFCNPJTomador'), 'CNPJ') ||
-          read(block(toma, 'CPFCNPJTomador'), 'CPF'),
-      )
-      tomador = {
-        nome: read(toma, 'xNome') || read(toma, 'xNomeRazao') || read(toma, 'NomeRazaoSocial'),
-        docTipo: docType(docRaw),
-        doc: docRaw,
-        email: read(toma, 'email') || undefined,
-        logradouro: read(block(toma, 'end'), 'xLgr') || read(toma, 'xLgr') || undefined,
-        numero: read(block(toma, 'end'), 'nro') || read(toma, 'nro') || undefined,
-        bairro: read(block(toma, 'end'), 'xBairro') || read(toma, 'xBairro') || undefined,
-        cidade: read(block(toma, 'end'), 'xMunicipio') || read(toma, 'xMunicipio') || undefined,
-        uf: read(block(toma, 'end'), 'UF') || read(toma, 'UF') || undefined,
-        cep: read(block(toma, 'end'), 'CEP') || read(toma, 'CEP') || undefined,
+  // Prestador (CNPJ/IM) — vai para o dps_payload da nota como rastreio.
+  const prestBlock = block(inf, 'PrestadorServico') || block(inf, 'DadosPrestador')
+  const prestador = prestBlock
+    ? {
+        cnpj: dig(read(prestBlock, 'Cnpj') || read(prestBlock, 'CNPJ')),
+        inscricaoMunicipal: read(prestBlock, 'InscricaoMunicipal'),
       }
-    }
-    if (!tomador.nome) {
-      // fallback: procura o tomador nos trechos que citam o doc no XML todo
-      const refId = tomadorRefId(xml)
-      if (refId) {
-        const docRaw = dig(refId)
-        tomador.docTipo = docType(docRaw)
-        tomador.doc = docRaw
-      }
-    }
-  } else {
-    // ---- ABRASF 2.x / 1.x -------------------------------------------------
-    const inf = infAbrasf
-    number = toNumber(read(inf, 'Numero'))
-    accessKey = dig(
-      read(xml, 'CodigoVerificacao') ? '' : read(xml, 'ChaveAcesso') || read(inf, 'ChaveAcesso'),
+    : undefined
+
+  let tomador: NfseXmlTomador = { nome: '', docTipo: '', doc: '' }
+  const tomaBlock =
+    block(inf, 'Tomador') ||
+    block(inf, 'TomadorServico') ||
+    block(region, 'DadosTomador') ||
+    block(inf, 'IdentificacaoTomador')
+  if (tomaBlock) {
+    const idBlock = block(tomaBlock, 'IdentificacaoTomador') || tomaBlock
+    const docRaw = dig(
+      read(idBlock, 'Cpf') ||
+        read(idBlock, 'Cnpj') ||
+        read(idBlock, 'CPF') ||
+        read(idBlock, 'CNPJ'),
     )
-
-    issuedAt = parseDateTime(read(inf, 'DataEmissao'))
-    competence = parseDate(
-      read(inf, 'Competencia') || read(inf, 'DataCompetencia') || read(inf, 'DataEmissao'),
-    )
-    paymentDate = parseDate(read(inf, 'DataPagamento') || read(inf, 'dPagto'))
-
-    const serv = block(inf, 'Servico') || block(inf, 'DadosServico')
-    const vals = block(serv, 'Valores') || block(inf, 'Valores')
-    serviceCode =
-      read(serv, 'ItemListaServico') ||
-      read(serv, 'CodigoTributacaoMunicipio') ||
-      read(serv, 'CodigoCnae')
-    serviceDescription = read(inf, 'Discriminacao') || read(serv, 'Discriminacao')
-
-    grossValue = toNumber(read(vals, 'ValorServicos'))
-    const iss = toNumber(read(vals, 'ValorIss'))
-    const issRet = toNumber(read(vals, 'ValorIssRetido'))
-    issValue = iss || issRet
-    issRetained = issRet > 0
-    netValue = toNumber(read(vals, 'ValorLiquidoNfse'))
-    if (!netValue)
-      netValue =
-        grossValue -
-        issRet -
-        toNumber(read(vals, 'ValorPis')) -
-        toNumber(read(vals, 'ValorCofins')) -
-        toNumber(read(vals, 'ValorInss')) -
-        toNumber(read(vals, 'ValorIr')) -
-        toNumber(read(vals, 'ValorCsll'))
-    if (!netValue) netValue = grossValue
-
-    const tomaBlock =
-      block(inf, 'Tomador') ||
-      block(inf, 'TomadorServico') ||
-      block(xml, 'DadosTomador') ||
-      block(inf, 'IdentificacaoTomador')
-    if (tomaBlock) {
-      const idBlock = block(tomaBlock, 'IdentificacaoTomador') || tomaBlock
-      const docRaw = dig(
-        read(idBlock, 'Cpf') ||
-          read(idBlock, 'Cnpj') ||
-          read(idBlock, 'CPF') ||
-          read(idBlock, 'CNPJ'),
-      )
-      tomador = {
-        nome: read(tomaBlock, 'RazaoSocial') || read(tomaBlock, 'xNome'),
-        docTipo: docType(docRaw),
-        doc: docRaw,
-        email: read(tomaBlock, 'Email') || undefined,
-        logradouro: read(tomaBlock, 'Logradouro') || read(tomaBlock, 'Endereco') || undefined,
-        numero: read(tomaBlock, 'Numero') || read(tomaBlock, 'NumeroEndereco') || undefined,
-        bairro: read(tomaBlock, 'Bairro') || undefined,
-        cidade: read(tomaBlock, 'Municipio') || undefined,
-        uf: read(tomaBlock, 'Uf') || undefined,
-        cep: read(tomaBlock, 'Cep') || read(tomaBlock, 'CEP') || undefined,
-      }
+    tomador = {
+      nome: read(tomaBlock, 'RazaoSocial') || read(tomaBlock, 'xNome'),
+      docTipo: docType(docRaw),
+      doc: docRaw,
+      email: read(tomaBlock, 'Email') || undefined,
+      logradouro: tomadorLogradouro(tomaBlock) || undefined,
+      numero: read(tomaBlock, 'NumeroEndereco') || read(tomaBlock, 'Numero') || undefined,
+      bairro: read(tomaBlock, 'Bairro') || undefined,
+      cidade:
+        read(tomaBlock, 'Municipio') ||
+        read(tomaBlock, 'NomeCidade') ||
+        read(tomaBlock, 'xMunicipio') ||
+        undefined,
+      uf: read(tomaBlock, 'Uf') || undefined,
+      cep: read(tomaBlock, 'Cep') || read(tomaBlock, 'CEP') || undefined,
     }
   }
 
@@ -307,7 +292,114 @@ export function parseNfseXml(rawXml: string): NfseXmlData {
       'Valores da nota não encontrados no XML — confira se o arquivo é a NFS-e autorizada.',
     )
   }
-  if (!netValue) netValue = grossValue
+  if (!tomador.doc && !tomador.nome) {
+    throw new NfseXmlError('Tomador não identificado no XML (nome/CPF/CNPJ ausentes).')
+  }
+
+  return {
+    number,
+    accessKey,
+    issuedAt,
+    competence,
+    paymentDate,
+    tomador,
+    serviceCode,
+    serviceDescription,
+    grossValue,
+    netValue,
+    issValue,
+    issRetained,
+    cbsValue: 0,
+    ibsValue: 0,
+    verificationCode: verificationCode || undefined,
+    prestador:
+      prestador && (prestador.cnpj || prestador.inscricaoMunicipal) ? prestador : undefined,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Padrão Nacional (nfse.gov.br)
+// ---------------------------------------------------------------------------
+const parseNacionalNote = (region: string, inf: string): NfseXmlData => {
+  let number = toNumber(read(region, 'nNFSe'))
+  const idAttr = inf.match(/\bId="([^"]*)"/)?.[1] || ''
+  const idDigits = idAttr.replace(/\D/g, '')
+  if (!number && idDigits) number = toNumber(idDigits.replace(/^NFS/, '').slice(-9))
+  const accessKey = dig(idAttr) || dig(read(inf, 'ChaveAcesso'))
+
+  const issuedAt = parseDateTime(
+    read(region, 'dhProc') || read(region, 'dhEmi') || read(inf, 'dhProc'),
+  )
+  const competence = parseDate(
+    read(region, 'dhCompet') || read(inf, 'dhCompet') || read(region, 'Competencia'),
+  )
+  const paymentDate = parseDate(read(region, 'dPagto') || read(region, 'dVenc'))
+
+  const serv = block(inf, 'Servico') || block(inf, 'serv')
+  const serviceCode = read(serv, 'cServ') || read(serv, 'cTribNac') || read(serv, 'cTribMun')
+  const serviceDescription =
+    read(serv, 'xDesc') || read(serv, 'xDescServ') || read(serv, 'Discriminacao')
+
+  const vals = block(inf, 'Valores') || block(inf, 'valores')
+  const grossValue = toNumber(
+    read(vals, 'vServPrest') || read(region, 'vServPrest') || read(inf, 'vServPrest'),
+  )
+  const netValue =
+    toNumber(read(vals, 'vLiq') || read(inf, 'vLiq')) || toNumber(read(inf, 'vTotal'))
+  const issValue =
+    toNumber(read(vals, 'vISS') || read(inf, 'vISS')) ||
+    toNumber(read(vals, 'vISSRet') || read(inf, 'vISSRet'))
+  const issRetained =
+    read(inf, 'tpRetISS') === '1' ||
+    (read(vals, 'vISSRet') !== '' && toNumber(read(vals, 'vISSRet')) > 0)
+  const cbsValue = toNumber(read(inf, 'vCBS') || read(vals, 'vCBS'))
+  const ibsValue = toNumber(read(inf, 'vIBS') || read(vals, 'vIBS'))
+
+  let tomador: NfseXmlTomador = { nome: '', docTipo: '', doc: '' }
+  // Tomador: <toma> (com <CPFCNPJTomador> opcional) — Padrão Nacional
+  const toma = block(inf, 'toma') || block(region, 'toma')
+  if (toma) {
+    const docRaw = dig(
+      read(toma, 'CNPJ') ||
+        read(toma, 'CPF') ||
+        read(toma, 'CNPJTomador') ||
+        read(toma, 'CPFTomador') ||
+        read(block(toma, 'CPFCNPJTomador'), 'CNPJ') ||
+        read(block(toma, 'CPFCNPJTomador'), 'CPF'),
+    )
+    tomador = {
+      nome: read(toma, 'xNome') || read(toma, 'xNomeRazao') || read(toma, 'NomeRazaoSocial'),
+      docTipo: docType(docRaw),
+      doc: docRaw,
+      email: read(toma, 'email') || undefined,
+      logradouro: read(block(toma, 'end'), 'xLgr') || read(toma, 'xLgr') || undefined,
+      numero: read(block(toma, 'end'), 'nro') || read(toma, 'nro') || undefined,
+      bairro: read(block(toma, 'end'), 'xBairro') || read(toma, 'xBairro') || undefined,
+      cidade: read(block(toma, 'end'), 'xMunicipio') || read(toma, 'xMunicipio') || undefined,
+      uf: read(block(toma, 'end'), 'UF') || read(toma, 'UF') || undefined,
+      cep: read(block(toma, 'end'), 'CEP') || read(toma, 'CEP') || undefined,
+    }
+  }
+  if (!tomador.nome) {
+    // fallback: procura o tomador nos trechos que citam o doc no XML da nota
+    const refId = tomadorRefId(region)
+    if (refId) {
+      const docRaw = dig(refId)
+      tomador.docTipo = docType(docRaw)
+      tomador.doc = docRaw
+    }
+  }
+
+  if (!number) {
+    throw new NfseXmlError(
+      'Número da nota não encontrado no XML — confira se o arquivo é a NFS-e autorizada.',
+    )
+  }
+  if (!grossValue && !netValue) {
+    throw new NfseXmlError(
+      'Valores da nota não encontrados no XML — confira se o arquivo é a NFS-e autorizada.',
+    )
+  }
   if (!tomador.doc && !tomador.nome) {
     throw new NfseXmlError('Tomador não identificado no XML (nome/CPF/CNPJ ausentes).')
   }
@@ -328,6 +420,67 @@ export function parseNfseXml(rawXml: string): NfseXmlData {
     cbsValue,
     ibsValue,
   }
+}
+
+/**
+ * Lê UM ARQUIVO (nota única OU lote) e devolve um resultado por nota
+ * encontrada. Lote Sefin Fortaleza: raiz <NFSES> com N <InfNfse> embrulhados
+ * em <ns2:Nfse><Nfse>. Erros de validação ficam por nota — uma nota ruim não
+ * derruba as outras do lote.
+ */
+export function parseNfseXmlBatch(rawXml: string): NfseXmlParseResult[] {
+  if (!rawXml || !rawXml.trim()) return [{ error: 'Arquivo vazio.' }]
+  const xml = stripComments(rawXml)
+  if (
+    !/<\?xml/i.test(xml) &&
+    !/<(NFSES|NFSe|Nfse|ConsultarNfse|CompNfse|InfNfse|infNFSe)[\s>]/i.test(xml)
+  ) {
+    return [{ error: 'O arquivo não parece ser um XML.' }]
+  }
+
+  const blocks: InfBlock[] = [
+    ...extractBlocks(xml, 'infNFSe').map((b) => ({ ...b, kind: 'nacional' as const })),
+    ...extractBlocks(xml, 'InfNfse').map((b) => ({ ...b, kind: 'abrasf' as const })),
+  ].sort((a, b) => a.openIndex - b.openIndex)
+
+  if (blocks.length === 0) {
+    // Padrão Nacional sem bloco infNFSe reconhecível: tenta o documento todo.
+    if (read(xml, 'nNFSe') !== '') {
+      try {
+        return [{ data: parseNacionalNote(xml, xml) }]
+      } catch (err: any) {
+        return [{ error: err?.message || 'XML não reconhecido como NFS-e.' }]
+      }
+    }
+    return [{ error: 'XML não reconhecido como NFS-e (não é Padrão Nacional nem ABRASF).' }]
+  }
+
+  const single = blocks.length === 1
+  return blocks.map((b, i) => {
+    const inf = xml.slice(b.contentStart, b.end)
+    const regionStart = single || i === 0 ? 0 : blocks[i - 1].end
+    const regionEnd = single || i === blocks.length - 1 ? xml.length : blocks[i + 1].openIndex
+    const region = xml.slice(regionStart, regionEnd)
+    // Cauda da própria nota (embrulho <Nfse> após o InfNfse) — é onde pode
+    // morar a ChaveAcesso fora do InfNfse; começa no openIndex para não pegar
+    // resíduo da nota anterior do lote.
+    const noteTail = single ? region : xml.slice(b.openIndex, regionEnd)
+    try {
+      const data =
+        b.kind === 'nacional' ? parseNacionalNote(region, inf) : parseAbrasfNote(noteTail, inf)
+      return { data }
+    } catch (err: any) {
+      return { error: err?.message || 'Falha ao interpretar uma das notas do XML.' }
+    }
+  })
+}
+
+/** Compatibilidade: primeira nota de parseNfseXmlBatch (arquivo de nota única). */
+export function parseNfseXml(rawXml: string): NfseXmlData {
+  const results = parseNfseXmlBatch(rawXml)
+  const first = results[0]
+  if (!first?.data) throw new NfseXmlError(first?.error || 'XML não reconhecido como NFS-e.')
+  return first.data
 }
 
 /** Descrição curta do serviço: limita o texto longo na tabela de revisão. */
