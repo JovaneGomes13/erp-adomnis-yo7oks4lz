@@ -68,6 +68,12 @@ type SituationKey = 'open' | 'sending' | 'authorized' | 'failed' | 'canceled' | 
 
 type Situation = { key: SituationKey; label: string; className: string }
 
+// Data de referência da nota = data de EMISSÃO no fisco (authorized_at — a
+// mesma gravada no import de XML e na transmissão). Fallback: competência,
+// depois created (só para notas sem emissão/competência). Usar `created`
+// diretamente agrupa notas de jan/2026 no mês do import.
+const noteDate = (n: NfseNote): string => n.authorized_at || n.competence_date || n.created
+
 // Situação da nota = status real + situação do título vinculado, quando existe.
 // Notas importadas de XML nascem 'autorizada' com o título 'Pendente'.
 const situationOf = (note: NfseNote): Situation => {
@@ -183,7 +189,7 @@ export default function NfseEmitidasList() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
     return (notes || []).filter((n) => {
-      const d = n.created ? new Date(n.created) : null
+      const d = new Date(noteDate(n))
       if (!d || isNaN(d.getTime())) return false
       if (d.getMonth() + 1 !== refMonth || d.getFullYear() !== refYear) return false
       if (!q) return true
@@ -252,7 +258,7 @@ export default function NfseEmitidasList() {
         const t = (n.tomador_data || {}) as Record<string, any>
         const rec = n.expand?.receivable_id
         return [
-          fmtDate(n.created),
+          fmtDate(noteDate(n)),
           String(n.fiscal_number || n.number || ''),
           rec?.sale_id ? String(rec.sale_id) : '',
           t.nome || '',
@@ -382,7 +388,7 @@ export default function NfseEmitidasList() {
                 const num = n.fiscal_number || (n.number ? String(n.number) : '')
                 return (
                   <TableRow key={n.id}>
-                    <TableCell className="whitespace-nowrap">{fmtDate(n.created)}</TableCell>
+                    <TableCell className="whitespace-nowrap">{fmtDate(noteDate(n))}</TableCell>
                     <TableCell className="whitespace-nowrap">
                       <p className="font-medium">NFS-e {num || '—'}</p>
                       {n.access_key && (
