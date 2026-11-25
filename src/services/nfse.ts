@@ -129,3 +129,42 @@ export const createNfseNote = (data: Partial<NfseNote>) => {
 // Contas a Receber vinculado (e, se ele já tiver sido recebido, a movimentação
 // bancária é removida e o saldo estornado pelos hooks financeiros existentes).
 export const deleteNfseNote = (id: string) => pb.collection('nfse_notes').delete(id)
+
+// Limpeza de resíduos de importações que falharam na criação da nota DEPOIS de
+// criar o título: títulos "NFS-e ..." em Contas a Receber sem nfse_notes
+// vinculada (receivable_id limpo/never set) e sem origem em venda (sale_id
+// vazio — vendas nunca geram título "NFS-e ..."). Cada candidato é verificado
+// contra nfse_notes por receivable_id ANTES da exclusão; Pendente sem
+// movimentação (baixa nunca ocorreu) é seguro excluir — o hook de delete só
+// remove bank_transaction vinculada, que não existe. Saldos e conciliação não
+// são tocados: nenhum bank_transaction é criado ou excluído aqui.
+export const cleanupOrphanNfseReceivables = async (): Promise<number> => {
+  // Notas da empresa — receivable_ids que TÊM nota vinculada (nunca excluir).
+  const notes = await pb.collection('nfse_notes').getFullList({
+    filter: withCompanyFilter(),
+    fields: 'receivable_id',
+  })
+  const linked = new Set(notes.map((n) => n.receivable_id).filter(Boolean))
+
+  const receivables = await pb.collection('accounts_receivable').getFullList({
+    filter: withCompanyFilter('description ~ "NFS-e"'),
+  })
+
+  let deleted = 0
+  for (const r of receivables) {
+    // Com venda vinculada não é resíduo de importação — nunca excluir.
+    if (r.sale_id || linked.has(r.id)) continue
+    // Confirmação individual: sem NENHUMA nota apontando para o título.
+    const check = await pb.collection('nfse_notes').getList(1, 1, {
+      filter: `receivable_id = "${r.id}"`,
+    })
+    if (check.items.length > 0) continue
+    try {
+      await pb.collection('accounts_receivable').delete(r.id)
+      deleted++
+    } catch {
+      // Segue para o próximo: um título que falhar não trava a limpeza.
+    }
+  }
+  return deleted
+}

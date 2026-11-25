@@ -25,7 +25,7 @@ import pb from '@/lib/pocketbase/client'
 import { withCompany, withCompanyFilter } from '@/lib/company'
 import { todayISO, brl, fmtDate } from '@/lib/format'
 import { parseNfseXmlBatch, type NfseXmlData } from '@/lib/nfse-xml-parser'
-import { createNfseNote, getNfseNotes } from '@/services/nfse'
+import { createNfseNote, cleanupOrphanNfseReceivables, getNfseNotes } from '@/services/nfse'
 import { createCustomer, getCustomers } from '@/services/customers'
 
 // Importação de XMLs de NFS-e emitidas no fisco (janela jan/2026 → hoje).
@@ -63,6 +63,15 @@ type Props = {
 }
 
 const digits = (v: string) => (v || '').replace(/\D/g, '')
+
+// Data em formato aceito pelo PocketBase (DateField): ISO com Z, ou undefined
+// quando vazia/inválida — string vazia ("") em campo date falha na validação
+// e devolve 400 "Failed to create record.".
+const toIsoZ = (v?: string): string | undefined => {
+  if (!v) return undefined
+  const d = new Date(v)
+  return isNaN(d.getTime()) ? undefined : d.toISOString()
+}
 
 // 04366445000302 -> 04.366.445/0003-02 · 12345678901 -> 123.456.789-01
 const formatDoc = (doc: string): string => {
@@ -105,6 +114,11 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
     setParsing(true)
     setDone(null)
     try {
+      // Resíduos de tentativas anteriores: títulos "NFS-e ..." criados sem
+      // nota vinculada (a gravação da nota falhou depois do título) são
+      // removidos aqui, na abertura da leitura, para a lista sair limpa.
+      // Silencioso: se falhar, não bloqueia a importação.
+      await cleanupOrphanNfseReceivables().catch(() => {})
       // Números já gravados (empresa do usuário) — base da anti-duplicidade.
       const existing = await getNfseNotes()
       const existingNumbers = new Set(existing.map((n) => Number(n.number)))
@@ -201,6 +215,11 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
     setImporting(true)
     let ok = 0
     let fail = 0
+    // Clientes criados nesta importação — se TODAS as notas falharem, eles são
+    // excluídos no rollback final (nenhum resíduo de cadastro fica para trás).
+    // O índice do cliente usado por cada nota fica em customerByRow.
+    const createdCustomerIds: string[] = []
+    const customerByRow = new Map<string, string>()
 
     // Categoria padrão "1.01.02 Receitas de Serviços" do plano de contas da
     // empresa; fallback: qualquer Receita. Título fica sem categoria se falhar.
@@ -225,7 +244,9 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
       const data = row.data!
       setRows((prev) => prev.map((r) => (r.rowId === row.rowId ? { ...r, status: 'gravando' } : r)))
       try {
-        // 1) Cliente: vincula pelo documento, cria quando não existe.
+        // 1) Cliente: vincula pelo documento, cria quando não existe (a busca
+        // revalida o cliente já criado nesta mesma importação — notas 488 e
+        // 489 têm o mesmo tomador e não podem gerar dois cadastros).
         let customerId = ''
         const doc = digits(data.tomador.doc)
         if (doc) {
@@ -244,8 +265,10 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
               status: 'Ativo',
             })
             customerId = created.id
+            createdCustomerIds.push(created.id)
           }
         }
+        if (customerId) customerByRow.set(row.rowId, customerId)
 
         // 2) Título em Contas a Receber — Pendente, sem movimentação (a baixa
         // pelo fluxo normal gera a bank_transaction e move o saldo).
@@ -268,24 +291,35 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
 
         // 3) Nota com status autorizada (veio do fisco) e receivable_id — o
         // hook do servidor não renumera e não cria outro título.
+        // Payload saneado campo a campo contra o schema de nfse_notes: números
+        // como Number, datas como ISO com Z (authorized_at vazio/inválido sai
+        // do payload), access_key limitada a 44 caracteres (max do campo —
+        // chaves maiores eram recusadas na validação e devolviam o 400
+        // "Failed to create record."); a chave original integral fica no
+        // dps_payload para consulta.
+        const accessKey = digits(String(data.accessKey || ''))
         await createNfseNote({
-          number: data.number,
+          number: Number(data.number) || 0,
           status: 'autorizada',
-          access_key: data.accessKey || '',
+          access_key: accessKey.slice(0, 44),
           fiscal_number: String(data.number),
-          authorized_at: data.issuedAt || '',
+          authorized_at: toIsoZ(data.issuedAt),
           competence_date: competence,
-          gross_value: data.grossValue,
-          net_value: data.netValue,
-          iss_value: data.issValue,
-          iss_retained: data.issRetained,
-          cbs_value: data.cbsValue,
-          ibs_value: data.ibsValue,
-          service_code: data.serviceCode || '',
-          service_description: data.serviceDescription || '',
+          gross_value: Number(data.grossValue) || 0,
+          net_value: Number(data.netValue) || 0,
+          iss_value: Number(data.issValue) || 0,
+          iss_retained: !!data.issRetained,
+          cbs_value: Number(data.cbsValue) || 0,
+          ibs_value: Number(data.ibsValue) || 0,
+          service_code: String(data.serviceCode || ''),
+          service_description: String(data.serviceDescription || ''),
           tomador_data: { ...data.tomador },
           receivable_id: receivable.id,
-          dps_payload: { importado: true, arquivo: row.fileName },
+          dps_payload: {
+            importado: true,
+            arquivo: row.fileName,
+            chave_original: String(data.accessKey || ''),
+          },
         })
 
         ok++
@@ -298,13 +332,35 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
         )
       } catch (err: any) {
         fail++
+        // Rollback: a gravação da nota falhou — o título recém-criado NÃO pode
+        // ficar órfão em Contas a Receber. Título Pendente sem movimentação:
+        // exclusão segura (o hook de delete só remove bank_transaction
+        // vinculada, e título Pendente não tem nenhuma — saldo intocado).
+        try {
+          if (receivable?.id) await pb.collection('accounts_receivable').delete(receivable.id)
+        } catch {
+          // Se nem o rollback passar, a limpeza de títulos órfãos remove o
+          // resíduo na próxima abertura deste diálogo.
+        }
+        // Mensagem com o motivo real: erros de validação do PocketBase trazem
+        // err.response.message + err.response.data (campo → mensagem).
+        const fieldErrors = err?.response?.data
+        const detail =
+          fieldErrors && typeof fieldErrors === 'object'
+            ? ' Detalhe: ' +
+              Object.entries(fieldErrors)
+                .map(([k, v]) => `${k}: ${(v as any)?.message ?? String(v)}`)
+                .join('; ')
+            : ''
         setRows((prev) =>
           prev.map((r) =>
             r.rowId === row.rowId
               ? {
                   ...r,
                   status: 'erro',
-                  resultMsg: err?.message || 'Falha ao gravar a nota/título.',
+                  resultMsg:
+                    (err?.response?.message || err?.message || 'Falha ao gravar a nota/título.') +
+                    detail,
                 }
               : r,
           ),
@@ -329,6 +385,21 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
         }
       } catch {
         // Não bloqueia a importação: o fallback do hook (maior número + 1) cobre.
+      }
+    }
+
+    // Rollback final dos cadastros: se NENHUMA nota foi gravada, os clientes
+    // criados nesta tentativa não têm mais vínculo com nada — excluí-los evita
+    // cadastros duplicados (o par 04.366.445/0001-40 + /0003-02 nasceu assim).
+    // Se ao menos UMA nota foi gravada, os clientes ficam (títulos válidos
+    // apontam para eles). Cada exclusão é individual e silenciosa.
+    if (ok === 0 && fail > 0) {
+      for (const cid of createdCustomerIds) {
+        try {
+          await pb.collection('customers').delete(cid)
+        } catch {
+          // Falha de exclusão de cliente não impede a mensagem de resultado.
+        }
       }
     }
 
