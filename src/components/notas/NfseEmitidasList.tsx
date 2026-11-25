@@ -1,20 +1,29 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
+  AlertCircle,
   ChevronLeft,
   ChevronRight,
   Download,
   Eye,
-  Link2,
-  Loader2,
-  MoreHorizontal,
-  Printer,
+  ExternalLink,
+  Inbox,
+  MoreVertical,
+  Send,
   Search,
-  Upload,
-  X,
+  XCircle,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
-import { Checkbox } from '@/components/ui/checkbox'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
   TableBody,
@@ -23,32 +32,22 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { useToast } from '@/hooks/use-toast'
-import { useRealtime } from '@/hooks/use-realtime'
 import { cn } from '@/lib/utils'
+import { useRealtime } from '@/hooks/use-realtime'
+import { useToast } from '@/hooks/use-toast'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
 import {
   cancelNfseNote,
   getNfseEmitter,
   getNfseNotes,
+  isNfseAutorizada,
   type NfseEmitter,
   type NfseNote,
 } from '@/services/nfse'
-import NfseCancelDialog from '@/components/notas/NfseCancelDialog'
-import NfseImportXmlDialog from '@/components/notas/NfseImportXmlDialog'
-import NfseViewDialog from '@/components/notas/NfseViewDialog'
-import NfseTransmissaoDialog from '@/components/notas/NfseTransmissaoDialog'
-
-const brl = (v: number) =>
-  (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-
-const fmtDate = (d?: string) => (d ? new Date(d).toLocaleDateString('pt-BR') : '—')
+import { brl, fmtDate } from '@/lib/format'
+import NfseViewDialog from './NfseViewDialog'
+import NfseCancelDialog from './NfseCancelDialog'
+import NfseTransmissaoDialog from './NfseTransmissaoDialog'
 
 const MONTHS = [
   'Janeiro',
@@ -65,242 +64,219 @@ const MONTHS = [
   'Dezembro',
 ]
 
-type CardKey = 'aberto' | 'transmissao' | 'emitidas' | 'falha' | 'canceladas'
+type SituationKey = 'open' | 'sending' | 'authorized' | 'failed' | 'canceled' | 'total'
 
-const CARD_META: Record<CardKey, { label: string; valueCls: string }> = {
-  aberto: { label: 'Em aberto', valueCls: 'text-sky-600' },
-  transmissao: { label: 'Em transmissão', valueCls: 'text-amber-600' },
-  emitidas: { label: 'Emitidas', valueCls: 'text-emerald-600' },
-  falha: { label: 'Com falha', valueCls: 'text-rose-600' },
-  canceladas: { label: 'Canceladas', valueCls: 'text-rose-600' },
+type Situation = { key: SituationKey; label: string; className: string }
+
+// Situação da nota = status real + situação do título vinculado, quando existe.
+// Notas importadas de XML nascem 'autorizada' com o título 'Pendente'.
+const situationOf = (note: NfseNote): Situation => {
+  const recStatus = note.expand?.receivable_id?.status
+  if (note.status === 'cancelada')
+    return {
+      key: 'canceled',
+      label: 'Cancelada',
+      className: 'bg-muted text-muted-foreground',
+    }
+  if (recStatus === 'Recebido')
+    return { key: 'authorized', label: 'Recebida', className: 'bg-teal-100 text-teal-800' }
+  if (isNfseAutorizada(note))
+    return { key: 'authorized', label: 'Emitida', className: 'bg-emerald-100 text-emerald-800' }
+  if (note.status === 'transmitida')
+    return { key: 'sending', label: 'Em transmissão', className: 'bg-sky-100 text-sky-800' }
+  return { key: 'open', label: 'Em aberto', className: 'bg-amber-100 text-amber-800' }
 }
 
-/** Mapeia os status reais de nfse_notes para os cards de situação. */
-const cardOf = (status: string): CardKey | null => {
-  switch (status) {
-    case 'em_digitacao':
-      return 'aberto'
-    case 'pronta_para_transmissao':
-      return 'transmissao'
-    case 'transmitida':
-    case 'autorizada':
-      return 'emitidas'
-    case 'cancelada':
-      return 'canceladas'
-    default:
-      return null
-  }
-}
-
-const SITUACAO: Record<string, { label: string; cls: string }> = {
-  em_digitacao: { label: 'Em aberto (digitação)', cls: 'bg-sky-100 text-sky-800' },
-  pronta_para_transmissao: { label: 'Pronta para transmissão', cls: 'bg-amber-100 text-amber-800' },
-  transmitida: { label: 'Emitida com sucesso', cls: 'bg-emerald-100 text-emerald-800' },
-  autorizada: { label: 'Emitida com sucesso', cls: 'bg-emerald-100 text-emerald-800' },
-  cancelada: { label: 'Cancelada', cls: 'bg-rose-100 text-rose-800' },
-}
-
-/** XML de download: dps_payload.xml (importação) ou o JSON do payload (fallback). */
-const noteXml = (n: NfseNote): string | null => {
-  const xml = (n.dps_payload as any)?.xml
-  if (typeof xml === 'string' && xml.trim()) return xml
-  try {
-    return JSON.stringify(n.dps_payload ?? {}, null, 2)
-  } catch {
-    return null
-  }
-}
-
-const downloadFile = (name: string, content: string, type: string) => {
-  const url = URL.createObjectURL(new Blob([content], { type }))
+// Download do XML: conteúdo gerado do DPS armazenado + dados da autorização.
+const downloadXml = (note: NfseNote) => {
+  const dps = (note.dps_payload || {}) as Record<string, any>
+  const t = (note.tomador_data || {}) as Record<string, any>
+  const esc = (s: unknown) =>
+    String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+  const xml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<NFSE>',
+    `  <Numero>${esc(note.fiscal_number || note.number)}</Numero>`,
+    `  <CodigoVerificacao>${esc(dps.verification_code || '')}</CodigoVerificacao>`,
+    `  <DataEmissao>${esc(note.authorized_at || note.created)}</DataEmissao>`,
+    `  <Situacao>${esc(note.status)}</Situacao>`,
+    `  <ChaveAcesso>${esc(note.access_key)}</ChaveAcesso>`,
+    '  <Prestador>',
+    `    <CpfCnpj>${esc(dps?.prestador?.cpfCnpj || dps?.emit?.cnpj)}</CpfCnpj>`,
+    `    <InscricaoMunicipal>${esc(dps?.prestador?.inscricaoMunicipal || dps?.emit?.im)}</InscricaoMunicipal>`,
+    '  </Prestador>',
+    '  <Tomador>',
+    `    <NomeRazaoSocial>${esc(t.nome)}</NomeRazaoSocial>`,
+    `    <CpfCnpj>${esc(t.doc)}</CpfCnpj>`,
+    `    <Email>${esc(t.email)}</Email>`,
+    '  </Tomador>',
+    '  <Servico>',
+    `    <CodigoLc116>${esc(note.service_code)}</CodigoLc116>`,
+    `    <Discriminacao>${esc(note.service_description)}</Discriminacao>`,
+    `    <ValorServicos>${esc(note.gross_value)}</ValorServicos>`,
+    `    <ValorLiquido>${esc(note.net_value)}</ValorLiquido>`,
+    `    <ValorISS>${esc(note.iss_value)}</ValorISS>`,
+    '  </Servico>',
+    `  <Competencia>${esc(note.competence_date)}</Competencia>`,
+    `  <MotivoCancelamento>${esc(dps.cancellation_reason || '')}</MotivoCancelamento>`,
+    '</NFSE>',
+  ].join('\n')
+  const blob = new Blob([xml], { type: 'application/xml;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = name
-  document.body.appendChild(a)
+  a.download = `NFSE-${note.fiscal_number || note.number || note.id}.xml`
   a.click()
-  a.remove()
   URL.revokeObjectURL(url)
 }
 
-type Props = {
-  notes: NfseNote[]
-  emitter: NfseEmitter | null
-  reload: () => void
-  onNewNote: () => void
-}
+// Cards de totais por situação (estilo Conta Azul) — um por coluna.
+const TOTAL_CARDS: { key: SituationKey; label: string; valueClass: string }[] = [
+  { key: 'open', label: 'Em aberto', valueClass: 'text-amber-600' },
+  { key: 'sending', label: 'Em transmissão', valueClass: 'text-sky-600' },
+  { key: 'authorized', label: 'Emitidas', valueClass: 'text-emerald-600' },
+  { key: 'failed', label: 'Com falha', valueClass: 'text-rose-600' },
+  { key: 'canceled', label: 'Canceladas', valueClass: 'text-muted-foreground' },
+  { key: 'total', label: 'Total do período', valueClass: 'text-[#024756]' },
+]
 
-export default function NfseEmitidasList({ notes, emitter, reload, onNewNote }: Props) {
+export default function NfseEmitidasList() {
+  const navigate = useNavigate()
   const { toast } = useToast()
-  const now = new Date()
-
-  const [refMonth, setRefMonth] = useState(now.getMonth() + 1)
-  const [refYear, setRefYear] = useState(now.getFullYear())
+  const [notes, setNotes] = useState<NfseNote[] | null>(null)
+  const [emitter, setEmitter] = useState<NfseEmitter | null>(null)
+  const [refMonth, setRefMonth] = useState(() => new Date().getMonth() + 1)
+  const [refYear, setRefYear] = useState(() => new Date().getFullYear())
   const [search, setSearch] = useState('')
-  const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [importOpen, setImportOpen] = useState(false)
-  const [viewing, setViewing] = useState<NfseNote | null>(null)
-  const [transmitting, setTransmitting] = useState<NfseNote | null>(null)
-  const [cancelling, setCancelling] = useState<NfseNote | null>(null)
-  const [cancelBusy, setCancelBusy] = useState(false)
+  const [viewTarget, setViewTarget] = useState<NfseNote | null>(null)
+  const [cancelTarget, setCancelTarget] = useState<NfseNote | null>(null)
+  const [transmitTarget, setTransmitTarget] = useState<NfseNote | null>(null)
+  const [cancelling, setCancelling] = useState(false)
 
-  useRealtime('nfse_notes', () => reload())
+  const load = useCallback(async () => {
+    try {
+      const [rows, em] = await Promise.all([getNfseNotes(), getNfseEmitter().catch(() => null)])
+      // Só notas emitidas/importadas (não as em digitação do formulário).
+      setNotes(rows.filter((n) => n.status !== 'em_digitacao'))
+      setEmitter(em)
+    } catch {
+      setNotes([])
+    }
+  }, [])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  useRealtime('nfse_notes', load)
 
   const shiftMonth = (delta: number) => {
     const d = new Date(refYear, refMonth - 1 + delta, 1)
     setRefMonth(d.getMonth() + 1)
     setRefYear(d.getFullYear())
-    setSelected(new Set())
   }
 
   const filtered = useMemo(() => {
-    const term = search.trim().toLowerCase()
-    return notes.filter((n) => {
-      const d = new Date(n.competence_date || n.created)
+    const q = search.trim().toLowerCase()
+    return (notes || []).filter((n) => {
+      const d = n.created ? new Date(n.created) : null
+      if (!d || isNaN(d.getTime())) return false
       if (d.getMonth() + 1 !== refMonth || d.getFullYear() !== refYear) return false
-      if (term) {
-        const sale = n.expand?.receivable_id?.sale_id ? String(n.expand.receivable_id.sale_id) : ''
-        const text =
-          `${n.number ?? ''} ${n.fiscal_number ?? ''} ${n.access_key ?? ''} ` +
-          `${n.tomador_data?.nome ?? ''} ${n.service_description ?? ''} ${sale}`.toLowerCase()
-        if (!text.includes(term)) return false
-      }
-      return true
+      if (!q) return true
+      const t = (n.tomador_data || {}) as Record<string, any>
+      const rec = n.expand?.receivable_id
+      const number = String(n.fiscal_number || n.number || '')
+      return [number, t.nome, t.doc, rec?.description, n.service_description]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q))
     })
   }, [notes, refMonth, refYear, search])
 
-  const cards = useMemo(() => {
-    const base: Record<CardKey | 'total', { count: number; value: number }> = {
-      aberto: { count: 0, value: 0 },
-      transmissao: { count: 0, value: 0 },
-      emitidas: { count: 0, value: 0 },
-      falha: { count: 0, value: 0 },
-      canceladas: { count: 0, value: 0 },
+  const totals = useMemo(() => {
+    const acc: Record<SituationKey, { count: number; value: number }> = {
+      open: { count: 0, value: 0 },
+      sending: { count: 0, value: 0 },
+      authorized: { count: 0, value: 0 },
+      failed: { count: 0, value: 0 },
+      canceled: { count: 0, value: 0 },
       total: { count: 0, value: 0 },
     }
     for (const n of filtered) {
-      const v = Number(n.gross_value) || 0
-      const key = cardOf(n.status)
-      if (key) {
-        base[key].count++
-        base[key].value += v
-      }
-      base.total.count++
-      base.total.value += v
+      const value = Number(n.net_value || n.gross_value) || 0
+      const sit = situationOf(n)
+      acc.total.count++
+      acc.total.value += value
+      acc[sit.key].count++
+      acc[sit.key].value += value
     }
-    return base
+    return acc
   }, [filtered])
 
-  const toggleAll = (checked: boolean) =>
-    setSelected(checked ? new Set(filtered.map((n) => n.id)) : new Set())
-  const toggleOne = (id: string, checked: boolean) =>
-    setSelected((prev) => {
-      const next = new Set(prev)
-      if (checked) next.add(id)
-      else next.delete(id)
-      return next
-    })
-
-  const downloadXml = (n: NfseNote) => {
-    const xml = noteXml(n)
-    if (!xml) {
-      toast({
-        title: 'XML indisponível',
-        description: 'Esta nota não possui XML/payload armazenado.',
-        variant: 'destructive',
-      })
-      return
-    }
-    const isXml = !!((n.dps_payload as any)?.xml || '').trim?.()
-    downloadFile(`nfse-${n.fiscal_number || n.number}.xml`, xml, 'application/xml')
-    if (!isXml) {
-      toast({
-        title: 'Payload em JSON',
-        description: 'Esta nota não tem XML armazenado — baixamos o payload salvo (JSON).',
-      })
-    }
-  }
-
-  const exportCsv = () => {
-    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
-    const rows = filtered.map((n) =>
-      [
-        fmtDate(n.competence_date || n.created),
-        n.fiscal_number || n.number,
-        n.rps_number || '',
-        n.expand?.receivable_id?.sale_id || '',
-        n.tomador_data?.nome ?? '',
-        n.gross_value,
-        SITUACAO[n.status]?.label ?? n.status,
-      ]
-        .map(esc)
-        .join(';'),
-    )
-    const csv =
-      '\uFEFF' + ['Data;Número;RPS;Venda;Cliente;Valor (R$);Situação', ...rows].join('\r\n')
-    downloadFile(`notas-fiscais-servico-${refMonth}-${refYear}.csv`, csv, 'text/csv;charset=utf-8')
-  }
-
-  const confirmCancel = async (motivo: string) => {
-    if (!cancelling) return
-    setCancelBusy(true)
+  const handleCancel = async (note: NfseNote, motivo: string) => {
+    setCancelling(true)
     try {
-      await cancelNfseNote(cancelling.id, motivo)
+      await cancelNfseNote(note.id, motivo)
+      setCancelTarget(null)
       toast({
         title: 'NFS-e cancelada',
-        description: 'Nota e título em Contas a Receber agora têm status "Cancelado".',
-        className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+        description: `Nota nº ${note.number} e título vinculado marcados como Cancelado.`,
       })
-      setCancelling(null)
-      reload()
+      await load()
     } catch (err: any) {
+      // Bloqueio por título Recebido e falhas de rede: mensagem clara, sem estorno.
+      setCancelTarget(null)
       toast({
         title: 'Não foi possível cancelar',
-        description: err?.message || 'Falha ao cancelar a nota.',
+        description: getErrorMessage(err) || err?.message || 'Falha ao cancelar a nota.',
         variant: 'destructive',
       })
     } finally {
-      setCancelBusy(false)
+      setCancelling(false)
     }
   }
 
-  const openCancel = (n: NfseNote) => {
-    const recStatus = n.receivable_id ? n.expand?.receivable_id?.status : undefined
-    if (recStatus === 'Recebido') {
-      toast({
-        title: 'Cancelamento bloqueado',
-        description:
-          'O título vinculado já foi RECEBIDO (baixado). Estorne o recebimento em Contas a Receber antes de cancelar a nota.',
-        variant: 'destructive',
-      })
-      return
-    }
-    setCancelling(n)
+  // "Abrir a venda": navega para Vendas de serviços (sem reload de página).
+  const handleOpenSale = (note: NfseNote) => {
+    const saleId = note.expand?.receivable_id?.sale_id
+    navigate('/servicos/vendas', saleId ? { state: { highlightSaleId: saleId } } : undefined)
   }
 
-  const allChecked = filtered.length > 0 && filtered.every((n) => selected.has(n.id))
+  const exportCsv = () => {
+    const rows = [
+      ['Data', 'Número', 'Venda', 'Cliente', 'Valor', 'Situação', 'Chave de acesso'],
+      ...filtered.map((n) => {
+        const t = (n.tomador_data || {}) as Record<string, any>
+        const rec = n.expand?.receivable_id
+        return [
+          fmtDate(n.created),
+          String(n.fiscal_number || n.number || ''),
+          rec?.sale_id ? String(rec.sale_id) : '',
+          t.nome || '',
+          (Number(n.net_value || n.gross_value) || 0).toFixed(2).replace('.', ','),
+          situationOf(n).label,
+          n.access_key || '',
+        ]
+      }),
+    ]
+    const csv = rows
+      .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';'))
+      .join('\n')
+    const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `nfse-emitidas-${refYear}-${String(refMonth).padStart(2, '0')}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
 
   return (
     <div className="space-y-4">
-      {/* Botões de topo */}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          onClick={onNewNote}
-          className="bg-[#024756] hover:bg-[#024756]/90 text-white font-semibold"
-        >
-          Nova NFS-e
-        </Button>
-        <Button variant="outline" onClick={() => setImportOpen(true)}>
-          <Upload className="mr-2 h-4 w-4" /> Importar XML
-        </Button>
-        <Button variant="outline" onClick={exportCsv} disabled={filtered.length === 0}>
-          Exportar
-        </Button>
-        <Button variant="outline" onClick={() => window.print()}>
-          <Printer className="mr-2 h-4 w-4" /> Imprimir
-        </Button>
-      </div>
-
-      {/* Filtro de período + busca */}
+      {/* Período + busca */}
       <div className="flex flex-wrap items-end gap-4">
         <div className="space-y-1">
           <span className="text-xs font-medium text-muted-foreground">Período</span>
@@ -314,7 +290,7 @@ export default function NfseEmitidasList({ notes, emitter, reload, onNewNote }: 
             >
               <ChevronLeft className="size-4" />
             </Button>
-            <span className="min-w-36 rounded-md border border-[#e6e6e6] px-3 py-1.5 text-center text-sm">
+            <span className="w-36 text-center text-sm font-medium" aria-live="polite">
               {MONTHS[refMonth - 1]} de {refYear}
             </span>
             <Button
@@ -328,211 +304,200 @@ export default function NfseEmitidasList({ notes, emitter, reload, onNewNote }: 
             </Button>
           </div>
         </div>
-        <div className="space-y-1">
-          <span className="text-xs font-medium text-muted-foreground">
+        <div className="space-y-1 min-w-[220px]">
+          <label htmlFor="nfse-search" className="text-xs font-medium text-muted-foreground">
             Pesquisar no período selecionado
-          </span>
+          </label>
           <div className="relative">
             <Input
-              placeholder="Pesquisar"
+              id="nfse-search"
+              type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-56 pr-8"
-              aria-label="Pesquisar no período selecionado"
+              placeholder="Número, cliente, valor, chave..."
+              className="pl-9"
             />
-            <Search className="absolute right-2.5 top-2.5 size-4 text-muted-foreground" />
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
           </div>
         </div>
-        {(search.trim() || (refMonth === now.getMonth() + 1 && refYear === now.getFullYear())) && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-[#024756]"
-            onClick={() => {
-              setSearch('')
-              setRefMonth(now.getMonth() + 1)
-              setRefYear(now.getFullYear())
-            }}
-          >
-            <X className="mr-1 h-3.5 w-3.5" /> Limpar filtros
-          </Button>
-        )}
+        <Button variant="outline" onClick={exportCsv} disabled={!filtered.length}>
+          <Download className="mr-2 size-4" /> Exportar CSV
+        </Button>
       </div>
 
-      {/* Cards de totais por situação (estilo Conta Azul) */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 border border-[#e6e6e6] rounded-lg overflow-hidden bg-white">
-        {(['aberto', 'transmissao', 'emitidas', 'falha', 'canceladas'] as CardKey[]).map((k, i) => (
-          <div
-            key={k}
-            className={cn(
-              'p-4 text-center',
-              i < 5 && 'border-b xl:border-b-0 xl:border-r border-[#e6e6e6]',
-            )}
-          >
-            <p className="text-sm text-muted-foreground">
-              {CARD_META[k].label} ({cards[k].count})
-            </p>
-            <p className={cn('text-lg font-bold', CARD_META[k].valueCls)}>{brl(cards[k].value)}</p>
-          </div>
-        ))}
-        <div className="col-span-2 md:col-span-1 p-4 text-center border-t md:border-t-0 border-[#e6e6e6]">
-          <p className="text-sm font-medium">Total do período ({cards.total.count})</p>
-          <p className="text-lg font-bold text-[#024756]">{brl(cards.total.value)}</p>
+      {/* Cards de totais — grid de 6 colunas, alinhado como no Conta Azul */}
+      <div className="rounded-lg border border-[#e6e6e6] overflow-hidden">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-x divide-y lg:divide-y-0 divide-[#e6e6e6]">
+          {TOTAL_CARDS.map((c) => (
+            <div
+              key={c.key}
+              className="flex flex-col items-center justify-center gap-0.5 px-3 py-3 min-h-[64px] text-center"
+            >
+              <span className="text-xs text-muted-foreground">
+                {c.label} ({totals[c.key].count})
+              </span>
+              <span className={cn('text-sm font-semibold', c.valueClass)}>
+                {brl(totals[c.key].value)}
+              </span>
+            </div>
+          ))}
         </div>
       </div>
 
       {/* Tabela */}
-      <div className="border border-[#e6e6e6] rounded-lg overflow-x-auto bg-white">
-        <Table>
-          <TableHeader>
-            <TableRow className="bg-muted/40">
-              <TableHead className="w-10">
-                <Checkbox
-                  checked={allChecked}
-                  onCheckedChange={(c) => toggleAll(!!c)}
-                  aria-label="Selecionar todas as notas"
-                />
-              </TableHead>
-              <TableHead>Data</TableHead>
-              <TableHead>Número</TableHead>
-              <TableHead>Venda vinculada</TableHead>
-              <TableHead>Cliente</TableHead>
-              <TableHead className="text-right">Valor (R$)</TableHead>
-              <TableHead>Situação</TableHead>
-              <TableHead className="w-12" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {filtered.length === 0 && (
+      <div className="rounded-lg border border-[#e6e6e6] overflow-hidden">
+        {notes === null ? (
+          <div className="p-4 space-y-2">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-10 w-full" />
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="p-10 text-center text-sm text-muted-foreground">
+            <Inbox className="mx-auto size-8 mb-2 opacity-40" aria-hidden />
+            {notes.length === 0
+              ? 'Nenhuma nota emitida ou importada ainda. Use "Emitir" ou "Importar XML".'
+              : 'Nenhuma nota no período/filtro selecionado.'}
+          </div>
+        ) : (
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={8} className="p-8 text-center text-muted-foreground">
-                  Nenhuma nota fiscal de serviço no período/filtros selecionados.
-                </TableCell>
+                <TableHead>Data</TableHead>
+                <TableHead>Número</TableHead>
+                <TableHead>Venda</TableHead>
+                <TableHead>Cliente</TableHead>
+                <TableHead className="text-right">Valor (R$)</TableHead>
+                <TableHead>Situação</TableHead>
+                <TableHead className="w-12">
+                  <span className="sr-only">Ações</span>
+                </TableHead>
               </TableRow>
-            )}
-            {filtered.map((n) => {
-              const st = SITUACAO[n.status] ?? { label: n.status, cls: 'bg-muted' }
-              const receivable = n.receivable_id ? n.expand?.receivable_id : undefined
-              const saleId = receivable?.sale_id
-              const recStatus = receivable?.status
-              const canCancel = recStatus !== 'Recebido' && n.status !== 'cancelada'
-              return (
-                <TableRow key={n.id}>
-                  <TableCell>
-                    <Checkbox
-                      checked={selected.has(n.id)}
-                      onCheckedChange={(c) => toggleOne(n.id, !!c)}
-                      aria-label={`Selecionar nota ${n.number}`}
-                    />
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap">
-                    {fmtDate(n.competence_date || n.created)}
-                  </TableCell>
-                  <TableCell>
-                    <div className="font-medium">NFS-e {n.number}</div>
-                    <div className="text-xs text-muted-foreground">RPS {n.number}</div>
-                  </TableCell>
-                  <TableCell>
-                    {saleId ? (
-                      <a
-                        href={`/servicos/vendas`}
-                        className="text-[#024756] underline underline-offset-2"
-                        onClick={(e) => {
-                          e.preventDefault()
-                          window.location.href = `/servicos/vendas`
-                        }}
-                      >
-                        Venda
-                      </a>
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="max-w-xs truncate">{n.tomador_data?.nome || '—'}</TableCell>
-                  <TableCell className="text-right whitespace-nowrap">
-                    {brl(n.gross_value)}
-                  </TableCell>
-                  <TableCell>
-                    <span
-                      className={cn(
-                        'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
-                        st.cls,
+            </TableHeader>
+            <TableBody>
+              {filtered.map((n) => {
+                const t = (n.tomador_data || {}) as Record<string, any>
+                const rec = n.expand?.receivable_id
+                const sit = situationOf(n)
+                const num = n.fiscal_number || (n.number ? String(n.number) : '')
+                return (
+                  <TableRow key={n.id}>
+                    <TableCell className="whitespace-nowrap">{fmtDate(n.created)}</TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <p className="font-medium">NFS-e {num || '—'}</p>
+                      {n.access_key && (
+                        <p className="text-[10px] font-mono text-muted-foreground break-all max-w-[140px]">
+                          {n.access_key}
+                        </p>
                       )}
-                    >
-                      {st.label}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-8 border-[#e6e6e6]"
-                          aria-label={`Ações da nota ${n.number}`}
+                    </TableCell>
+                    <TableCell>
+                      {rec?.sale_id ? (
+                        <button
+                          type="button"
+                          className="text-xs text-[#024756] hover:underline focus-visible:underline"
+                          onClick={() => handleOpenSale(n)}
                         >
-                          Ações <MoreHorizontal className="ml-1 h-3.5 w-3.5" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-56">
-                        <DropdownMenuItem onClick={() => setViewing(n)}>
-                          <Eye className="mr-2 h-4 w-4" /> Visualizar NFS-e
-                        </DropdownMenuItem>
-                        <DropdownMenuItem disabled={!saleId} onClick={() => setViewing(n)}>
-                          <Link2 className="mr-2 h-4 w-4" /> Abrir a venda desta nota
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => downloadXml(n)}>
-                          <Download className="mr-2 h-4 w-4" /> Fazer download do XML
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          className={cn(canCancel && 'text-rose-600 focus:text-rose-600')}
-                          disabled={!canCancel}
-                          onClick={() => openCancel(n)}
-                        >
-                          Cancelar nota
-                          {!canCancel && recStatus === 'Recebido' && (
-                            <span className="sr-only"> — título já recebido</span>
+                          Ver venda
+                        </button>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="max-w-[240px] truncate" title={t.nome}>
+                      {t.nome || '—'}
+                    </TableCell>
+                    <TableCell className="text-right whitespace-nowrap">
+                      {(Number(n.net_value || n.gross_value) || 0).toLocaleString('pt-BR', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant="secondary"
+                        className={cn('border-transparent', sit.className)}
+                      >
+                        {sit.label}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-8"
+                            aria-label={`Ações da nota ${num || 'sem número'}`}
+                          >
+                            <MoreVertical className="size-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-56">
+                          <DropdownMenuItem onSelect={() => setViewTarget(n)}>
+                            <Eye className="mr-2 size-4" /> Visualizar NFS-e
+                          </DropdownMenuItem>
+                          {rec?.sale_id && (
+                            <DropdownMenuItem onSelect={() => handleOpenSale(n)}>
+                              <ExternalLink className="mr-2 size-4" /> Abrir a venda
+                            </DropdownMenuItem>
                           )}
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </TableCell>
-                </TableRow>
-              )
-            })}
-          </TableBody>
-        </Table>
+                          <DropdownMenuItem onSelect={() => downloadXml(n)}>
+                            <Download className="mr-2 size-4" /> Download do XML
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          {n.status === 'pronta_para_transmissao' && (
+                            <DropdownMenuItem onSelect={() => setTransmitTarget(n)}>
+                              <Send className="mr-2 size-4" /> Transmitir NFS-e
+                            </DropdownMenuItem>
+                          )}
+                          {isNfseAutorizada(n) && (
+                            <DropdownMenuItem
+                              className="text-rose-600 focus:text-rose-700"
+                              onSelect={() => setCancelTarget(n)}
+                            >
+                              <XCircle className="mr-2 size-4" /> Cancelar nota
+                            </DropdownMenuItem>
+                          )}
+                          {!isNfseAutorizada(n) && n.status !== 'pronta_para_transmissao' && (
+                            <DropdownMenuItem disabled>
+                              <AlertCircle className="mr-2 size-4" /> Sem ações disponíveis
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        )}
       </div>
 
+      {/* Diálogos */}
       <NfseViewDialog
-        note={viewing}
+        note={viewTarget}
         emitter={emitter}
-        open={!!viewing}
-        onOpenChange={(o) => !o && setViewing(null)}
+        open={!!viewTarget}
+        onOpenChange={(o) => !o && setViewTarget(null)}
         onDownloadXml={downloadXml}
       />
-
-      <NfseTransmissaoDialog
-        note={transmitting}
-        emitter={emitter}
-        open={!!transmitting}
-        onOpenChange={(o) => !o && setTransmitting(null)}
-        onAuthorized={reload}
-      />
-
       <NfseCancelDialog
-        note={cancelling}
-        receivableStatus={
-          cancelling?.receivable_id ? cancelling.expand?.receivable_id?.status : undefined
-        }
-        open={!!cancelling}
-        onOpenChange={(o) => !o && setCancelling(null)}
-        onConfirm={confirmCancel}
-        busy={cancelBusy}
+        note={cancelTarget}
+        receivableStatus={cancelTarget?.expand?.receivable_id?.status}
+        open={!!cancelTarget}
+        onOpenChange={(o) => !o && setCancelTarget(null)}
+        onConfirm={(motivo) => cancelTarget && handleCancel(cancelTarget, motivo)}
+        busy={cancelling}
       />
-
-      <NfseImportXmlDialog open={importOpen} onOpenChange={setImportOpen} onImported={reload} />
+      <NfseTransmissaoDialog
+        note={transmitTarget}
+        emitter={emitter}
+        open={!!transmitTarget}
+        onOpenChange={(o) => !o && setTransmitTarget(null)}
+        onAuthorized={() => load()}
+      />
     </div>
   )
 }
