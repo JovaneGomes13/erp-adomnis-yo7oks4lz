@@ -39,6 +39,11 @@ import { Label } from '@/components/ui/label'
 import { parseOfx } from '@/lib/ofx-parser'
 import { brl } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { scoreCandidates, type SuggestionScore } from '@/services/conciliation'
+import {
+  ConciliateDifferenceDialog,
+  type ConciliateDifferenceTarget,
+} from '@/components/financeiro/ConciliateDifferenceDialog'
 
 export default function ConciliacaoBancaria() {
   const { user } = useAuth()
@@ -57,6 +62,7 @@ export default function ConciliacaoBancaria() {
   const [categories, setCategories] = useState<any[]>([])
   const [suppliers, setSuppliers] = useState<any[]>([])
   const [customers, setCustomers] = useState<any[]>([])
+  const [adjustTarget, setAdjustTarget] = useState<ConciliateDifferenceTarget | null>(null)
 
   const loadData = async () => {
     try {
@@ -211,16 +217,13 @@ export default function ConciliacaoBancaria() {
     fileInputRef.current?.click()
   }
 
-  const handleConciliate = async (
-    systemRecordId: string,
-    type: 'payable' | 'receivable',
-    adjustAmount?: number,
-  ) => {
+  // Conciliação direta (valor exato): vincula a movimentação ao título e baixa
+  // o título pelo fluxo existente. O valor do título NUNCA é alterado — a
+  // diferença passa pelo ConciliateDifferenceDialog (ajuste com categoria).
+  const handleConciliate = async (systemRecordId: string, type: 'payable' | 'receivable') => {
     if (!selectedTx) return
     try {
       if (type === 'payable') {
-        if (adjustAmount)
-          await pb.collection('accounts_payable').update(systemRecordId, { amount: adjustAmount })
         await pb
           .collection('bank_transactions')
           .update(selectedTx.id, { payable_id: systemRecordId })
@@ -228,10 +231,6 @@ export default function ConciliacaoBancaria() {
           .collection('accounts_payable')
           .update(systemRecordId, { status: 'Pago', bank_account_id: selectedTx.bank_account_id })
       } else {
-        if (adjustAmount)
-          await pb
-            .collection('accounts_receivable')
-            .update(systemRecordId, { amount: adjustAmount })
         await pb
           .collection('bank_transactions')
           .update(selectedTx.id, { receivable_id: systemRecordId })
@@ -523,55 +522,87 @@ export default function ConciliacaoBancaria() {
                     </TabsList>
                     <TabsContent value="match" className="mt-4 space-y-4">
                       {(() => {
-                        const suggestions =
-                          selectedTx.type === 'Saída'
-                            ? payables.filter(
-                                (p) =>
-                                  Math.abs(p.amount - selectedTx.amount) < 5 ||
-                                  Math.abs(p.amount - selectedTx.amount) <= 0.1 * selectedTx.amount,
-                              )
-                            : receivables.filter(
-                                (r) =>
-                                  Math.abs(r.amount - selectedTx.amount) < 5 ||
-                                  Math.abs(r.amount - selectedTx.amount) <= 0.1 * selectedTx.amount,
-                              )
+                        const titles = selectedTx.type === 'Saída' ? payables : receivables
+                        const suggestions = scoreCandidates(titles, selectedTx)
 
                         if (suggestions.length === 0)
                           return (
                             <p className="text-sm text-muted-foreground p-4 bg-slate-50 rounded border border-dashed text-center">
-                              Nenhum registro compatível encontrado.
+                              Nenhum registro compatível encontrado. Use "Novo Lançamento" para
+                              criar um título com o valor exato do banco.
                             </p>
                           )
 
-                        return suggestions.map((s) => (
-                          <div
-                            key={s.id}
-                            className="border p-4 rounded-md flex justify-between items-center hover:border-blue-300"
-                          >
-                            <div>
-                              <p className="font-medium text-sm">{s.description}</p>
-                              <p className="text-xs text-muted-foreground">
-                                {s.expand?.supplier_id?.name || s.expand?.customer_id?.name || '-'}
-                              </p>
+                        return suggestions.map((s: SuggestionScore) => {
+                          const exact = s.reason === 'exata'
+                          const diffLabel =
+                            s.reason === 'exata'
+                              ? 'Valor exato'
+                              : `Diferença: ${brl(s.diff)} ${Number(s.title.amount) > Number(selectedTx.amount) ? '(título maior — desconto)' : '(título menor — acréscimo)'}`
+                          return (
+                            <div
+                              key={s.title.id}
+                              className={`border p-4 rounded-md flex justify-between items-center hover:border-blue-300 ${!exact ? 'border-amber-300 bg-amber-50/50' : ''}`}
+                            >
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <p className="font-medium text-sm">{s.title.description}</p>
+                                  {!exact && (
+                                    <Badge
+                                      variant="outline"
+                                      className="text-[10px] border-amber-400 text-amber-700 bg-amber-100"
+                                    >
+                                      valor diferente
+                                    </Badge>
+                                  )}
+                                </div>
+                                <p className="text-xs text-muted-foreground">
+                                  {s.title.expand?.supplier_id?.name ||
+                                    s.title.expand?.customer_id?.name ||
+                                    '-'}
+                                  {' · '}
+                                  {diffLabel}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-4">
+                                <span className="font-bold text-sm">{brl(s.title.amount)}</span>
+                                {exact ? (
+                                  <Button
+                                    size="sm"
+                                    className="bg-blue-600 hover:bg-blue-700 text-white"
+                                    onClick={() =>
+                                      handleConciliate(
+                                        s.title.id,
+                                        selectedTx.type === 'Saída' ? 'payable' : 'receivable',
+                                      )
+                                    }
+                                  >
+                                    Conciliar
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    size="sm"
+                                    className="bg-amber-600 hover:bg-amber-700 text-white"
+                                    onClick={() =>
+                                      setAdjustTarget({
+                                        titleId: s.title.id,
+                                        type:
+                                          selectedTx.type === 'Saída' ? 'payable' : 'receivable',
+                                        titleDescription: s.title.description,
+                                        titleAmount: Number(s.title.amount),
+                                        partyName:
+                                          s.title.expand?.supplier_id?.name ||
+                                          s.title.expand?.customer_id?.name,
+                                      })
+                                    }
+                                  >
+                                    Conciliar com diferença
+                                  </Button>
+                                )}
+                              </div>
                             </div>
-                            <div className="flex items-center gap-4">
-                              <span className="font-bold text-sm">{brl(s.amount)}</span>
-                              <Button
-                                size="sm"
-                                className="bg-blue-600 hover:bg-blue-700 text-white"
-                                onClick={() =>
-                                  handleConciliate(
-                                    s.id,
-                                    selectedTx.type === 'Saída' ? 'payable' : 'receivable',
-                                    selectedTx.amount,
-                                  )
-                                }
-                              >
-                                Conciliar
-                              </Button>
-                            </div>
-                          </div>
-                        ))
+                          )
+                        })
                       })()}
                     </TabsContent>
                     <TabsContent value="new" className="mt-4">
@@ -762,6 +793,15 @@ export default function ConciliacaoBancaria() {
           )}
         </TabsContent>
       </Tabs>
+
+      <ConciliateDifferenceDialog
+        open={!!adjustTarget}
+        onOpenChange={(o) => !o && setAdjustTarget(null)}
+        target={adjustTarget}
+        tx={selectedTx}
+        categories={categories}
+        onDone={loadData}
+      />
     </div>
   )
 }

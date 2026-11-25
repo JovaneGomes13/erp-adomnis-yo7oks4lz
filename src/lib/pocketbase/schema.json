@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-25T11:40:35.410Z",
+  "generatedAt": "2026-11-25T13:57:01.890Z",
   "collections": [
     {
       "name": "users",
@@ -1466,6 +1466,110 @@
       ],
       "indexes": [
         "CREATE UNIQUE INDEX idx_purchase_imports_nfe_key_user ON purchase_imports (nfe_key, user_id)"
+      ]
+    },
+    {
+      "name": "conciliation_adjustments",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
+      },
+      "fields": [
+        {
+          "name": "user_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "bank_transaction",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "bank_transactions"
+        },
+        {
+          "name": "receivable_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "accounts_receivable"
+        },
+        {
+          "name": "payable_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "accounts_payable"
+        },
+        {
+          "name": "type",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["desconto", "juros", "multa", "tarifa", "outros"]
+        },
+        {
+          "name": "amount",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "direction",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["favor_empresa", "favor_cliente"]
+        },
+        {
+          "name": "category_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "financial_categories"
+        },
+        {
+          "name": "date",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_conc_adj_bank_tx ON conciliation_adjustments (bank_transaction)"
       ]
     }
   ]
