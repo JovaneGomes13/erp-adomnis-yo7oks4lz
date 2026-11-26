@@ -1,17 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
-import { format, startOfMonth, endOfMonth } from 'date-fns'
-import {
-  AlertCircle,
-  CheckCircle2,
-  Upload,
-  Link as LinkIcon,
-  Unlink,
-  Search,
-  ArrowRightLeft,
-  Loader2,
-} from 'lucide-react'
+import { Upload, Link as LinkIcon, Unlink, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -60,6 +50,13 @@ import {
   currentMonthValue,
   formatMonthLabel,
 } from '@/components/financeiro/MonthNavigator'
+import {
+  buildDailyBalances,
+  impliedOpeningBalance,
+  impliedBankOpeningBalance,
+  summarizeDaily,
+} from '@/services/daily-balances'
+import { ComparacaoSaldos } from '@/components/financeiro/ComparacaoSaldos'
 
 /** "2026-01-05 12:00:00.000Z" → "05/01/2026" sem fuso; nunca lança. */
 function safeDay(value: any): string {
@@ -396,15 +393,22 @@ export default function ConciliacaoBancaria() {
   const pendingTxs = displayTxs.filter((t) => !t.payable_id && !t.receivable_id && !isTransfer(t))
   const conciliatedTxs = displayTxs.filter((t) => t.payable_id || t.receivable_id || isTransfer(t))
 
-  // Blindagem de render: amount/current_balance nulos ou não numéricos não
-  // podem derrubar a tela (NaN soma e vira "NaN"/crash em brl()).
-  const sysTotal = accounts.reduce((acc, a) => acc + (Number(a.current_balance) || 0), 0)
-  const ofxNet = displayTxs.reduce(
-    (acc, t) => acc + (t.type === 'Entrada' ? Number(t.amount) || 0 : -(Number(t.amount) || 0)),
-    0,
-  )
-  const simulatedInitial = sysTotal - ofxNet
-  const diff = Math.abs(sysTotal - (simulatedInitial + ofxNet))
+  // Comparação de saldos DIA A DIA (estilo Conta Azul): a série usa as
+  // movimentações da CONTA selecionada (ou de todas) até o fim do mês, com
+  // saldo de abertura implícito derivado do current_balance do hook de saldo.
+  // Somente leitura — não cria, altera nem exclui movimentação.
+  const accountTxs =
+    selectedAccount === 'all'
+      ? transactions
+      : transactions.filter((t) => t.bank_account_id === selectedAccount)
+  const balances = accounts.map((a) => Number(a.current_balance) || 0)
+  const dailyRows = buildDailyBalances({
+    transactions: accountTxs,
+    month: selectedMonth,
+    openingBalance: impliedOpeningBalance(accountTxs, balances),
+    bankOpeningBalance: impliedBankOpeningBalance(accountTxs, balances),
+  })
+  const dailySummary = summarizeDaily(dailyRows)
 
   return (
     <div className="flex flex-col h-[calc(100dvh-100px)] space-y-4">
@@ -795,48 +799,7 @@ export default function ConciliacaoBancaria() {
         </TabsContent>
 
         <TabsContent value="saldos" className="flex-1 p-4 mt-0 overflow-y-auto">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <Card className="bg-slate-50 border-[#e6e6e6]">
-              <CardContent className="p-6 text-center">
-                <p className="text-sm font-semibold text-muted-foreground uppercase">
-                  Saldo Inicial (Simulado)
-                </p>
-                <p className="text-3xl font-bold mt-2">{brl(simulatedInitial)}</p>
-              </CardContent>
-            </Card>
-            <Card className="bg-slate-50 border-[#e6e6e6]">
-              <CardContent className="p-6 text-center">
-                <p className="text-sm font-semibold text-muted-foreground uppercase">
-                  Movimentações do Período
-                </p>
-                <p
-                  className={`text-3xl font-bold mt-2 ${ofxNet >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}
-                >
-                  {ofxNet >= 0 ? '+' : '-'} {brl(Math.abs(ofxNet))}
-                </p>
-              </CardContent>
-            </Card>
-            <Card className="bg-slate-50 border-[#e6e6e6]">
-              <CardContent className="p-6 text-center">
-                <p className="text-sm font-semibold text-muted-foreground uppercase">
-                  Saldo Sistema
-                </p>
-                <p className="text-3xl font-bold mt-2 text-[#024756]">{brl(sysTotal)}</p>
-              </CardContent>
-            </Card>
-          </div>
-          {diff > 0 && (
-            <div className="mt-6 p-4 bg-amber-50 border border-amber-200 rounded-lg flex items-start">
-              <AlertCircle className="w-5 h-5 text-amber-600 mt-0.5 mr-3" aria-hidden="true" />
-              <div>
-                <h4 className="font-bold text-amber-800">Diferença Encontrada</h4>
-                <p className="text-sm text-amber-700 mt-1">
-                  Existe uma diferença de {brl(diff)} entre as movimentações computadas e o saldo
-                  real das contas. Certifique-se de que todos os lançamentos foram importados.
-                </p>
-              </div>
-            </div>
-          )}
+          <ComparacaoSaldos rows={dailyRows} summary={dailySummary} />
         </TabsContent>
       </Tabs>
 
