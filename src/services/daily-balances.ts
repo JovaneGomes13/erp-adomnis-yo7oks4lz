@@ -239,4 +239,44 @@ export function postMonthSystemOnlyNet(transactions: any[], month: string): Post
   return { net, txs }
 }
 
+/**
+ * Reconciliação do saldo ATUAL com o fechamento do mês: saldo de hoje =
+ * fechamento do sistema no mês + líquido de TODAS as movimentações posteriores
+ * ao mês. As posteriores se dividem em "só no sistema" (sem ofx_id — baixas de
+ * títulos, transferências manuais) e "só no extrato OFX" (importadas do banco).
+ * É a decomposição usada pela tela para explicar a diferença (ex.: em jan/2026,
+ * saldo atual R$ 1.216,67 = fechamento R$ 1.484,24 + líquido fev→nov −R$ 267,57,
+ * todo ele vindo do extrato OFX Nubank). Somente leitura.
+ */
+export interface PostMonthNet {
+  /** Líquido (com sinal) de todas as movimentações pós-mês */
+  net: number
+  /** Total de movimentações pós-mês */
+  count: number
+  /** Quantas vieram do extrato OFX (têm ofx_id) */
+  ofxCount: number
+  /** Quantas existem só no sistema (sem ofx_id) */
+  systemOnlyCount: number
+  /** Movimentações "só no sistema" pós-mês (para desmembramento) */
+  systemOnlyTxs: any[]
+}
+
+export function postMonthNet(transactions: any[], month: string): PostMonthNet {
+  const txs = transactions
+    .filter((t) => {
+      const key = dayKey(t?.date)
+      return !!key && key.slice(0, 7) > month
+    })
+    .sort((a, b) => dayKey(a?.date).localeCompare(dayKey(b?.date)))
+  const net = round2(txs.reduce((acc, t) => acc + signedAmount(t), 0))
+  const systemOnlyTxs = txs.filter((t) => !t?.ofx_id)
+  return {
+    net,
+    count: txs.length,
+    ofxCount: txs.length - systemOnlyTxs.length,
+    systemOnlyCount: systemOnlyTxs.length,
+    systemOnlyTxs,
+  }
+}
+
 export type { ParsedOfxTransaction }

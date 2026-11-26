@@ -268,19 +268,19 @@ export default function ExtratoMovimentacoes() {
   const fmt = (n: number) => n.toLocaleString('pt-BR', { minimumFractionDigits: 2 })
 
   return (
-    <div className="space-y-6 animate-fade-in-up">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+    <div className="space-y-2 animate-fade-in-up">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#024756]">
+          <h1 className="text-xl font-bold tracking-tight text-[#024756]">
             Extrato de movimentações
           </h1>
-          <p className="text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             Acompanhe as entradas e saídas realizadas das contas bancárias no período.
           </p>
         </div>
       </div>
 
-      <div className="flex flex-col md:flex-row gap-4 items-end bg-white p-4 border rounded-lg shadow-sm">
+      <div className="flex flex-col md:flex-row gap-3 items-end bg-white px-3 py-2 border rounded-lg shadow-sm">
         <div className="flex flex-col gap-1.5 w-full md:w-[200px]">
           <span className="text-xs font-medium text-muted-foreground">Período</span>
           <Select value={periodType} onValueChange={setPeriodType}>
@@ -367,38 +367,46 @@ export default function ExtratoMovimentacoes() {
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-0 border rounded-lg bg-white overflow-hidden shadow-sm">
         <Card className="rounded-none border-0 border-r shadow-none">
-          <CardContent className="p-4 text-center">
-            <p className="text-xs text-muted-foreground mb-1">Receitas em aberto (R$)</p>
-            <p className="text-lg font-bold text-emerald-600">{fmt(kpis.recAberto)}</p>
+          <CardContent className="px-3 py-1.5 text-center">
+            <p className="text-xs text-muted-foreground">Receitas em aberto (R$)</p>
+            <p className="text-base font-bold leading-tight text-emerald-600">
+              {fmt(kpis.recAberto)}
+            </p>
           </CardContent>
         </Card>
         <Card className="rounded-none border-0 border-r shadow-none">
-          <CardContent className="p-4 text-center">
-            <p className="text-xs text-muted-foreground mb-1">Receitas realizadas (R$)</p>
-            <p className="text-lg font-bold text-emerald-600">{fmt(kpis.recReal)}</p>
+          <CardContent className="px-3 py-1.5 text-center">
+            <p className="text-xs text-muted-foreground">Receitas realizadas (R$)</p>
+            <p className="text-base font-bold leading-tight text-emerald-600">
+              {fmt(kpis.recReal)}
+            </p>
           </CardContent>
         </Card>
         <Card className="rounded-none border-0 border-r shadow-none">
-          <CardContent className="p-4 text-center">
-            <p className="text-xs text-muted-foreground mb-1">Despesas em aberto (R$)</p>
-            <p className="text-lg font-bold text-rose-600">{fmt(kpis.despAberto)}</p>
+          <CardContent className="px-3 py-1.5 text-center">
+            <p className="text-xs text-muted-foreground">Despesas em aberto (R$)</p>
+            <p className="text-base font-bold leading-tight text-rose-600">
+              {fmt(kpis.despAberto)}
+            </p>
           </CardContent>
         </Card>
         <Card className="rounded-none border-0 border-r shadow-none hidden md:block">
-          <CardContent className="p-4 text-center">
-            <p className="text-xs text-muted-foreground mb-1">Despesas realizadas (R$)</p>
-            <p className="text-lg font-bold text-rose-600">{fmt(kpis.despReal)}</p>
+          <CardContent className="px-3 py-1.5 text-center">
+            <p className="text-xs text-muted-foreground">Despesas realizadas (R$)</p>
+            <p className="text-base font-bold leading-tight text-rose-600">{fmt(kpis.despReal)}</p>
           </CardContent>
         </Card>
         <Card className="rounded-none border-0 shadow-none bg-blue-50/50 hidden md:block">
-          <CardContent className="p-4 text-center">
-            <p className="text-xs font-semibold text-blue-900 mb-1">Saldo final do período (R$)</p>
-            <p className="text-xl font-bold text-blue-700">{fmt(kpis.finalBalance)}</p>
+          <CardContent className="px-3 py-1.5 text-center">
+            <p className="text-xs font-semibold text-blue-900">Saldo final do período (R$)</p>
+            <p className="text-lg font-bold leading-tight text-blue-700">
+              {fmt(kpis.finalBalance)}
+            </p>
           </CardContent>
         </Card>
       </div>
 
-      <div className="bg-white border rounded-lg shadow-sm overflow-hidden">
+      <div className="bg-white border rounded-lg shadow-sm overflow-hidden [&_th]:py-1.5 [&_td]:py-1.5">
         <Table>
           <TableHeader className="bg-muted/30">
             <TableRow>
@@ -443,7 +451,7 @@ export default function ExtratoMovimentacoes() {
                     <div className="flex items-start gap-3">
                       <div
                         className={cn(
-                          'mt-1 flex items-center justify-center w-6 h-6 rounded-full bg-opacity-20',
+                          'self-center flex items-center justify-center w-5 h-5 rounded-full bg-opacity-20',
                           isEntrada
                             ? 'bg-emerald-100 text-emerald-600'
                             : 'bg-rose-100 text-rose-600',
@@ -455,9 +463,9 @@ export default function ExtratoMovimentacoes() {
                           <ArrowDownRight className="w-3.5 h-3.5" />
                         )}
                       </div>
-                      <div>
+                      <div className="leading-tight">
                         <p className="font-medium text-sm text-foreground">{item.description}</p>
-                        <p className="text-xs text-muted-foreground">
+                        <p className="text-[11px] text-muted-foreground">
                           {accountName} • {linkedLabel}
                         </p>
                       </div>

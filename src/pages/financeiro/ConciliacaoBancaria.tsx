@@ -402,7 +402,12 @@ export default function ConciliacaoBancaria() {
     selectedAccount === 'all'
       ? transactions
       : transactions.filter((t) => t.bank_account_id === selectedAccount)
-  const balances = accounts.map((a) => Number(a.current_balance) || 0)
+  // Saldo(is) atual(is) da(S) conta(s) em foco — com conta selecionada, NÃO somar
+  // as outras contas, senão a abertura implícita sai errada.
+  const balances =
+    selectedAccount === 'all'
+      ? accounts.map((a) => Number(a.current_balance) || 0)
+      : accounts.filter((a) => a.id === selectedAccount).map((a) => Number(a.current_balance) || 0)
   const dailyRows = buildDailyBalances({
     transactions: accountTxs,
     month: selectedMonth,
@@ -414,6 +419,10 @@ export default function ConciliacaoBancaria() {
   // (sem ofx_id). Só tem efeito quando a conta está selecionada — com "Todas
   // as contas" o comparativo banco↔sistema não fecha por construção.
   const postMonthOrigin = postMonthSystemOnlyNet(accountTxs, selectedMonth)
+  // Reconciliação do saldo ATUAL com o fechamento do mês: inclui TODAS as
+  // movimentações pós-mês (OFX e só-sistema) — explica a diferença histórica
+  // (ex.: jan/2026: saldo atual 1.216,67 = fechamento 1.484,24 − 267,57 de fev→nov).
+  const postMonthAll = postMonthNet(accountTxs, selectedMonth)
 
   return (
     <div className="flex flex-col h-[calc(100dvh-100px)] space-y-2">
@@ -491,7 +500,7 @@ export default function ConciliacaoBancaria() {
       </div>
 
       <Tabs defaultValue="pendentes" className="flex flex-col flex-1 overflow-hidden">
-        <TabsList className="w-full justify-start rounded-none border-b bg-transparent px-4 py-2 h-auto">
+        <TabsList className="w-full justify-start rounded-none border-b bg-transparent px-4 py-1.5 h-auto">
           <TabsTrigger
             value="pendentes"
             className="data-[state=active]:bg-[#024756] data-[state=active]:text-white"
@@ -512,9 +521,12 @@ export default function ConciliacaoBancaria() {
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="pendentes" className="flex-1 flex gap-3 overflow-hidden mt-0 p-4 pt-3">
+        <TabsContent
+          value="pendentes"
+          className="flex-1 flex gap-3 overflow-hidden mt-0 px-4 pt-2 pb-4"
+        >
           <Card className="w-1/3 flex flex-col border-[#e6e6e6]">
-            <div className="p-2 border-b bg-slate-50 font-semibold text-sm">
+            <div className="px-2 py-1 border-b bg-slate-50 font-semibold text-sm">
               Transações Importadas (OFX)
             </div>
             <ScrollArea className="flex-1">
@@ -527,7 +539,7 @@ export default function ConciliacaoBancaria() {
                       setSelectedTx(tx)
                       setActionTab('match')
                     }}
-                    className={`w-full text-left p-3 rounded-md cursor-pointer border transition-colors ${selectedTx?.id === tx.id ? 'border-blue-500 bg-blue-50' : 'border-transparent hover:bg-slate-100'}`}
+                    className={`w-full text-left p-2 rounded-md cursor-pointer border transition-colors ${selectedTx?.id === tx.id ? 'border-blue-500 bg-blue-50' : 'border-transparent hover:bg-slate-100'}`}
                   >
                     <div className="flex justify-between items-start mb-1">
                       <span className="text-xs text-muted-foreground">{safeDay(tx.date)}</span>
@@ -549,7 +561,7 @@ export default function ConciliacaoBancaria() {
             </ScrollArea>
           </Card>
           <Card className="w-2/3 flex flex-col border-[#e6e6e6]">
-            <div className="p-2 border-b bg-slate-50 font-semibold text-sm">
+            <div className="px-2 py-1 border-b bg-slate-50 font-semibold text-sm">
               Área de Conciliação
             </div>
             <div className="flex-1 overflow-y-auto p-4 bg-[#fdfdfd]">
@@ -737,7 +749,7 @@ export default function ConciliacaoBancaria() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="movimentacoes" className="flex-1 p-4 pt-3 mt-0 overflow-y-auto">
+        <TabsContent value="movimentacoes" className="flex-1 px-4 pt-2 pb-4 mt-0 overflow-y-auto">
           <Card>
             <Table>
               <TableHeader>
@@ -803,11 +815,25 @@ export default function ConciliacaoBancaria() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="saldos" className="flex-1 p-4 pt-0 mt-0 overflow-y-auto">
+        <TabsContent value="saldos" className="flex-1 px-4 pt-2 pb-4 mt-0 overflow-y-auto">
+          <p className="sr-only">
+            Colunas: Data, Saldo no sistema, Saldo no banco e Diferença — clique em uma data para
+            ver o desmembramento do dia.
+          </p>
+          <div
+            className="grid grid-cols-[1fr_auto_auto_auto] gap-x-4 px-3 py-1 text-xs font-medium text-muted-foreground border-b bg-white"
+            aria-hidden="true"
+          >
+            <span>Data</span>
+            <span className="w-32 text-right">Saldo no sistema</span>
+            <span className="w-32 text-right">Saldo no banco</span>
+            <span className="w-24 text-right">Diferença</span>
+          </div>
           <ComparacaoSaldos
             rows={dailyRows}
             summary={dailySummary}
             postMonthOrigin={postMonthOrigin}
+            postMonth={postMonthAll}
             singleAccount={selectedAccount !== 'all'}
           />
         </TabsContent>
