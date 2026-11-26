@@ -289,23 +289,55 @@ export default function ConciliacaoBancaria() {
       })
       return
     }
-    try {
-      if (t.payable_id) {
-        await pb.collection('accounts_payable').update(t.payable_id, { status: 'Pendente' })
-        await pb.collection('bank_transactions').update(t.id, { payable_id: null })
-      }
-      if (t.receivable_id) {
-        await pb.collection('accounts_receivable').update(t.receivable_id, { status: 'Pendente' })
-        await pb.collection('bank_transactions').update(t.id, { receivable_id: null })
-      }
-      // O saldo é atualizado automaticamente pelo hook on_bank_transaction_balance
-      // no backend — único ponto de verdade para current_balance.
-      toast({ title: 'Conciliação desfeita' })
-      setSelectedTx(null)
-      loadData()
-    } catch (e: any) {
-      toast({ title: 'Erro', description: e.message, variant: 'destructive' })
+    // ORDEM IMPORTA: primeiro limpa a relação na bank_transaction (a bt deixa de
+    // estar vinculada — para o hook de reversão ela já não é "movimentação do
+    // título"); SÓ DEPOIS marca o título Pendente. Se o título fosse marcado
+    // Pendente antes, a reversão disparava a exclusão da bt no hook (defeito que
+    // apagou a movimentação de R$ 922,33) e o update seguinte falhava com 404.
+    // Cada etapa captura a própria falha para não interromper a sequência.
+    const errors: string[] = []
+    const fail = (step: string, e: any) => {
+      const msg = e?.message ?? String(e)
+      errors.push(`${step}: ${msg}`)
+      console.error(`[handleUnlink] falha em ${step}`, e)
     }
+    if (t.payable_id) {
+      try {
+        await pb.collection('bank_transactions').update(t.id, { payable_id: null })
+      } catch (e: any) {
+        fail('limpar relação na movimentação', e)
+      }
+      try {
+        await pb.collection('accounts_payable').update(t.payable_id, { status: 'Pendente' })
+      } catch (e: any) {
+        fail('voltar conta a pagar para Pendente', e)
+      }
+    }
+    if (t.receivable_id) {
+      try {
+        await pb.collection('bank_transactions').update(t.id, { receivable_id: null })
+      } catch (e: any) {
+        fail('limpar relação na movimentação', e)
+      }
+      try {
+        await pb.collection('accounts_receivable').update(t.receivable_id, { status: 'Pendente' })
+      } catch (e: any) {
+        fail('voltar conta a receber para Pendente', e)
+      }
+    }
+    // O saldo é atualizado automaticamente pelo hook on_bank_transaction_balance
+    // no backend — único ponto de verdade para current_balance.
+    if (errors.length > 0) {
+      toast({
+        title: 'Desfeita parcialmente',
+        description: `Conciliação desfeita, mas houve falhas: ${errors.join(' | ')}`,
+        variant: 'destructive',
+      })
+    } else {
+      toast({ title: 'Conciliação desfeita' })
+    }
+    setSelectedTx(null)
+    loadData()
   }
 
   const handleNewEntry = async (e: React.FormEvent) => {
@@ -836,6 +868,7 @@ export default function ConciliacaoBancaria() {
             postMonthOrigin={postMonthOrigin}
             postMonth={postMonthAll}
             singleAccount={selectedAccount !== 'all'}
+            categories={categories}
           />
         </TabsContent>
       </Tabs>

@@ -63,8 +63,12 @@ onRecordUpdateRequest((e) => {
     }
   }
 
-  // Reversão: voltou de Recebido para Pendente/Cancelado/Perda -> exclui o
-  // lançamento bancário vinculado (o hook on_bank_transaction_balance reverte o saldo).
+  // Reversão: voltou de Recebido para Pendente/Cancelado/Perda.
+  // A movimentação vinculada só é EXCLUÍDA quando é uma baixa criada pelo
+  // próprio hook (sem ofx_id — prefixo "Recebimento: "/"Pagamento: "). Bt com
+  // ofx_id é linha real do extrato importado: nunca é deletada — apenas perde a
+  // relação com o título (receivable_id = null) e volta para conciliações
+  // pendentes; o hook on_bank_transaction_balance reverte o saldo no update.
   if (oldStatus === 'Recebido' && newStatus !== 'Recebido') {
     try {
       const linked = $app.findRecordsByFilter(
@@ -75,7 +79,12 @@ onRecordUpdateRequest((e) => {
         0,
       )
       for (const bt of linked) {
-        $app.delete(bt)
+        if (bt.get('ofx_id')) {
+          bt.set('receivable_id', null)
+          $app.save(bt)
+        } else {
+          $app.delete(bt)
+        }
       }
     } catch (err) {
       console.log('Error reverting bank transaction from receivable:', err)

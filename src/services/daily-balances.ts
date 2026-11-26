@@ -158,6 +158,12 @@ export function buildDailyBalances({
     current.allConciliated = current.systemTxs.every(
       (t) => t?.payable_id || t?.receivable_id || t?.transfer_pair_id,
     )
+    // Desmembramento do dia (para a Comparação de saldos): sem isto os campos
+    // saem undefined e o expandir do dia derruba o app no ErrorBoundary.
+    const classified = classifyDayTxs(current.systemTxs)
+    current.systemOnlyTxs = classified.systemOnlyTxs
+    current.ofxOnlyTxs = classified.ofxOnlyTxs
+    current.dayDiffDelta = classified.dayDiffDelta
     rows.push(current)
   }
 
@@ -184,6 +190,9 @@ export function buildDailyBalances({
           systemTxs: [],
           bankTxs: [],
           allConciliated: true,
+          systemOnlyTxs: [],
+          ofxOnlyTxs: [],
+          dayDiffDelta: 0,
         }
       }
       current.systemTxs.push(t)

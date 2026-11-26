@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, ChevronRight } from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronRight, MoreHorizontal } from 'lucide-react'
 import { brl, fmtDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type {
@@ -16,12 +16,14 @@ export interface ComparacaoSaldosProps {
   postMonthOrigin: PostMonthOrigin
   postMonth: PostMonthNet
   singleAccount: boolean
+  /** Categorias financeiras (para o nome junto ao lançamento do sistema) */
+  categories?: any[]
 }
 
 /** Descrição curta e estável de uma movimentação (para a decomposição). */
 function txLabel(t: any): string {
   const desc = String(t?.description ?? '—')
-  return desc.length > 60 ? desc.slice(0, 57) + '…' : desc
+  return desc.length > 48 ? desc.slice(0, 45) + '…' : desc
 }
 
 /** Lista compacta de movimentações de um lado da decomposição. */
@@ -54,6 +56,7 @@ export function ComparacaoSaldos({
   postMonthOrigin,
   postMonth,
   singleAccount,
+  categories = [],
 }: ComparacaoSaldosProps) {
   const [openDay, setOpenDay] = useState<string | null>(null)
   const [showPostMonth, setShowPostMonth] = useState(false)
@@ -199,54 +202,13 @@ export function ComparacaoSaldos({
                   {brl(r.diff)}
                 </span>
               </button>
-              {open && r.dayDiffDelta !== 0 && (
-                <p className="px-2 pt-1 text-[11px] text-muted-foreground">
-                  Variação da diferença neste dia:{' '}
-                  <strong className={r.dayDiffDelta < 0 ? 'text-emerald-700' : 'text-amber-700'}>
-                    {r.dayDiffDelta < 0 ? '−' : '+'} {brl(Math.abs(r.dayDiffDelta))}
-                  </strong>{' '}
-                  — vinda dos lançamentos "só no sistema" vs. "só no banco" listados abaixo.
-                </p>
-              )}
               {open && (
-                <div className="grid gap-2 md:grid-cols-2 px-2 pb-2 pt-1 bg-slate-50/60 text-xs">
-                  <div>
-                    <p className="font-medium text-amber-700 mb-0.5">
-                      No sistema — total {r.systemTxs.length}
-                    </p>
-                    <TxList txs={r.systemTxs} tone="amber" />
-                    {r.systemOnlyTxs.length > 0 && (
-                      <div className="mt-1.5">
-                        <p className="font-medium text-amber-700 mb-0.5">
-                          ▸ Desse total, SÓ NO SISTEMA ({r.systemOnlyTxs.length}) — líquido{' '}
-                          {brl(round2(r.systemOnlyTxs.reduce((a, t) => a + signedAmount(t), 0)))}
-                        </p>
-                        <p className="text-[11px] text-muted-foreground mb-0.5">
-                          Sem ofx_id: baixa de título/transferência lançada aqui, sem par no extrato
-                          importado — se for artefato, resolve no Extrato de movimentações
-                          (excluir/religar).
-                        </p>
-                        <TxList txs={r.systemOnlyTxs} tone="amber" />
-                      </div>
-                    )}
-                  </div>
-                  <div>
-                    <p className="font-medium text-muted-foreground mb-0.5">
-                      No extrato OFX ({r.bankTxs.length})
-                    </p>
-                    <TxList txs={r.bankTxs} tone="sky" />
-                    {r.ofxOnlyTxs.length > 0 && (
-                      <div className="mt-1.5">
-                        <p className="font-medium text-sky-700 mb-0.5">
-                          ▸ Só no BANCO, sem par no sistema no mesmo dia/valor (
-                          {r.ofxOnlyTxs.length}) — líquido{' '}
-                          {brl(round2(r.ofxOnlyTxs.reduce((a, t) => a + signedAmount(t), 0)))}
-                        </p>
-                        <TxList txs={r.ofxOnlyTxs} tone="sky" />
-                      </div>
-                    )}
-                  </div>
-                </div>
+                <DayDetail
+                  row={r}
+                  singleAccount={singleAccount}
+                  categories={categories}
+                  onClose={() => setOpenDay(null)}
+                />
               )}
             </div>
           )
@@ -257,6 +219,207 @@ export function ComparacaoSaldos({
           </p>
         )}
       </div>
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------------ */
+/* Detalhe do dia expandido — layout Conta Azul                        */
+/* ------------------------------------------------------------------ */
+
+interface DayDetailProps {
+  row: DailyBalanceRow
+  singleAccount: boolean
+  categories: any[]
+  onClose: () => void
+}
+
+/**
+ * Painel do dia expandido (referência: tela "Contas financeiras" do Conta Azul):
+ * banner "Saldo com diferença", duas colunas — "Lançado no Conta Azul" (sistema)
+ * e "Movimentado no banco" (OFX) com pares alinhados por valor/dia — e linha
+ * "Totais do dia" com Conta Azul (R$) / Banco (R$) / Diferença (R$).
+ */
+function DayDetail({ row, singleAccount, categories, onClose }: DayDetailProps) {
+  const dayDiff = Math.abs(row.diff) >= 0.005
+  const categoryName = (id: any) => {
+    const c = categories?.find((x) => x?.id === id)
+    return String(c?.name ?? '')
+  }
+  // Pares sistema↔banco: casa por valor EXATO (com sinal) dentro do mesmo dia.
+  // O que sobra de cada lado vira linha sem par — a origem da diferença do dia.
+  const bankPool = [...row.bankTxs]
+  const pairedBank = new Set<string>()
+  const systemRows = row.systemTxs.map((t: any) => {
+    const amount = signedAmount(t)
+    const match = bankPool.find((o) => !pairedBank.has(o.id) && signedAmount(o) === amount)
+    if (match) pairedBank.add(match.id)
+    return { system: t, bank: match ?? null }
+  })
+  const bankRows = bankPool
+    .filter((o) => !pairedBank.has(o.id))
+    .map((o: any) => ({
+      system: null,
+      bank: o,
+    }))
+  const pairs = [...systemRows, ...bankRows]
+
+  const systemTotal = round2(row.systemTxs.reduce((a: number, t: any) => a + signedAmount(t), 0))
+  const bankTotal = round2(row.bankTxs.reduce((a: number, t: any) => a + signedAmount(t), 0))
+
+  return (
+    <div className="px-2 pb-2 pt-1 bg-white text-xs">
+      {dayDiff && (
+        <div className="mb-1.5 flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-amber-900">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden />
+          <p>
+            <strong>Saldo com diferença de {brl(row.diff)}</strong> — os lançamentos sem par no
+            outro lado explicam a diferença deste dia.
+            {!singleAccount && ' Confira também as outras contas.'}
+          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar detalhe do dia"
+            className="ml-auto shrink-0 rounded p-0.5 text-amber-700 hover:bg-amber-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#024756]"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-[1fr_auto_1fr_auto_auto] items-stretch gap-x-2 bg-slate-50/80 border rounded-t-md px-2 py-1 text-[11px] font-medium text-muted-foreground">
+        <span>Lançado no Conta Azul</span>
+        <span className="text-right w-20">Valor (R$)</span>
+        <span>Movimentado no banco</span>
+        <span className="text-right w-20">Valor (R$)</span>
+        <span className="text-right w-24">Conciliação</span>
+      </div>
+
+      <ul className="border-x border-b rounded-b-md divide-y divide-border/60">
+        {pairs.map((p, i) => {
+          const sys = p.system
+          const bank = p.bank
+          const sysVal = sys ? signedAmount(sys) : null
+          const bankVal = bank ? signedAmount(bank) : null
+          const matched = !!sys && !!bank
+          return (
+            <li
+              key={sys?.id ?? bank?.id ?? i}
+              className="grid grid-cols-[1fr_auto_1fr_auto_auto] items-center gap-x-2 px-2 py-1 hover:bg-slate-50/60"
+            >
+              {/* — Coluna sistema — */}
+              <div className="min-w-0">
+                {sys ? (
+                  <>
+                    <p className="truncate text-foreground" title={String(sys?.description ?? '')}>
+                      {txLabel(sys)}
+                    </p>
+                    {sys?.category_id && (
+                      <p className="truncate text-[10px] text-muted-foreground">
+                        {categoryName(sys.category_id) || 'Categoria'}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-muted-foreground/60 italic">—</p>
+                )}
+              </div>
+              <span
+                className={cn(
+                  'text-right w-20 tabular-nums font-medium',
+                  sysVal === null
+                    ? 'text-transparent'
+                    : sysVal >= 0
+                      ? 'text-emerald-700'
+                      : 'text-red-600',
+                )}
+              >
+                {sysVal === null ? '—' : brl(sysVal)}
+              </span>
+
+              {/* — Coluna banco — */}
+              <div className="min-w-0">
+                {bank ? (
+                  <p className="truncate text-foreground" title={String(bank?.description ?? '')}>
+                    {txLabel(bank)}
+                  </p>
+                ) : (
+                  <p className="text-muted-foreground/60 italic">—</p>
+                )}
+              </div>
+              <span
+                className={cn(
+                  'text-right w-20 tabular-nums font-medium',
+                  bankVal === null
+                    ? 'text-transparent'
+                    : bankVal >= 0
+                      ? 'text-emerald-700'
+                      : 'text-red-600',
+                )}
+              >
+                {bankVal === null ? '—' : brl(bankVal)}
+              </span>
+              <span className="text-right w-24">
+                {matched ? (
+                  <span className="inline-flex items-center rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-800">
+                    Manual
+                  </span>
+                ) : sys ? (
+                  <span className="inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                    Só no sistema
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                    Só no banco
+                  </span>
+                )}
+              </span>
+            </li>
+          )
+        })}
+        {pairs.length === 0 && (
+          <li className="px-2 py-2 text-muted-foreground">Nenhum lançamento neste dia.</li>
+        )}
+      </ul>
+
+      {/* — Totais do dia — */}
+      <div className="mt-1.5 rounded-md border bg-white px-2 py-1">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+          <span>
+            <strong>Totais do dia</strong>{' '}
+            <span className="text-muted-foreground">{fmtDate(row.day)}</span>
+          </span>
+          <span className="flex items-center gap-4 tabular-nums">
+            <span>
+              Conta Azul (R$) <strong>{brl(systemTotal)}</strong>
+            </span>
+            <span>
+              Banco (R$) <strong>{brl(bankTotal)}</strong>
+            </span>
+            <span className={dayDiff ? 'text-amber-700' : 'text-emerald-700'}>
+              Diferença (R$) <strong>{brl(row.diff)}</strong>
+            </span>
+          </span>
+        </div>
+        {row.dayDiffDelta !== 0 && (
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            Variação da diferença acumulada neste dia:{' '}
+            <strong className={row.dayDiffDelta < 0 ? 'text-emerald-700' : 'text-amber-700'}>
+              {row.dayDiffDelta < 0 ? '−' : '+'} {brl(Math.abs(row.dayDiffDelta))}
+            </strong>{' '}
+            — vinda dos lançamentos sem par listados acima.
+          </p>
+        )}
+      </div>
+
+      {/* Menu de ações por lançamento OFX (visual Conta Azul) */}
+      {row.bankTxs.length > 0 && (
+        <p className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
+          <MoreHorizontal className="h-3 w-3" aria-hidden /> Use as ações na lista de movimentações
+          abaixo para conciliar/desfazer cada lançamento do banco.
+        </p>
+      )}
     </div>
   )
 }
