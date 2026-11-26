@@ -32,6 +32,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
+import { MonthNavigator, currentMonthValue } from '@/components/financeiro/MonthNavigator'
 import { withCompanyFilter } from '@/lib/company'
 import { cn } from '@/lib/utils'
 
@@ -76,6 +77,8 @@ export default function ExtratoMovimentacoes() {
   const [periodType, setPeriodType] = useState('este_mes')
   const [customStart, setCustomStart] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'))
   const [customEnd, setCustomEnd] = useState(format(endOfMonth(new Date()), 'yyyy-MM-dd'))
+  // Alternador "Por mês": navegação ‹ › entre meses, sem digitar nada.
+  const [selectedMonth, setSelectedMonth] = useState(currentMonthValue())
 
   const [bankAccounts, setBankAccounts] = useState<any[]>([])
   const [selectedAccount, setSelectedAccount] = useState('all')
@@ -113,6 +116,20 @@ export default function ExtratoMovimentacoes() {
           start: format(subDays(today, 30), 'yyyy-MM-dd 00:00:00'),
           end: format(today, 'yyyy-MM-dd 23:59:59'),
         }
+      case 'por_mes': {
+        // "2026-11" → primeiro/último dia do mês escolhido pelas setas ‹ ›.
+        const [y, m] = selectedMonth.split('-').map(Number)
+        if (!y || !m || m < 1 || m > 12) {
+          return {
+            start: format(startOfMonth(today), 'yyyy-MM-dd 00:00:00'),
+            end: format(endOfMonth(today), 'yyyy-MM-dd 23:59:59'),
+          }
+        }
+        return {
+          start: format(new Date(y, m - 1, 1), 'yyyy-MM-dd 00:00:00'),
+          end: format(new Date(y, m, 0), 'yyyy-MM-dd 23:59:59'),
+        }
+      }
       case 'personalizado': {
         // Digitação parcial: mantém o último intervalo válido (não filtra com
         // datas vazias — um intervalo vazio esvaziaria o extrato na tela).
@@ -171,7 +188,7 @@ export default function ExtratoMovimentacoes() {
 
   useEffect(() => {
     loadData()
-  }, [periodType, customStart, customEnd, selectedAccount])
+  }, [periodType, customStart, customEnd, selectedAccount, selectedMonth])
   useRealtime('bank_transactions', loadData)
   useRealtime('accounts_payable', loadData)
   useRealtime('accounts_receivable', loadData)
@@ -277,10 +294,18 @@ export default function ExtratoMovimentacoes() {
               <SelectItem value="este_mes">Este mês</SelectItem>
               <SelectItem value="este_ano">Este ano</SelectItem>
               <SelectItem value="ultimos_30_dias">Últimos 30 dias</SelectItem>
+              <SelectItem value="por_mes">Por mês</SelectItem>
               <SelectItem value="personalizado">Personalizado</SelectItem>
             </SelectContent>
           </Select>
         </div>
+
+        {periodType === 'por_mes' && (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">Mês de referência</span>
+            <MonthNavigator value={selectedMonth} onChange={setSelectedMonth} />
+          </div>
+        )}
 
         {periodType === 'personalizado' && (
           <div className="flex items-end gap-2 w-full md:w-auto">

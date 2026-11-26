@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { format, startOfMonth, endOfMonth } from 'date-fns'
 import {
   AlertCircle,
   CheckCircle2,
@@ -54,6 +55,19 @@ import {
   ConciliateDifferenceDialog,
   type ConciliateDifferenceTarget,
 } from '@/components/financeiro/ConciliateDifferenceDialog'
+import {
+  MonthNavigator,
+  currentMonthValue,
+  formatMonthLabel,
+} from '@/components/financeiro/MonthNavigator'
+
+/** "2026-01-05 12:00:00.000Z" → "05/01/2026" sem fuso; nunca lança. */
+function safeDay(value: any): string {
+  const day = String(value ?? '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return '—'
+  const [y, m, d] = day.split('-')
+  return `${d}/${m}/${y}`
+}
 
 export default function ConciliacaoBancaria() {
   const { user } = useAuth()
@@ -66,6 +80,9 @@ export default function ConciliacaoBancaria() {
   const [selectedTx, setSelectedTx] = useState<any>(null)
   const [actionTab, setActionTab] = useState<'match' | 'new' | 'transfer'>('match')
   const [importing, setImporting] = useState(false)
+  // Seletor de período POR MÊS: filtra TODAS as abas da conciliação (pendentes,
+  // movimentações conciliadas e comparação de saldos) para o mês escolhido.
+  const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthValue())
 
   const [payables, setPayables] = useState<any[]>([])
   const [receivables, setReceivables] = useState<any[]>([])
@@ -368,15 +385,22 @@ export default function ConciliacaoBancaria() {
   const isTransfer = (t: any) => !!t.transfer_pair_id
   const [unlinkOpen, setUnlinkOpen] = useState(false)
   const [unlinkTx, setUnlinkTx] = useState<any>(null)
+  // "2026-01-05 12:00:00.000Z" → "2026-01"; valor inválido não casa com nenhum
+  // mês (linha invisível no filtro de mês, exibição segue segura via safeDay).
+  const monthOfTx = (t: any) => String(t?.date ?? '').slice(0, 7)
   const displayTxs = transactions.filter(
-    (t) => selectedAccount === 'all' || t.bank_account_id === selectedAccount,
+    (t) =>
+      (selectedAccount === 'all' || t.bank_account_id === selectedAccount) &&
+      monthOfTx(t) === selectedMonth,
   )
   const pendingTxs = displayTxs.filter((t) => !t.payable_id && !t.receivable_id && !isTransfer(t))
   const conciliatedTxs = displayTxs.filter((t) => t.payable_id || t.receivable_id || isTransfer(t))
 
-  const sysTotal = accounts.reduce((acc, a) => acc + a.current_balance, 0)
+  // Blindagem de render: amount/current_balance nulos ou não numéricos não
+  // podem derrubar a tela (NaN soma e vira "NaN"/crash em brl()).
+  const sysTotal = accounts.reduce((acc, a) => acc + (Number(a.current_balance) || 0), 0)
   const ofxNet = displayTxs.reduce(
-    (acc, t) => acc + (t.type === 'Entrada' ? t.amount : -t.amount),
+    (acc, t) => acc + (t.type === 'Entrada' ? Number(t.amount) || 0 : -(Number(t.amount) || 0)),
     0,
   )
   const simulatedInitial = sysTotal - ofxNet
@@ -449,6 +473,14 @@ export default function ConciliacaoBancaria() {
         </p>
       )}
 
+      {/* Seletor de mês com setas ‹ › — vale para TODAS as abas da conciliação. */}
+      <div className="flex items-center gap-3 shrink-0">
+        <MonthNavigator value={selectedMonth} onChange={setSelectedMonth} />
+        <span className="text-xs text-muted-foreground">
+          Exibindo apenas os lançamentos de {formatMonthLabel(selectedMonth)}
+        </span>
+      </div>
+
       <Tabs defaultValue="pendentes" className="flex flex-col flex-1 overflow-hidden">
         <TabsList className="w-full justify-start rounded-none border-b bg-transparent px-4 py-6">
           <TabsTrigger
@@ -489,9 +521,7 @@ export default function ConciliacaoBancaria() {
                     className={`w-full text-left p-3 rounded-md cursor-pointer border transition-colors ${selectedTx?.id === tx.id ? 'border-blue-500 bg-blue-50' : 'border-transparent hover:bg-slate-100'}`}
                   >
                     <div className="flex justify-between items-start mb-1">
-                      <span className="text-xs text-muted-foreground">
-                        {new Date(tx.date).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}
-                      </span>
+                      <span className="text-xs text-muted-foreground">{safeDay(tx.date)}</span>
                       <span
                         className={`text-sm font-bold ${tx.type === 'Entrada' ? 'text-emerald-600' : 'text-rose-600'}`}
                       >
@@ -524,9 +554,7 @@ export default function ConciliacaoBancaria() {
                   <div className="border border-blue-200 bg-blue-50 p-4 rounded-lg flex justify-between items-center">
                     <div>
                       <h3 className="font-bold text-blue-900">{selectedTx.description}</h3>
-                      <p className="text-sm text-blue-700">
-                        {new Date(selectedTx.date).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}
-                      </p>
+                      <p className="text-sm text-blue-700">{safeDay(selectedTx.date)}</p>
                     </div>
                     <div
                       className={`text-2xl font-bold ${selectedTx.type === 'Entrada' ? 'text-emerald-600' : 'text-rose-600'}`}
@@ -715,9 +743,7 @@ export default function ConciliacaoBancaria() {
               <TableBody>
                 {conciliatedTxs.map((tx) => (
                   <TableRow key={tx.id}>
-                    <TableCell>
-                      {new Date(tx.date).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}
-                    </TableCell>
+                    <TableCell>{safeDay(tx.date)}</TableCell>
                     <TableCell>
                       <p className="font-medium">{tx.description}</p>
                       <p className="text-xs text-muted-foreground">
