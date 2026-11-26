@@ -4,6 +4,7 @@ import { AuthProvider } from '@/hooks/use-auth'
 import { Toaster as Sonner } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import Layout from './components/Layout'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import Index from './pages/Index'
 import ContasPagar from './pages/financeiro/ContasPagar'
 import ContasReceber from './pages/financeiro/ContasReceber'
@@ -47,33 +48,222 @@ const App = () => (
         <Sonner />
         <Routes>
           <Route element={<Layout />}>
-            <Route path="/" element={<Index />} />
-            <Route path="/financeiro/pagar" element={<ContasPagar />} />
-            <Route path="/financeiro/receber" element={<ContasReceber />} />
-            <Route path="/financeiro/fluxo" element={<FluxoCaixa />} />
-            <Route path="/financeiro/dre" element={<DRE />} />
-            <Route path="/financeiro/contas" element={<ContasFinanceiras />} />
-            <Route path="/financeiro/conciliacao" element={<ConciliacaoBancaria />} />
-            <Route path="/financeiro/extrato" element={<ExtratoMovimentacoes />} />
-            <Route path="/financeiro/comissoes" element={<Comissoes />} />
-            <Route path="/financeiro/categorias" element={<CategoriasFinanceiras />} />
-            <Route path="/notas/nfe" element={<EmitirNFe />} />
-            <Route path="/notas/nfse" element={<EmitirNFSe />} />
-            <Route path="/notas/historico" element={<HistoricoNotas />} />
-            <Route path="/notas/configuracoes" element={<ConfiguracoesFiscais />} />
-            <Route path="/configuracoes/minha-empresa" element={<MinhaEmpresa />} />
-            <Route path="/cadastros/clientes" element={<Clientes />} />
-            <Route path="/cadastros/fornecedores" element={<Fornecedores />} />
-            <Route path="/cadastros/produtos" element={<Produtos />} />
-            <Route path="/estoque" element={<Estoque />} />
-            <Route path="/pdv" element={<PDV />} />
-            <Route path="/pdv/movimentacao" element={<Movimentacao />} />
-            <Route path="/pdv/vendedores" element={<Vendedores />} />
-            <Route path="/pdv/vendas-vendedor" element={<VendasVendedor />} />
-            <Route path="/pdv/notas-fiscais" element={<NotasFiscaisPDV />} />
-            <Route path="/relatorios/curva-abc" element={<CurvaABC />} />
-            <Route path="/compras/importar-xml" element={<ImportarXML />} />
-            <Route path="/servicos/vendas" element={<VendasServicos />} />
+            <Route
+              path="/"
+              element={
+                <ErrorBoundary>
+                  <Index />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/financeiro/pagar"
+              element={
+                <ErrorBoundary>
+                  <ContasPagar />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/financeiro/receber"
+              element={
+                <ErrorBoundary>
+                  <ContasReceber />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/financeiro/fluxo"
+              element={
+                <ErrorBoundary>
+                  <FluxoCaixa />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/financeiro/dre"
+              element={
+                <ErrorBoundary>
+                  <DRE />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/financeiro/contas"
+              element={
+                <ErrorBoundary>
+                  <ContasFinanceiras />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/financeiro/conciliacao"
+              element={
+                <ErrorBoundary>
+                  <ConciliacaoBancaria />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/financeiro/extrato"
+              element={
+                <ErrorBoundary>
+                  <ExtratoMovimentacoes />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/financeiro/comissoes"
+              element={
+                <ErrorBoundary>
+                  <Comissoes />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/financeiro/categorias"
+              element={
+                <ErrorBoundary>
+                  <CategoriasFinanceiras />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/notas/nfe"
+              element={
+                <ErrorBoundary>
+                  <EmitirNFe />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/notas/nfse"
+              element={
+                <ErrorBoundary>
+                  <EmitirNFSe />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/notas/historico"
+              element={
+                <ErrorBoundary>
+                  <HistoricoNotas />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/notas/configuracoes"
+              element={
+                <ErrorBoundary>
+                  <ConfiguracoesFiscais />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/configuracoes/minha-empresa"
+              element={
+                <ErrorBoundary>
+                  <MinhaEmpresa />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/cadastros/clientes"
+              element={
+                <ErrorBoundary>
+                  <Clientes />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/cadastros/fornecedores"
+              element={
+                <ErrorBoundary>
+                  <Fornecedores />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/cadastros/produtos"
+              element={
+                <ErrorBoundary>
+                  <Produtos />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/estoque"
+              element={
+                <ErrorBoundary>
+                  <Estoque />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/pdv"
+              element={
+                <ErrorBoundary>
+                  <PDV />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/pdv/movimentacao"
+              element={
+                <ErrorBoundary>
+                  <Movimentacao />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/pdv/vendedores"
+              element={
+                <ErrorBoundary>
+                  <Vendedores />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/pdv/vendas-vendedor"
+              element={
+                <ErrorBoundary>
+                  <VendasVendedor />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/pdv/notas-fiscais"
+              element={
+                <ErrorBoundary>
+                  <NotasFiscaisPDV />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/relatorios/curva-abc"
+              element={
+                <ErrorBoundary>
+                  <CurvaABC />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/compras/importar-xml"
+              element={
+                <ErrorBoundary>
+                  <ImportarXML />
+                </ErrorBoundary>
+              }
+            />
+            <Route
+              path="/servicos/vendas"
+              element={
+                <ErrorBoundary>
+                  <VendasServicos />
+                </ErrorBoundary>
+              }
+            />
             <Route path="/servicos/orcamentos" element={<OrcamentosPage />} />
             <Route path="/servicos/contratos" element={<ContratosPage />} />
             <Route path="/servicos/ordens-de-servico" element={<OrdensServicoPage />} />

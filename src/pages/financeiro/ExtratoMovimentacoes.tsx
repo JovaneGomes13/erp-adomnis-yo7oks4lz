@@ -9,6 +9,7 @@ import {
   endOfYear,
   subDays,
 } from 'date-fns'
+import { isoToBR } from '@/lib/format'
 import { Search, ArrowUpRight, ArrowDownRight, Filter, CalendarDays } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -42,6 +43,18 @@ const signedAmount = (t: any) => {
 
 /** Dia (yyyy-MM-dd) de um campo date do PocketBase. */
 const dayOf = (value: any) => String(value ?? '').slice(0, 10)
+
+/**
+ * Aceita digitação PARCIAL no input de data ("2026", "2026-1", "2026-11-0…")
+ * sem quebrar a tela: devolve "" enquanto o valor não é uma data completa e
+ * a tela continua com o último período válido (não filtra por data inválida).
+ */
+function safePartialDate(value: string): string {
+  if (!value) return ''
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return ''
+  const d = new Date(`${value}T00:00:00`)
+  return Number.isNaN(d.getTime()) ? '' : value
+}
 
 export default function ExtratoMovimentacoes() {
   const [periodType, setPeriodType] = useState('este_mes')
@@ -84,8 +97,13 @@ export default function ExtratoMovimentacoes() {
           start: format(subDays(today, 30), 'yyyy-MM-dd 00:00:00'),
           end: format(today, 'yyyy-MM-dd 23:59:59'),
         }
-      case 'personalizado':
-        return { start: `${customStart} 00:00:00`, end: `${customEnd} 23:59:59` }
+      case 'personalizado': {
+        // Digitação parcial: mantém o último intervalo válido (não filtra com
+        // datas vazias — um intervalo vazio esvaziaria o extrato na tela).
+        const s = safePartialDate(customStart) || '0000-01-01'
+        const e = safePartialDate(customEnd) || '9999-12-31'
+        return { start: `${s} 00:00:00`, end: `${e} 23:59:59` }
+      }
       default:
         return {
           start: format(startOfMonth(today), 'yyyy-MM-dd 00:00:00'),
