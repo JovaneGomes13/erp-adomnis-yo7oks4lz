@@ -269,7 +269,7 @@ export default function ExtratoMovimentacoes() {
 
   return (
     <div className="space-y-2 animate-fade-in-up">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-1">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[#024756]">
             Extrato de movimentações
@@ -406,7 +406,7 @@ export default function ExtratoMovimentacoes() {
         </Card>
       </div>
 
-      <div className="bg-white border rounded-lg shadow-sm overflow-hidden [&_th]:py-1.5 [&_td]:py-1.5">
+      <div className="bg-white border rounded-lg shadow-sm overflow-hidden [&_th]:py-1 [&_th]:text-xs [&_td]:py-1 [&_td]:text-xs">
         <Table>
           <TableHeader className="bg-muted/30">
             <TableRow>
@@ -464,8 +464,10 @@ export default function ExtratoMovimentacoes() {
                         )}
                       </div>
                       <div className="leading-tight">
-                        <p className="font-medium text-sm text-foreground">{item.description}</p>
-                        <p className="text-[11px] text-muted-foreground">
+                        <p className="font-medium text-[13px] text-foreground">
+                          {item.description}
+                        </p>
+                        <p className="text-[10px] text-muted-foreground leading-tight">
                           {accountName} • {linkedLabel}
                         </p>
                       </div>

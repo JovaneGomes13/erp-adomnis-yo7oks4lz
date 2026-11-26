@@ -39,6 +39,43 @@ export interface DailyBalanceRow {
   bankTxs: any[]
   /** true quando há título/transferência vinculado em todas as movimentações */
   allConciliated: boolean
+  /** Movimentações SÓ NO SISTEMA naquele dia (sem ofx_id — baixas de títulos, transferências manuais) */
+  systemOnlyTxs: any[]
+  /** Lançamentos OFX daquele dia sem correspondência só-sistema no MESMO dia/valor (lado banco excedente) */
+  ofxOnlyTxs: any[]
+  /** systemOnlyTxs − ofxOnlyTxs (líquido com sinal) — explica a variação da diferença do dia */
+  dayDiffDelta: number
+}
+
+/**
+ * Classifica as movimentações do dia para a decomposição da diferença:
+ * "só no sistema" = sem ofx_id (baixas de títulos, transferências manuais);
+ * "também no extrato OFX" = com ofx_id (a correspondência banco↔sistema fecha).
+ * O delta (só-sistema − excedente OFX) é exatamente a variação da diferença
+ * acumulada entre este dia e o anterior — o que explica cada centavo.
+ */
+function classifyDayTxs(txs: any[]) {
+  const systemOnlyTxs = txs.filter((t) => !t?.ofx_id)
+  const ofxOnlyTxs: any[] = []
+  const ofxPool = txs.filter((t) => !!t?.ofx_id)
+  const used = new Set<string>()
+
+  for (const t of systemOnlyTxs) {
+    const amount = Number(t?.amount) || 0
+    const match = ofxPool.find((o) => !used.has(o.id) && Number(o?.amount) === amount)
+    if (match) {
+      used.add(match.id)
+      ofxOnlyTxs.push(match)
+    }
+  }
+  return {
+    systemOnlyTxs,
+    ofxOnlyTxs: ofxPool.filter((o) => !used.has(o.id)),
+    dayDiffDelta: round2(
+      systemOnlyTxs.reduce((acc, t) => acc - signedAmount(t), 0) +
+        ofxPool.filter((o) => !used.has(o.id)).reduce((acc, t) => acc + signedAmount(t), 0),
+    ),
+  }
 }
 
 const WEEKDAYS_PT = [

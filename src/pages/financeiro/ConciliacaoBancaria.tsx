@@ -55,6 +55,7 @@ import {
   impliedOpeningBalance,
   impliedBankOpeningBalance,
   postMonthSystemOnlyNet,
+  postMonthNet,
   summarizeDaily,
 } from '@/services/daily-balances'
 import { ComparacaoSaldos } from '@/components/financeiro/ComparacaoSaldos'
