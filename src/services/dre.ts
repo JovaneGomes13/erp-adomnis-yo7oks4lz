@@ -6,9 +6,20 @@
  * Títulos Cancelado/Perda ficam fora. Títulos sem categoria (ou com
  * categoria apagada) entram em "Sem categoria" — nunca somem da DRE.
  *
- * Ajustes de conciliação (coleção conciliation_adjustments) entram SOMADOS
- * por categoria: desconto/juros/multa/tarifa conciliados aparecem na DRE
- * pela competência da data do ajuste (data do banco na conciliação).
+ * Ajustes de conciliação (coleção conciliation_adjustments, migração 0047)
+ * entram somados por categoria:
+ *  - ajuste de recebimento (receivable_id) → altera a RECEITA;
+ *  - ajuste de pagamento (payable_id) → altera a DESPESA;
+ *  - favor_empresa a favor da empresa: desconto obtido/ganho → aumenta
+ *    receita (ou reduz despesa); favor_cliente → desconto concedido/juros →
+ *    reduz receita (ou aumenta despesa).
+ *  A competência do ajuste é a data dele (data do banco na conciliação).
+ *
+ * Custos × despesas: o título antigo tinha campo texto "category" (hoje vazio);
+ * a categoria real é a RELAÇÃO category_id → resolve na árvore de
+ * financial_categories (migração 0046): qualquer descendente de "2.02 Custos
+ * e Produtos" (ou com "custo"/"mercadoria"/"matéria prima" no caminho do
+ * nome) é CUSTO; o resto é DESPESA.
  */
 
 export interface DreTotals {
@@ -22,6 +33,7 @@ export interface DreTotals {
 export interface ReceivableLike {
   amount: number
   status: string
+  category_id?: string
   competence_date?: string
   due_date: string
 }
@@ -29,7 +41,9 @@ export interface ReceivableLike {
 export interface PayableLike {
   amount: number
   status: string
+  /** legado: campo texto antigo (hoje vazio); a categoria real vem de category_id */
   category?: string
+  category_id?: string
   competence_date?: string
   due_date: string
 }
@@ -38,6 +52,9 @@ export interface AdjustmentLike {
   amount: number
   direction: 'favor_empresa' | 'favor_cliente'
   date: string
+  category_id?: string
+  payable_id?: string | null
+  receivable_id?: string | null
 }
 
 export interface CategoryRecordLike {
@@ -57,25 +74,58 @@ export interface CategoryLine {
 
 /** "2026-01-20 10:00:00.000Z" → "2026-01" */
 function titlePeriod(t: { competence_date?: string; due_date: string }): string {
-  return (t.competence_date || t.due_date).slice(0, 7)
+  return (t.competence_date || t.due_date || '').slice(0, 7)
 }
 
-/** Custos de mercadoria/matéria-prima (contas de compra do ERP). */
-function isCostPayable(p: PayableLike): boolean {
-  return p.category === 'Mercadorias para Revenda' || p.category === 'Matéria Prima'
+/**
+ * Caminho de nomes da categoria (categoria + ancestrais), para classificar
+ * custo × despesa pela estrutura real do plano de contas (ex.: "2.02 Custos
+ * e Produtos" → "2.02.01 Custo da Mercadoria Vendida").
+ */
+function categoryPath(id: string | undefined, categories: CategoryRecordLike[]): string {
+  let path = ''
+  let cur = categories.find((c) => c.id === id)
+  let guard = 0
+  while (cur && guard < 10) {
+    path = `${cur.name} ${path}`
+    cur = cur.parent_id ? categories.find((c) => c.id === cur!.parent_id) : undefined
+    guard++
+  }
+  return path.toLowerCase()
 }
 
-function sumAdjustmentsInPeriod(adjustments: AdjustmentLike[], period: string): number {
-  return adjustments.reduce((acc, a) => {
-    if (!a.date || !String(a.date).startsWith(period)) return acc
-    // favor_empresa aumenta o resultado; favor_cliente reduz (desconto concedido)
-    return acc + (a.direction === 'favor_empresa' ? 1 : -1) * (Number(a.amount) || 0)
-  }, 0)
+const COST_NAME_HINTS = ['custo', 'mercadoria', 'matéria prima', 'materia prima']
+
+/**
+ * Custos de mercadoria/matéria-prima. Resolve pela cadeia de categorias
+ * (category_id é relação; o campo texto legado "category" continua aceito).
+ */
+export function isCostPayable(p: PayableLike, categories: CategoryRecordLike[] = []): boolean {
+  const legacy = String(p.category ?? '').toLowerCase()
+  if (COST_NAME_HINTS.some((h) => legacy.includes(h))) return true
+  if (!p.category_id) return false
+  const path = categoryPath(p.category_id, categories)
+  return COST_NAME_HINTS.some((h) => path.includes(h))
+}
+
+/** Contribuição de um ajuste de recebimento na receita. */
+function receivableAdjustmentValue(a: AdjustmentLike): number {
+  return (a.direction === 'favor_empresa' ? 1 : -1) * (Number(a.amount) || 0)
+}
+
+/** Contribuição de um ajuste de pagamento na despesa (sinal invertido). */
+function payableAdjustmentValue(a: AdjustmentLike): number {
+  return (a.direction === 'favor_cliente' ? 1 : -1) * (Number(a.amount) || 0)
+}
+
+function adjustmentsInPeriod(adjustments: AdjustmentLike[], period: string): AdjustmentLike[] {
+  return adjustments.filter((a) => a.date && String(a.date).startsWith(period))
 }
 
 /**
  * Totais da DRE de um período: "2026-01" (mensal) ou "2026" (anual).
  * Regime de competência pela data do título (competence_date → due_date).
+ * Ajustes somados no grupo certo (recebimento → receita; pagamento → despesa).
  */
 export function getDrePeriod(
   receivables: ReceivableLike[],
@@ -83,32 +133,43 @@ export function getDrePeriod(
   year: number,
   month: number | null,
   adjustments: AdjustmentLike[] = [],
+  categories: CategoryRecordLike[] = [],
 ): DreTotals {
   const period = month === null ? String(year) : `${year}-${String(month).padStart(2, '0')}`
+  const periodAdjustments = adjustmentsInPeriod(adjustments, period)
+
   const receita =
     receivables
       .filter((t) => t.status !== 'Cancelado' && t.status !== 'Perda' && titlePeriod(t) === period)
       .reduce((a, t) => a + (Number(t.amount) || 0), 0) +
-    sumAdjustmentsInPeriod(adjustments, period)
-  const { custos, despesas } = (() => {
-    return payables.reduce(
-      (acc, p) => {
-        if (p.status === 'Cancelado' || titlePeriod(p) !== period) return acc
-        if (isCostPayable(p)) acc.custos += Number(p.amount) || 0
-        else acc.despesas += Number(p.amount) || 0
-        return acc
-      },
-      { custos: 0, despesas: 0 },
-    )
-  })()
+    periodAdjustments
+      .filter((a) => !a.payable_id)
+      .reduce((a, adj) => a + receivableAdjustmentValue(adj), 0)
+
+  // Ajustes de pagamento alteram a despesa (desconto obtido reduz; juros/multa aumentam).
+  const payableAdj = periodAdjustments
+    .filter((a) => !!a.payable_id)
+    .reduce((a, adj) => a + payableAdjustmentValue(adj), 0)
+
+  const { custos, despesas } = payables.reduce(
+    (acc, p) => {
+      if (p.status === 'Cancelado' || titlePeriod(p) !== period) return acc
+      if (isCostPayable(p, categories)) acc.custos += Number(p.amount) || 0
+      else acc.despesas += Number(p.amount) || 0
+      return acc
+    },
+    { custos: 0, despesas: 0 },
+  )
+
   const bruto = receita - custos
-  const liquido = bruto - despesas
-  return { receita, custos, despesas, bruto, liquido }
+  const liquido = bruto - (despesas + payableAdj)
+  return { receita, custos, despesas: despesas + payableAdj, bruto, liquido }
 }
 
 /**
  * Linhas por categoria de um período ("2026-01" mensal ou "2026" anual).
  * Cada linha traz o grupo contábil (receita/custo/despesa) e o total lançado.
+ * Ajustes de conciliação entram na linha da categoria do ajuste.
  */
 export function getDreCategoryLines(
   receivables: any[],
@@ -141,17 +202,17 @@ export function getDreCategoryLines(
     if (p.status === 'Cancelado') continue
     if (titlePeriod(p) !== period) continue
     const id = p.category_id || 'sem'
-    const group = isCostPayable(p) ? 'custo' : 'despesa'
+    const group = isCostPayable(p, categories) ? 'custo' : 'despesa'
     bump(id, nameOf(p.category_id) || 'Sem categoria', group, Number(p.amount) || 0)
   }
 
-  // Ajustes de conciliação entram na linha da categoria do ajuste, com sinal:
-  // favor_empresa reforça o resultado daquele grupo; favor_cliente reduz.
+  // Ajustes de conciliação entram na linha da categoria do ajuste:
+  // recebimento → receita; pagamento → despesa (sinal por direction).
   for (const a of adjustments) {
     if (!a.date || !String(a.date).startsWith(period)) continue
-    const value = (Number(a.amount) || 0) * (a.direction === 'favor_empresa' ? 1 : -1)
-    if (!value) continue
     const isPayable = !!a.payable_id
+    const value = isPayable ? payableAdjustmentValue(a) : receivableAdjustmentValue(a)
+    if (!value) continue
     const id = a.category_id || 'sem'
     const group: CategoryLine['group'] = isPayable ? 'despesa' : 'receita'
     bump(id, nameOf(a.category_id) || 'Sem categoria', group, value)
@@ -179,65 +240,56 @@ export function getDreGroupLines(
 
   const lines: CategoryLine[] = []
 
+  const bump = (group: CategoryLine['group'], id: string, name: string, amount: number) => {
+    const existing = lines.find((l) => l.group === group && l.id === id)
+    if (existing) existing.amount += amount
+    else lines.push({ id, name, group, amount })
+  }
+
   for (const r of receivables) {
     if (r.status === 'Cancelado' || r.status === 'Perda') continue
     if (titlePeriod(r) !== period) continue
-    const id = r.category_id || 'sem'
-    const existing = lines.find((l) => l.group === 'receita' && l.id === id)
-    if (existing) existing.amount += Number(r.amount) || 0
-    else
-      lines.push({
-        id,
-        name: nameOf(r.category_id) || 'Sem categoria',
-        group: 'receita',
-        amount: Number(r.amount) || 0,
-      })
+    bump(
+      'receita',
+      r.category_id || 'sem',
+      nameOf(r.category_id) || 'Sem categoria',
+      Number(r.amount) || 0,
+    )
   }
   for (const a of adjustments) {
     if (!a.date || !String(a.date).startsWith(period)) continue
-    const value = (Number(a.amount) || 0) * (a.direction === 'favor_empresa' ? 1 : -1)
+    if (a.payable_id) continue
+    const value = receivableAdjustmentValue(a)
     if (!value) continue
-    const id = a.category_id || 'sem'
-    const existing = lines.find((l) => l.group === 'receita' && l.id === id)
-    if (existing) existing.amount += value
-    else
-      lines.push({
-        id,
-        name: `${nameOf(a.category_id) || 'Sem categoria'} (ajuste de conciliação)`,
-        group: 'receita',
-        amount: value,
-      })
+    bump(
+      'receita',
+      a.category_id || 'sem',
+      `${nameOf(a.category_id) || 'Sem categoria'} (ajuste de conciliação)`,
+      value,
+    )
   }
   for (const p of payables) {
     if (p.status === 'Cancelado') continue
     if (titlePeriod(p) !== period) continue
-    const group: CategoryLine['group'] = isCostPayable(p) ? 'custo' : 'despesa'
-    const id = p.category_id || 'sem'
-    const existing = lines.find((l) => l.group === group && l.id === id)
-    if (existing) existing.amount += Number(p.amount) || 0
-    else
-      lines.push({
-        id,
-        name: nameOf(p.category_id) || 'Sem categoria',
-        group,
-        amount: Number(p.amount) || 0,
-      })
+    const group: CategoryLine['group'] = isCostPayable(p, categories) ? 'custo' : 'despesa'
+    bump(
+      group,
+      p.category_id || 'sem',
+      nameOf(p.category_id) || 'Sem categoria',
+      Number(p.amount) || 0,
+    )
   }
   for (const a of adjustments) {
     if (!a.date || !String(a.date).startsWith(period)) continue
     if (!a.payable_id) continue
-    const value = (Number(a.amount) || 0) * (a.direction === 'favor_empresa' ? 1 : -1)
+    const value = payableAdjustmentValue(a)
     if (!value) continue
-    const id = a.category_id || 'sem'
-    const existing = lines.find((l) => l.group === 'despesa' && l.id === id)
-    if (existing) existing.amount += value
-    else
-      lines.push({
-        id,
-        name: `${nameOf(a.category_id) || 'Sem categoria'} (ajuste de conciliação)`,
-        group: 'despesa',
-        amount: value,
-      })
+    bump(
+      'despesa',
+      a.category_id || 'sem',
+      `${nameOf(a.category_id) || 'Sem categoria'} (ajuste de conciliação)`,
+      value,
+    )
   }
   return lines
 }

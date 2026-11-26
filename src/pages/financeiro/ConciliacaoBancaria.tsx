@@ -12,6 +12,16 @@ import {
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
+import {
   Table,
   TableBody,
   TableCell,
@@ -249,24 +259,32 @@ export default function ConciliacaoBancaria() {
     }
   }
 
-  const handleUnlink = async () => {
-    if (!selectedTx) return
+  // Desfaz a conciliação: título volta a Pendente e a movimentação volta para a
+  // aba "Conciliações pendentes" (só limpa a relação — a movimentação OFX NUNCA
+  // é excluída daqui; exclusão de bt de baixa é papel do hook on_title_settlement).
+  const handleUnlink = async (tx?: any) => {
+    const t = tx ?? selectedTx
+    if (!t) return
+    if (isTransfer(t)) {
+      toast({
+        title: 'Transferência não pode ser desfeita aqui',
+        description: 'Exclua as duas movimentações espelhadas no Extrato de movimentações.',
+        variant: 'destructive',
+      })
+      return
+    }
     try {
-      if (selectedTx.payable_id) {
-        await pb
-          .collection('accounts_payable')
-          .update(selectedTx.payable_id, { status: 'Pendente' })
-        await pb.collection('bank_transactions').update(selectedTx.id, { payable_id: null })
+      if (t.payable_id) {
+        await pb.collection('accounts_payable').update(t.payable_id, { status: 'Pendente' })
+        await pb.collection('bank_transactions').update(t.id, { payable_id: null })
       }
-      if (selectedTx.receivable_id) {
-        await pb
-          .collection('accounts_receivable')
-          .update(selectedTx.receivable_id, { status: 'Pendente' })
-        await pb.collection('bank_transactions').update(selectedTx.id, { receivable_id: null })
+      if (t.receivable_id) {
+        await pb.collection('accounts_receivable').update(t.receivable_id, { status: 'Pendente' })
+        await pb.collection('bank_transactions').update(t.id, { receivable_id: null })
       }
       // O saldo é atualizado automaticamente pelo hook on_bank_transaction_balance
       // no backend — único ponto de verdade para current_balance.
-      toast({ title: 'Desvinculado com sucesso' })
+      toast({ title: 'Conciliação desfeita' })
       setSelectedTx(null)
       loadData()
     } catch (e: any) {
@@ -347,10 +365,12 @@ export default function ConciliacaoBancaria() {
     }
   }
 
+  const isTransfer = (t: any) => !!t.transfer_pair_id
+  const [unlinkOpen, setUnlinkOpen] = useState(false)
+  const [unlinkTx, setUnlinkTx] = useState<any>(null)
   const displayTxs = transactions.filter(
     (t) => selectedAccount === 'all' || t.bank_account_id === selectedAccount,
   )
-  const isTransfer = (t: any) => !!t.transfer_pair_id
   const pendingTxs = displayTxs.filter((t) => !t.payable_id && !t.receivable_id && !isTransfer(t))
   const conciliatedTxs = displayTxs.filter((t) => t.payable_id || t.receivable_id || isTransfer(t))
 
@@ -725,11 +745,11 @@ export default function ConciliacaoBancaria() {
                         variant="ghost"
                         size="sm"
                         onClick={() => {
-                          setSelectedTx(tx)
-                          handleUnlink()
+                          setUnlinkTx(tx)
+                          setUnlinkOpen(true)
                         }}
                         className="text-rose-600 hover:bg-rose-50"
-                        aria-label="Desvincular movimentação"
+                        aria-label={`Desfazer conciliação da movimentação ${tx.description}`}
                       >
                         <Unlink className="w-4 h-4" aria-hidden="true" />
                       </Button>
@@ -802,6 +822,35 @@ export default function ConciliacaoBancaria() {
         categories={categories}
         onDone={loadData}
       />
+
+      <AlertDialog open={unlinkOpen} onOpenChange={setUnlinkOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Desfazer conciliação?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2">
+                <p>
+                  A movimentação "{unlinkTx?.description}" ({unlinkTx ? brl(unlinkTx.amount) : ''})
+                  volta para "Conciliações pendentes" e o título vinculado volta para Pendente.
+                </p>
+                <p>Saldo da conta e DRE são reavaliados automaticamente.</p>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-rose-600 hover:bg-rose-700 text-white"
+              onClick={() => {
+                setUnlinkOpen(false)
+                handleUnlink(unlinkTx)
+              }}
+            >
+              Desfazer conciliação
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

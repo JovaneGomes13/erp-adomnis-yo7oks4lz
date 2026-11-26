@@ -56,6 +56,22 @@ function safePartialDate(value: string): string {
   return Number.isNaN(d.getTime()) ? '' : value
 }
 
+/**
+ * Data do PocketBase ("2026-01-05 12:00:00.000Z") → Date local do dia.
+ * Nunca lança: devolve null para valor vazio/inválido (exibição segura).
+ */
+function safeDay(value: any): Date | null {
+  const day = dayOf(value)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null
+  const d = new Date(`${day}T00:00:00`)
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+const fmtDay = (value: any) => {
+  const d = safeDay(value)
+  return d ? format(d, 'dd/MM/yyyy') : '—'
+}
+
 export default function ExtratoMovimentacoes() {
   const [periodType, setPeriodType] = useState('este_mes')
   const [customStart, setCustomStart] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'))
@@ -100,8 +116,10 @@ export default function ExtratoMovimentacoes() {
       case 'personalizado': {
         // Digitação parcial: mantém o último intervalo válido (não filtra com
         // datas vazias — um intervalo vazio esvaziaria o extrato na tela).
-        const s = safePartialDate(customStart) || '0000-01-01'
-        const e = safePartialDate(customEnd) || '9999-12-31'
+        // Sentinelas sempre VÁLIDAS para new Date() (0000-01-01 é Invalid Date
+        // e format() do date-fns lança "Invalid time value" → tela branca).
+        const s = safePartialDate(customStart) || '1900-01-01'
+        const e = safePartialDate(customEnd) || '2999-12-31'
         return { start: `${s} 00:00:00`, end: `${e} 23:59:59` }
       }
       default:
@@ -373,9 +391,7 @@ export default function ExtratoMovimentacoes() {
           <TableBody>
             <TableRow className="bg-muted/10">
               <TableCell />
-              <TableCell className="text-sm text-muted-foreground">
-                {format(new Date(startDay + 'T00:00:00'), 'dd/MM/yyyy')}
-              </TableCell>
+              <TableCell className="text-sm text-muted-foreground">{fmtDay(startDay)}</TableCell>
               <TableCell className="text-sm italic text-muted-foreground" colSpan={3}>
                 Saldo anterior ao período
               </TableCell>
@@ -397,9 +413,7 @@ export default function ExtratoMovimentacoes() {
                   <TableCell>
                     <Input type="checkbox" className="w-4 h-4 shadow-none" />
                   </TableCell>
-                  <TableCell className="text-sm">
-                    {format(new Date(dayOf(item.date) + 'T00:00:00'), 'dd/MM/yyyy')}
-                  </TableCell>
+                  <TableCell className="text-sm">{fmtDay(item.date)}</TableCell>
                   <TableCell>
                     <div className="flex items-start gap-3">
                       <div
