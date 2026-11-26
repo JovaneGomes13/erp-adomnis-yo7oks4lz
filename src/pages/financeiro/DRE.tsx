@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, Fragment } from 'react'
 import { FileBarChart, Filter, Download, FileText, LayoutList, ListTree } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -95,16 +95,16 @@ export default function DRE() {
   const y = Number(year)
   const m = Number(month)
   const current = useMemo(
-    () => getDrePeriod(receivables, payables, y, m, adjustments),
-    [receivables, payables, y, m, adjustments],
+    () => getDrePeriod(receivables, payables, y, m, adjustments, categories),
+    [receivables, payables, y, m, adjustments, categories],
   )
   const annual = useMemo(
-    () => getDrePeriod(receivables, payables, y, null, adjustments),
-    [receivables, payables, y, adjustments],
+    () => getDrePeriod(receivables, payables, y, null, adjustments, categories),
+    [receivables, payables, y, adjustments, categories],
   )
   const prev = useMemo(
-    () => getDrePeriod(receivables, payables, y - 1, m, adjustments),
-    [receivables, payables, y, m, adjustments],
+    () => getDrePeriod(receivables, payables, y - 1, m, adjustments, categories),
+    [receivables, payables, y, m, adjustments, categories],
   )
 
   const catLines = useMemo(() => {
@@ -367,7 +367,7 @@ export default function DRE() {
                   if (rows.length === 0) return null
                   const total = rows.reduce((a, l) => a + l.amount, 0)
                   return (
-                    <>
+                    <Fragment key={g}>
                       {rows.map((l) => (
                         <TableRow key={`${g}:${l.id}`}>
                           <TableCell className="font-medium">{l.name}</TableCell>
@@ -393,7 +393,7 @@ export default function DRE() {
                           {fmt(total)}
                         </TableCell>
                       </TableRow>
-                    </>
+                    </Fragment>
                   )
                 })}
               </TableBody>
