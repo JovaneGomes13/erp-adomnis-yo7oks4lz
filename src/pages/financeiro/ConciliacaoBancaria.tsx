@@ -54,6 +54,7 @@ import {
   buildDailyBalances,
   impliedOpeningBalance,
   impliedBankOpeningBalance,
+  postMonthSystemOnlyNet,
   summarizeDaily,
 } from '@/services/daily-balances'
 import { ComparacaoSaldos } from '@/components/financeiro/ComparacaoSaldos'
@@ -409,13 +410,17 @@ export default function ConciliacaoBancaria() {
     bankOpeningBalance: impliedBankOpeningBalance(accountTxs, balances),
   })
   const dailySummary = summarizeDaily(dailyRows)
+  // Origem da diferença do mês: movimentações pós-mês lançadas só no sistema
+  // (sem ofx_id). Só tem efeito quando a conta está selecionada — com "Todas
+  // as contas" o comparativo banco↔sistema não fecha por construção.
+  const postMonthOrigin = postMonthSystemOnlyNet(accountTxs, selectedMonth)
 
   return (
-    <div className="flex flex-col h-[calc(100dvh-100px)] space-y-4">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 shrink-0">
+    <div className="flex flex-col h-[calc(100dvh-100px)] space-y-2">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 shrink-0">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Conciliação Bancária</h1>
-          <p className="text-muted-foreground">
+          <h1 className="text-xl font-bold tracking-tight text-[#024756]">Conciliação Bancária</h1>
+          <p className="text-xs text-muted-foreground">
             Vincule os lançamentos OFX com os registros do sistema.
           </p>
         </div>
@@ -486,7 +491,7 @@ export default function ConciliacaoBancaria() {
       </div>
 
       <Tabs defaultValue="pendentes" className="flex flex-col flex-1 overflow-hidden">
-        <TabsList className="w-full justify-start rounded-none border-b bg-transparent px-4 py-6">
+        <TabsList className="w-full justify-start rounded-none border-b bg-transparent px-4 py-2 h-auto">
           <TabsTrigger
             value="pendentes"
             className="data-[state=active]:bg-[#024756] data-[state=active]:text-white"
@@ -507,9 +512,9 @@ export default function ConciliacaoBancaria() {
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="pendentes" className="flex-1 flex gap-4 overflow-hidden mt-0 p-4 pt-2">
+        <TabsContent value="pendentes" className="flex-1 flex gap-3 overflow-hidden mt-0 p-4 pt-3">
           <Card className="w-1/3 flex flex-col border-[#e6e6e6]">
-            <div className="p-3 border-b bg-slate-50 font-semibold text-sm">
+            <div className="p-2 border-b bg-slate-50 font-semibold text-sm">
               Transações Importadas (OFX)
             </div>
             <ScrollArea className="flex-1">
@@ -544,10 +549,10 @@ export default function ConciliacaoBancaria() {
             </ScrollArea>
           </Card>
           <Card className="w-2/3 flex flex-col border-[#e6e6e6]">
-            <div className="p-3 border-b bg-slate-50 font-semibold text-sm">
+            <div className="p-2 border-b bg-slate-50 font-semibold text-sm">
               Área de Conciliação
             </div>
-            <div className="flex-1 overflow-y-auto p-6 bg-[#fdfdfd]">
+            <div className="flex-1 overflow-y-auto p-4 bg-[#fdfdfd]">
               {!selectedTx ? (
                 <div className="h-full flex flex-col items-center justify-center text-muted-foreground">
                   <LinkIcon className="w-12 h-12 mb-4 opacity-20" aria-hidden="true" />
@@ -732,7 +737,7 @@ export default function ConciliacaoBancaria() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="movimentacoes" className="flex-1 p-4 mt-0 overflow-y-auto">
+        <TabsContent value="movimentacoes" className="flex-1 p-4 pt-3 mt-0 overflow-y-auto">
           <Card>
             <Table>
               <TableHeader>
@@ -798,8 +803,13 @@ export default function ConciliacaoBancaria() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="saldos" className="flex-1 p-4 mt-0 overflow-y-auto">
-          <ComparacaoSaldos rows={dailyRows} summary={dailySummary} />
+        <TabsContent value="saldos" className="flex-1 p-4 pt-0 mt-0 overflow-y-auto">
+          <ComparacaoSaldos
+            rows={dailyRows}
+            summary={dailySummary}
+            postMonthOrigin={postMonthOrigin}
+            singleAccount={selectedAccount !== 'all'}
+          />
         </TabsContent>
       </Tabs>
 

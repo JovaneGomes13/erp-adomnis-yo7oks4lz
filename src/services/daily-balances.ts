@@ -3,13 +3,20 @@
  * (apenas as movimentações vindas do OFX, identificadas por ofx_id).
  *
  * Somente LEITURA — nenhum hook, saldo ou movimentação é alterado aqui.
+ *
+ * CORTE DE MÊS (fix da diferença fantasma): a série de cada lado é fechada no
+ * FIM DO MÊS selecionado — movimentações dos meses seguintes NÃO entram em
+ * nenhum dos lados. Antes, o lado "banco" carregava o current_balance de HOJE
+ * (que já reflete fev→nov) para trás, e o fechamento de janeiro mostrava o
+ * saldo de hoje (ex.: R$ 1.216,67) em vez do de 31/jan (R$ 1.484,24) — a
+ * diferença de R$ 267,57 era exatamente o líquido dos meses seguintes.
+ *
  * O saldo do sistema acumula TODAS as movimentações da conta até o dia
  * (coerente com o current_balance mantido pelo hook on_bank_transaction_balance);
  * o saldo do banco acumula somente o extrato importado, com abertura derivada
- * do saldo atual menos o líquido OFX. A diferença do dia mostra exatamente o
- * que o usuário precisa investigar (ex.: título baixado no sistema cujo
- * lançamento bancário está num mês ainda não importado/conciliado).
- * NUNCA força zero: a diferença real é o que se quer ver.
+ * do saldo atual menos o líquido OFX (movimentações sem ofx_id — baixas de
+ * títulos, transferências manuais — não existem no extrato e por isso criam
+ * diferença legítima, mostrada na tela). NUNCA força zero.
  */
 import type { ParsedOfxTransaction } from '@/lib/ofx-parser'
 
@@ -54,6 +61,11 @@ export function weekdayOf(dayKeyStr: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKeyStr)) return ''
   const [y, m, d] = dayKeyStr.split('-').map(Number)
   return WEEKDAYS_PT[new Date(y, m - 1, d).getDay()]
+}
+
+/** Arredondamento monetário a 2 casas — elimina ruído de float (ex. 0,10). */
+export function round2(v: number): number {
+  return Math.round((v + Number.EPSILON) * 100) / 100
 }
 
 /** Sinal da movimentação: Entrada soma, Saída subtrai; valor ausente = 0. */
@@ -103,9 +115,9 @@ export function buildDailyBalances({
 
   const closeRow = () => {
     if (!current) return
-    current.systemBalance = systemRunning
-    current.bankBalance = bankRunning
-    current.diff = current.systemBalance - current.bankBalance
+    current.systemBalance = round2(systemRunning)
+    current.bankBalance = round2(bankRunning)
+    current.diff = round2(current.systemBalance - current.bankBalance)
     current.allConciliated = current.systemTxs.every(
       (t) => t?.payable_id || t?.receivable_id || t?.transfer_pair_id,
     )
@@ -115,6 +127,12 @@ export function buildDailyBalances({
   for (const t of sorted) {
     const key = dayKey(t?.date)
     if (!key) continue // data inválida: fora da série (não derruba nada)
+
+    // CORTE DE MÊS: meses DEPOIS do selecionado não entram em NENHUM lado do
+    // acumulado — a abertura implícita já os descontou do current_balance.
+    // Antes eles somavam em systemRunning/bankRunning e o fechamento do mês
+    // herdava o saldo de hoje (a diferença fantasma de R$ 267,57 em jan/2026).
+    if (key.slice(0, 7) > month) continue
 
     if (key.slice(0, 7) === month) {
       if (!current || current.day !== key) {
@@ -140,6 +158,8 @@ export function buildDailyBalances({
     const delta = signedAmount(t)
     systemRunning += delta
     if (t?.ofx_id) bankRunning += delta
+    systemRunning = round2(systemRunning)
+    bankRunning = round2(bankRunning)
   }
   closeRow()
 
@@ -175,7 +195,7 @@ export function summarizeDaily(rows: DailyBalanceRow[]): DailyBalancesSummary {
 export function impliedOpeningBalance(allTransactions: any[], currentBalances: number[]): number {
   const totalBalance = currentBalances.reduce((acc, v) => acc + (Number(v) || 0), 0)
   const net = allTransactions.reduce((acc, t) => acc + signedAmount(t), 0)
-  return totalBalance - net
+  return round2(totalBalance - net)
 }
 
 /**
@@ -191,7 +211,32 @@ export function impliedBankOpeningBalance(
   const ofxNet = allTransactions
     .filter((t) => t?.ofx_id)
     .reduce((acc, t) => acc + signedAmount(t), 0)
-  return totalBalance - ofxNet
+  return round2(totalBalance - ofxNet)
+}
+
+/**
+ * Origem da diferença do mês: a soma — com sinal — das movimentações DATADAS
+ * DEPOIS do mês selecionado que não têm ofx_id (baixas de títulos, ajustes e
+ * transferências manuais lançadas só no sistema, sem correspondência no
+ * extrato importado). Com o corte de mês ativo, é exatamente o valor da
+ * diferença acumulada do último dia (sistema − banco = −soma). Somente leitura.
+ */
+export interface PostMonthOrigin {
+  /** Líquido (com sinal) das movimentações pós-mês que só existem no sistema */
+  net: number
+  /** Movimentações pós-mês sem ofx_id, em ordem de data (para o desmembramento) */
+  txs: any[]
+}
+
+export function postMonthSystemOnlyNet(transactions: any[], month: string): PostMonthOrigin {
+  const txs = transactions
+    .filter((t) => {
+      const key = dayKey(t?.date)
+      return !!key && key.slice(0, 7) > month && !t?.ofx_id
+    })
+    .sort((a, b) => dayKey(a?.date).localeCompare(dayKey(b?.date)))
+  const net = round2(txs.reduce((acc, t) => acc + signedAmount(t), 0))
+  return { net, txs }
 }
 
 export type { ParsedOfxTransaction }
