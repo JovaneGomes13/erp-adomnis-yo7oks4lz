@@ -54,6 +54,18 @@ export interface DailyBalanceRow {
   ofxOnlyTxs: any[]
   /** systemOnlyTxs − ofxOnlyTxs (líquido com sinal) — explica a variação da diferença do dia */
   dayDiffDelta: number
+  /** Rendimento/juros/lançamento do banco que o OFX NÃO traz como transação */
+  untrackedBankDelta: number
+  /** systemBalance + untrackedBankDelta − bankBalance (0 quando sem âncora) */
+  adjustedDiff: number
+}
+
+/** Âncora de saldo real: o saldo oficial de um extrato importado, com a data. */
+export interface BankBalanceAnchor {
+  /** Saldo oficial do extrato (LEDGERBAL/BALAMT), ex. 1831.54 */
+  balance: number
+  /** Data do saldo (DTASOF), "yyyy-MM-dd" */
+  date: string
 }
 
 /**
@@ -142,6 +154,14 @@ export interface BuildDailyBalancesOptions {
   openingBalance: number
   /** Saldo de abertura do BANCO (antes do 1º lançamento OFX conhecido) */
   bankOpeningBalance: number
+  /** Âncora(s) de saldo real da(s) conta(s) em foco, quando conhecidas */
+  balanceAnchors?: BankBalanceAnchor[]
+}
+
+/** Âncora de saldo real de UMA conta: saldo oficial de um extrato importado. */
+export interface AccountBalanceAnchor {
+  accountId: string
+  anchor: BankBalanceAnchor
 }
 
 /**
@@ -153,6 +173,7 @@ export function buildDailyBalances({
   month,
   openingBalance,
   bankOpeningBalance,
+  balanceAnchors = [],
 }: BuildDailyBalancesOptions): DailyBalanceRow[] {
   const validMonth = /^\d{4}-\d{2}$/.test(String(month))
   const rows: DailyBalanceRow[] = []
@@ -175,11 +196,42 @@ export function buildDailyBalances({
   let bankRunning = bankOpeningBalance
   let current: DailyBalanceRow | null = null
 
+  // Âncora de saldo real (LEDGERBAL): rendimento/juros creditados pelo banco
+  // que o OFX não traz como transação. A diferença do extrato nasce na DATA DA
+  // ÂNCORA (o saldo do extrato é oficial naquela data) — dias anteriores ficam
+  // com diff puro, deste dia em diante o diff mostra o ajuste com o motivo
+  // "rendimento/juros lançado só no banco".
+  const anchorByAccount = new Map(
+    balanceAnchors
+      .filter((a) => !!a?.anchor?.date)
+      .map((a) => [String(a.accountId), a.anchor] as const),
+  )
+  const firstAnchorDay =
+    [...anchorByAccount.values()]
+      .map((a) => String(a.date).slice(0, 10))
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort()[0] ?? ''
+  const untrackedDeltaFor = (dayKeyStr: string) =>
+    round2(
+      [...anchorByAccount.entries()].reduce((acc, [accountId, anchor]) => {
+        const bankTxs = sorted.filter(
+          (t) =>
+            t.bank_account_id === accountId &&
+            dayKey(t?.date) !== '' &&
+            dayKey(t?.date) <= dayKeyStr &&
+            isBankSide(t, ofxIds),
+        )
+        return acc + untrackedBankDeltaOf(anchor, bankTxs)
+      }, 0),
+    )
+
   const closeRow = () => {
     if (!current) return
     current.systemBalance = round2(systemRunning)
     current.bankBalance = round2(bankRunning)
     current.diff = round2(current.systemBalance - current.bankBalance)
+    current.untrackedBankDelta = current.day >= firstAnchorDay ? untrackedDeltaFor(current.day) : 0
+    current.adjustedDiff = round2(current.diff + current.untrackedBankDelta)
     current.allConciliated = current.systemTxs.every(
       (t) => t?.payable_id || t?.receivable_id || t?.transfer_pair_id,
     )
@@ -218,6 +270,8 @@ export function buildDailyBalances({
           systemOnlyTxs: [],
           ofxOnlyTxs: [],
           dayDiffDelta: 0,
+          untrackedBankDelta: 0,
+          adjustedDiff: 0,
         }
       }
       current.systemTxs.push(t)

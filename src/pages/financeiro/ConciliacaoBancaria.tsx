@@ -48,6 +48,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { parseOfx } from '@/lib/ofx-parser'
 import { brl } from '@/lib/format'
+import { round2 } from '@/services/daily-balances'
 import { cn } from '@/lib/utils'
 import { scoreCandidates, type SuggestionScore } from '@/services/conciliation'
 import {
@@ -259,6 +260,27 @@ export default function ConciliacaoBancaria() {
             ? 'Todas as transações deste arquivo já haviam sido importadas.'
             : `${imported} transações importadas${statement.transactions.length - newTxs.length > 0 ? `, ${statement.transactions.length - newTxs.length} já existentes` : ''}.`,
       })
+
+      // Âncora de saldo real: o OFX Nubank NÃO traz o rendimento/juros da conta
+      // como transação — o saldo oficial do extrato (LEDGERBAL) fica acima da
+      // soma das movimentações. Sem gravar essa âncora, a Comparação de Saldos
+      // derivava TODO dia histórico 0,10–0,22 abaixo do extrato em PDF.
+      // current_balance continua propriedade exclusiva do hook de saldo.
+      if (statement.ledgerBalance != null) {
+        try {
+          const acc = accounts.find((a) => a.id === selectedAccount)
+          const anchor = round2(Number(statement.ledgerBalance))
+          const known = round2(Number(acc?.bank_statement_final_balance) || 0)
+          if (acc && anchor > known) {
+            await pb.collection('bank_accounts').update(acc.id, {
+              bank_statement_final_balance: anchor,
+            })
+          }
+        } catch (e: any) {
+          console.warn('Não foi possível gravar a âncora de saldo do extrato:', e?.message)
+        }
+      }
+
       loadData()
     } catch (err: any) {
       console.error(err)

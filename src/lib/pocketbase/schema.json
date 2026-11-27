@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-27T22:37:14.490Z",
+  "generatedAt": "2026-11-27T23:25:20.980Z",
   "collections": [
     {
       "name": "users",
@@ -667,6 +667,12 @@
           "required": false,
           "system": false,
           "collectionRef": "companies"
+        },
+        {
+          "name": "bank_statement_final_balance",
+          "type": "number",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": []
