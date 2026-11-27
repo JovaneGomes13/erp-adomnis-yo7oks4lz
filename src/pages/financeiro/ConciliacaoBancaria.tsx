@@ -1,5 +1,14 @@
 import { useState, useEffect, useRef } from 'react'
-import { Upload, Link as LinkIcon, Unlink, Loader2 } from 'lucide-react'
+import {
+  Upload,
+  Link as LinkIcon,
+  Unlink,
+  Loader2,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  Search,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import {
@@ -42,6 +51,17 @@ import { brl } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { scoreCandidates, type SuggestionScore } from '@/services/conciliation'
 import {
+  PERIOD_PRESETS,
+  presetRange,
+  dayInRange,
+  shiftRangeMonth,
+  rangeLabel,
+  titleDateOf,
+  isAllTime,
+  type PeriodPreset,
+  type DateRange,
+} from '@/services/period-filter'
+import {
   ConciliateDifferenceDialog,
   type ConciliateDifferenceTarget,
 } from '@/components/financeiro/ConciliateDifferenceDialog'
@@ -79,6 +99,11 @@ export default function ConciliacaoBancaria() {
   const [selectedTx, setSelectedTx] = useState<any>(null)
   const [actionTab, setActionTab] = useState<'match' | 'new' | 'transfer'>('match')
   const [importing, setImporting] = useState(false)
+  // Filtro por período dos títulos candidatos (aba "Compatíveis"), estilo Conta
+  // Azul: atalhos + navegação ‹ › de mês. Default = Todo o período.
+  const [titlePreset, setTitlePreset] = useState<PeriodPreset>('todo_periodo')
+  const [titleRange, setTitleRange] = useState<DateRange>({ from: null, to: null })
+  const [titleSearch, setTitleSearch] = useState('')
   // Seletor de período POR MÊS: filtra TODAS as abas da conciliação (pendentes,
   // movimentações conciliadas e comparação de saldos) para o mês escolhido.
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthValue())
@@ -608,7 +633,14 @@ export default function ConciliacaoBancaria() {
                   <div className="border border-blue-200 bg-blue-50 p-4 rounded-lg flex justify-between items-center">
                     <div>
                       <h3 className="font-bold text-blue-900">{selectedTx.description}</h3>
-                      <p className="text-sm text-blue-700">{safeDay(selectedTx.date)}</p>
+                      {/* Data de lançamento no extrato (OFX) em destaque — é a
+                          data que o Conta Azul chama de "data de lançamento no
+                          extrato" e que rege o critério de data das sugestões. */}
+                      <p className="text-sm text-blue-700 flex items-center gap-1.5">
+                        <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                        Data de lançamento no extrato:{' '}
+                        <span className="font-bold text-blue-900">{safeDay(selectedTx.date)}</span>
+                      </p>
                     </div>
                     <div
                       className={`text-2xl font-bold ${selectedTx.type === 'Entrada' ? 'text-emerald-600' : 'text-rose-600'}`}
@@ -625,86 +657,214 @@ export default function ConciliacaoBancaria() {
                     <TabsContent value="match" className="mt-4 space-y-4">
                       {(() => {
                         const titles = selectedTx.type === 'Saída' ? payables : receivables
-                        const suggestions = scoreCandidates(titles, selectedTx)
-
-                        if (suggestions.length === 0)
-                          return (
-                            <p className="text-sm text-muted-foreground p-4 bg-slate-50 rounded border border-dashed text-center">
-                              Nenhum registro compatível encontrado. Use "Novo Lançamento" para
-                              criar um título com o valor exato do banco.
-                            </p>
-                          )
-
-                        return suggestions.map((s: SuggestionScore) => {
-                          const exact = s.reason === 'exata'
-                          const diffLabel =
-                            s.reason === 'exata'
-                              ? 'Valor exato'
-                              : `Diferença: ${brl(s.diff)} ${Number(s.title.amount) > Number(selectedTx.amount) ? '(título maior — desconto)' : '(título menor — acréscimo)'}`
-                          return (
-                            <div
-                              key={s.title.id}
-                              className={`border p-4 rounded-md flex justify-between items-center hover:border-blue-300 ${!exact ? 'border-amber-300 bg-amber-50/50' : ''}`}
-                            >
-                              <div>
-                                <div className="flex items-center gap-2">
-                                  <p className="font-medium text-sm">{s.title.description}</p>
-                                  {!exact && (
-                                    <Badge
-                                      variant="outline"
-                                      className="text-[10px] border-amber-400 text-amber-700 bg-amber-100"
-                                    >
-                                      valor diferente
-                                    </Badge>
-                                  )}
-                                </div>
-                                <p className="text-xs text-muted-foreground">
-                                  {s.title.expand?.supplier_id?.name ||
-                                    s.title.expand?.customer_id?.name ||
-                                    '-'}
-                                  {' · '}
-                                  {diffLabel}
-                                </p>
-                              </div>
-                              <div className="flex items-center gap-4">
-                                <span className="font-bold text-sm">{brl(s.title.amount)}</span>
-                                {exact ? (
-                                  <Button
-                                    size="sm"
-                                    className="bg-blue-600 hover:bg-blue-700 text-white"
-                                    onClick={() =>
-                                      handleConciliate(
-                                        s.title.id,
-                                        selectedTx.type === 'Saída' ? 'payable' : 'receivable',
-                                      )
-                                    }
-                                  >
-                                    Conciliar
-                                  </Button>
-                                ) : (
-                                  <Button
-                                    size="sm"
-                                    className="bg-amber-600 hover:bg-amber-700 text-white"
-                                    onClick={() =>
-                                      setAdjustTarget({
-                                        titleId: s.title.id,
-                                        type:
-                                          selectedTx.type === 'Saída' ? 'payable' : 'receivable',
-                                        titleDescription: s.title.description,
-                                        titleAmount: Number(s.title.amount),
-                                        partyName:
-                                          s.title.expand?.supplier_id?.name ||
-                                          s.title.expand?.customer_id?.name,
-                                      })
-                                    }
-                                  >
-                                    Conciliar com diferença
-                                  </Button>
-                                )}
-                              </div>
-                            </div>
-                          )
+                        // Filtro por data (estilo Conta Azul): período do
+                        // vencimento/recebimento + busca por texto.
+                        const dateFiltered = titles.filter((t) => {
+                          const day = titleDateOf(t)
+                          if (titleRange.from || titleRange.to) {
+                            if (!day || !dayInRange(day, titleRange)) return false
+                          }
+                          const q = titleSearch.trim().toLowerCase()
+                          if (!q) return true
+                          const party =
+                            t.expand?.supplier_id?.name || t.expand?.customer_id?.name || ''
+                          return `${t.description ?? ''} ${party}`.toLowerCase().includes(q)
                         })
+                        const suggestions = scoreCandidates(dateFiltered, selectedTx)
+
+                        return (
+                          <>
+                            {/* Seletor de período (estilo Conta Azul): atalhos +
+                                navegação ‹ › de mês + busca por texto. */}
+                            <div className="flex flex-wrap items-end gap-2 pb-1 border-b">
+                              <div className="space-y-1">
+                                <Label
+                                  htmlFor="title-period-preset"
+                                  className="text-xs text-muted-foreground"
+                                >
+                                  Período do vencimento
+                                </Label>
+                                <div className="flex items-center gap-1">
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="icon"
+                                    className="h-8 w-8"
+                                    aria-label="Mês anterior"
+                                    onClick={() => setTitleRange((r) => shiftRangeMonth(r, -1))}
+                                  >
+                                    <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+                                  </Button>
+                                  <Select
+                                    value={titlePreset}
+                                    onValueChange={(v: PeriodPreset) => {
+                                      setTitlePreset(v)
+                                      setTitleRange(presetRange(v))
+                                    }}
+                                  >
+                                    <SelectTrigger
+                                      id="title-period-preset"
+                                      className="h-8 w-[220px]"
+                                    >
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      {PERIOD_PRESETS.map((p) => (
+                                        <SelectItem key={p.value} value={p.value}>
+                                          {p.label}
+                                        </SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="icon"
+                                    className="h-8 w-8"
+                                    aria-label="Próximo mês"
+                                    onClick={() => setTitleRange((r) => shiftRangeMonth(r, 1))}
+                                  >
+                                    <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                                  </Button>
+                                </div>
+                              </div>
+                              <div className="space-y-1">
+                                <Label
+                                  htmlFor="title-period-search"
+                                  className="text-xs text-muted-foreground"
+                                >
+                                  Pesquisar no período selecionado
+                                </Label>
+                                <div className="relative">
+                                  <Search
+                                    className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+                                    aria-hidden="true"
+                                  />
+                                  <Input
+                                    id="title-period-search"
+                                    value={titleSearch}
+                                    onChange={(e) => setTitleSearch(e.target.value)}
+                                    placeholder="Cliente, descrição, categoria…"
+                                    className="h-8 w-[220px] pl-8"
+                                  />
+                                </div>
+                              </div>
+                              <span
+                                className="text-xs text-muted-foreground pb-1.5"
+                                aria-live="polite"
+                              >
+                                {isAllTime(titleRange)
+                                  ? 'Mostrando todos os títulos'
+                                  : `Período: ${rangeLabel(titleRange)}`}
+                              </span>
+                            </div>
+                            {suggestions.length === 0 && (
+                              <p className="text-sm text-muted-foreground p-4 bg-slate-50 rounded border border-dashed text-center">
+                                {dateFiltered.length < titles.length
+                                  ? 'Nenhum registro compatível no período/pesquisa informados. Ajuste o filtro ou use "Novo Lançamento" para criar um título com o valor exato do banco.'
+                                  : 'Nenhum registro compatível encontrado. Use "Novo Lançamento" para criar um título com o valor exato do banco.'}
+                              </p>
+                            )}
+                            {suggestions.map((s: SuggestionScore) => {
+                              const exact = s.reason === 'exata'
+                              const sameDate = s.dateMatch === 'mesma_data'
+                              const nearDate = s.dateMatch === 'proxima'
+                              const diffLabel =
+                                s.reason === 'exata'
+                                  ? 'Valor exato'
+                                  : `Diferença: ${brl(s.diff)} ${Number(s.title.amount) > Number(selectedTx.amount) ? '(título maior — desconto)' : '(título menor — acréscimo)'}`
+                              return (
+                                <div
+                                  key={s.title.id}
+                                  className={cn(
+                                    'border p-4 rounded-md flex justify-between items-center hover:border-blue-300',
+                                    sameDate
+                                      ? 'border-emerald-400 bg-emerald-50/70 ring-1 ring-emerald-200'
+                                      : nearDate
+                                        ? 'border-emerald-200 bg-emerald-50/30'
+                                        : !exact
+                                          ? 'border-amber-300 bg-amber-50/50'
+                                          : '',
+                                  )}
+                                >
+                                  <div>
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <p className="font-medium text-sm">{s.title.description}</p>
+                                      {sameDate && (
+                                        <Badge className="text-[10px] border-emerald-500 text-emerald-800 bg-emerald-100">
+                                          Mesma data
+                                        </Badge>
+                                      )}
+                                      {nearDate && (
+                                        <Badge
+                                          variant="outline"
+                                          className="text-[10px] border-emerald-300 text-emerald-700 bg-emerald-50"
+                                        >
+                                          Data próxima ({s.dateDiffDays}d)
+                                        </Badge>
+                                      )}
+                                      {!exact && (
+                                        <Badge
+                                          variant="outline"
+                                          className="text-[10px] border-amber-400 text-amber-700 bg-amber-100"
+                                        >
+                                          valor diferente
+                                        </Badge>
+                                      )}
+                                    </div>
+                                    <p className="text-xs text-muted-foreground">
+                                      {s.title.expand?.supplier_id?.name ||
+                                        s.title.expand?.customer_id?.name ||
+                                        '-'}
+                                      {' · '}
+                                      Venc./Receb.: {safeDay(titleDateOf(s.title))}
+                                      {' · '}
+                                      {diffLabel}
+                                    </p>
+                                  </div>
+                                  <div className="flex items-center gap-4">
+                                    <span className="font-bold text-sm">{brl(s.title.amount)}</span>
+                                    {exact ? (
+                                      <Button
+                                        size="sm"
+                                        className="bg-blue-600 hover:bg-blue-700 text-white"
+                                        onClick={() =>
+                                          handleConciliate(
+                                            s.title.id,
+                                            selectedTx.type === 'Saída' ? 'payable' : 'receivable',
+                                          )
+                                        }
+                                      >
+                                        Conciliar
+                                      </Button>
+                                    ) : (
+                                      <Button
+                                        size="sm"
+                                        className="bg-amber-600 hover:bg-amber-700 text-white"
+                                        onClick={() =>
+                                          setAdjustTarget({
+                                            titleId: s.title.id,
+                                            type:
+                                              selectedTx.type === 'Saída'
+                                                ? 'payable'
+                                                : 'receivable',
+                                            titleDescription: s.title.description,
+                                            titleAmount: Number(s.title.amount),
+                                            partyName:
+                                              s.title.expand?.supplier_id?.name ||
+                                              s.title.expand?.customer_id?.name,
+                                          })
+                                        }
+                                      >
+                                        Conciliar com diferença
+                                      </Button>
+                                    )}
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </>
+                        )
                       })()}
                     </TabsContent>
                     <TabsContent value="new" className="mt-4">

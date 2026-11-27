@@ -15,6 +15,7 @@
  */
 import pb from '@/lib/pocketbase/client'
 import { withCompany } from '@/lib/company'
+import { titleDateOf } from '@/services/period-filter'
 
 export interface SuggestionScore {
   title: any
@@ -24,6 +25,15 @@ export interface SuggestionScore {
   reason: 'exata' | 'nome' | 'valor'
   /** true quando o título foi sugerido principalmente pelo nome */
   nameMatch: boolean
+  /**
+   * Critério de DATA (aditivo aos de valor/nome):
+   * - 'mesma_data' → data do título = data de lançamento da movimentação (sugestão FORTE)
+   * - 'proxima'     → mesmo mês ou até 7 dias de diferença (sugestão fraca)
+   * - 'nenhuma'     → sem semelhança de data
+   */
+  dateMatch: 'mesma_data' | 'proxima' | 'nenhuma'
+  /** Dias de diferença entre a data do título e a data da movimentação (absoluto) */
+  dateDiffDays: number | null
 }
 
 const MAX_VALUE_DIFF_RATIO = 0.3 // tolerância: até 30% de diferença
@@ -72,19 +82,58 @@ export function candidatePersonName(description: string): string {
     .join(' ')
 }
 
+/** "2026-10-19 12:00:00.000Z" → "2026-10-19"; nunca lança. */
+function dayKey(value: any): string {
+  const day = String(value ?? '').slice(0, 10)
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : ''
+}
+
+/** Nº de dias entre duas datas "yyyy-MM-dd" (null quando alguma é inválida). */
+function daysBetween(a: string, b: string): number | null {
+  if (!a || !b) return null
+  const [ay, am, ad] = a.split('-').map(Number)
+  const [by, bm, bd] = b.split('-').map(Number)
+  const da = new Date(ay, am - 1, ad).getTime()
+  const db = new Date(by, bm - 1, bd).getTime()
+  return Math.round(Math.abs(da - db) / 86_400_000)
+}
+
 /**
- * Sugere títulos (a pagar ou a receber, ambos Pendente) para a movimentação:
+ * Critério de DATA: compara a data relevante do título (recebimento/pagamento,
+ * com fallback ao vencimento) com a data de lançamento da movimentação.
+ * - MESMA data → sugestão FORTE (selo "Mesma data" na UI)
+ * - mesmo mês, ou até 7 dias de diferença → sugestão fraca
+ */
+function classifyDateMatch(titleDate: string, txDate: string) {
+  if (!titleDate || !txDate) return { dateMatch: 'nenhuma' as const, dateDiffDays: null }
+  const delta = daysBetween(titleDate, txDate)
+  if (delta === 0) return { dateMatch: 'mesma_data' as const, dateDiffDays: 0 }
+  if (delta !== null && delta <= 7) return { dateMatch: 'proxima' as const, dateDiffDays: delta }
+  if (
+    delta !== null &&
+    titleDate.slice(0, 7) === txDate.slice(0, 7) // mesmo mês (ex.: venceu 30, caiu 5 do mês seguinte)
+  )
+    return { dateMatch: 'proxima' as const, dateDiffDays: delta }
+  return { dateMatch: 'nenhuma' as const, dateDiffDays: delta }
+}
+
+/**
+ * Sugere títulos (a pagar ou a receber, ambos Pendente) para a movimentação.
+ * Critérios ADITIVOS (nenhum remove o outro):
  * 1. valor exato (diferença < 0,005) — comportamento atual preservado;
  * 2. nome do cliente/fornecedor casando com a descrição (qualquer diferença);
- * 3. valor próximo — diferença de até 30% do valor da movimentação.
- * Ordena: exata > nome > valor; depois menor diferença.
+ * 3. valor próximo — diferença de até 30% do valor da movimentação;
+ * 4. DATA: título com a MESMA data de lançamento da movimentação é sugestão
+ *    FORTE (rank 0); data próxima (mesmo mês / até 7 dias) é sinal fraco.
+ * Ordena: mesma data > exata > nome > valor; depois menor diferença.
  * A UI chama esta função com a lista já filtrada pelo lado (a pagar/a receber).
  */
 export function scoreCandidates(
   titles: any[],
-  tx: { amount: number; description: string },
+  tx: { amount: number; description: string; date?: string },
 ): SuggestionScore[] {
-  const tolerance = Math.max(tx.amount * MAX_VALUE_DIFF_RATIO, 1)
+  const tolerance = Math.max(Number(tx.amount) * MAX_VALUE_DIFF_RATIO, 1)
+  const txDate = dayKey(tx.date)
   const out: SuggestionScore[] = []
   for (const title of titles) {
     if (title.status && title.status !== 'Pendente') continue
@@ -94,10 +143,18 @@ export function scoreCandidates(
     const nameMatch = partyName ? descriptionMatchesName(tx.description, partyName) : false
     if (!exact && !nameMatch && diff > tolerance) continue
     const reason: SuggestionScore['reason'] = exact ? 'exata' : nameMatch ? 'nome' : 'valor'
-    out.push({ title, diff, reason, nameMatch })
+    const { dateMatch, dateDiffDays } = classifyDateMatch(titleDateOf(title), txDate)
+    out.push({ title, diff, reason, nameMatch, dateMatch, dateDiffDays })
   }
   const rank = { exata: 0, nome: 1, valor: 2 } as const
-  return out.sort((a, b) => rank[a.reason] - rank[b.reason] || a.diff - b.diff)
+  // mesma_data primeiro; depois reason; depois menor diff de valor
+  const dateRank = { mesma_data: 0, proxima: 1, nenhuma: 2 } as const
+  return out.sort(
+    (a, b) =>
+      dateRank[a.dateMatch] - dateRank[b.dateMatch] ||
+      rank[a.reason] - rank[b.reason] ||
+      a.diff - b.diff,
+  )
 }
 
 export interface AdjustmentInput {
