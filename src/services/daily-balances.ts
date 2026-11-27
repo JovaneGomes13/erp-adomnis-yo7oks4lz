@@ -4,6 +4,16 @@
  *
  * Somente LEITURA — nenhum hook, saldo ou movimentação é alterado aqui.
  *
+ * PERNAS ESPELHO DE TRANSFERÊNCIA (fix do fantasma de R$ 500 em 06/10/2026):
+ * quando UMA das pernas da transferência veio do extrato (ofx_id), o banco
+ * realmente movimentou os DOIS lados — a perna espelho (transfer_pair_id, sem
+ * ofx_id, ex.: conta sem extrato importado) também é real para o banco e passa
+ * a contar no lado BANCO (isBankSide). Sem isso, como os dois saldos derivam
+ * para trás do current_balance de hoje, diff(dia) = −(líquido "só no sistema"
+ * DEPOIS do dia): a diferença da espelho aparecia em todos os dias ANTERIORES
+ * a ela (06/10–12/10) e sumia na data dela (13/10) — o fantasma que o usuário
+ * viu. Pernas sem par confirmado pelo OFX continuam "só no sistema".
+ *
  * CORTE DE MÊS (fix da diferença fantasma): a série de cada lado é fechada no
  * FIM DO MÊS selecionado — movimentações dos meses seguintes NÃO entram em
  * nenhum dos lados. Antes, o lado "banco" carregava o current_balance de HOJE
@@ -13,10 +23,9 @@
  *
  * O saldo do sistema acumula TODAS as movimentações da conta até o dia
  * (coerente com o current_balance mantido pelo hook on_bank_transaction_balance);
- * o saldo do banco acumula somente o extrato importado, com abertura derivada
- * do saldo atual menos o líquido OFX (movimentações sem ofx_id — baixas de
- * títulos, transferências manuais — não existem no extrato e por isso criam
- * diferença legítima, mostrada na tela). NUNCA força zero.
+ * o saldo do banco acumula o extrato importado MAIS as pernas espelho
+ * confirmadas pelo extrato, com abertura derivada do saldo atual menos esse
+ * líquido. NUNCA força zero.
  */
 import type { ParsedOfxTransaction } from '@/lib/ofx-parser'
 
@@ -48,32 +57,44 @@ export interface DailyBalanceRow {
 }
 
 /**
+ * Lado BANCO = extrato OFX (ofx_id) OU perna espelho de transferência cuja
+ * outra perna veio do extrato — o banco movimentou as duas contas naquele
+ * momento, mesmo sem extrato importado da conta espelho.
+ */
+export function isBankSide(t: any, ofxIds: Set<string>): boolean {
+  return !!t?.ofx_id || (!!t?.transfer_pair_id && ofxIds.has(String(t.transfer_pair_id)))
+}
+
+/** ids das pernas vindas do extrato OFX (para casar pares de transferência). */
+export function ofxSideIds(transactions: any[]): Set<string> {
+  return new Set(transactions.filter((t) => !!t?.ofx_id).map((t) => String(t.id)))
+}
+
+/**
  * Classifica as movimentações do dia para a decomposição da diferença:
- * "só no sistema" = sem ofx_id (baixas de títulos, transferências manuais);
- * "também no extrato OFX" = com ofx_id (a correspondência banco↔sistema fecha).
+ * "só no sistema" = não é do lado banco (baixas de títulos, transferências
+ * cujo par NÃO veio do extrato); "também no extrato OFX" = com ofx_id ou
+ * espelho confirmado pelo OFX (a correspondência banco↔sistema fecha).
  * O delta (só-sistema − excedente OFX) é exatamente a variação da diferença
  * acumulada entre este dia e o anterior — o que explica cada centavo.
  */
-function classifyDayTxs(txs: any[]) {
-  const systemOnlyTxs = txs.filter((t) => !t?.ofx_id)
-  const ofxOnlyTxs: any[] = []
-  const ofxPool = txs.filter((t) => !!t?.ofx_id)
+function classifyDayTxs(txs: any[], ofxIds: Set<string>) {
+  const bank = txs.filter((t) => isBankSide(t, ofxIds))
+  const systemOnlyTxs = txs.filter((t) => !isBankSide(t, ofxIds))
   const used = new Set<string>()
 
   for (const t of systemOnlyTxs) {
     const amount = Number(t?.amount) || 0
-    const match = ofxPool.find((o) => !used.has(o.id) && Number(o?.amount) === amount)
-    if (match) {
-      used.add(match.id)
-      ofxOnlyTxs.push(match)
-    }
+    const match = bank.find((o) => !used.has(o.id) && Number(o?.amount) === amount)
+    if (match) used.add(match.id)
   }
+  const ofxOnlyTxs = bank.filter((o) => !used.has(o.id))
   return {
     systemOnlyTxs,
-    ofxOnlyTxs: ofxPool.filter((o) => !used.has(o.id)),
+    ofxOnlyTxs,
     dayDiffDelta: round2(
       systemOnlyTxs.reduce((acc, t) => acc - signedAmount(t), 0) +
-        ofxPool.filter((o) => !used.has(o.id)).reduce((acc, t) => acc + signedAmount(t), 0),
+        ofxOnlyTxs.reduce((acc, t) => acc + signedAmount(t), 0),
     ),
   }
 }
@@ -137,6 +158,10 @@ export function buildDailyBalances({
   const rows: DailyBalanceRow[] = []
   if (!validMonth) return rows
 
+  // Pernas de transferência confirmadas pelo extrato: a espelho também é real
+  // para o banco (ver header). Calculado uma vez para toda a série.
+  const ofxIds = ofxSideIds(transactions)
+
   // Ordena por dia (e created como desempate) — a ordem dentro do dia não
   // altera o saldo acumulado do dia.
   const sorted = [...transactions].sort((a, b) => {
@@ -160,7 +185,7 @@ export function buildDailyBalances({
     )
     // Desmembramento do dia (para a Comparação de saldos): sem isto os campos
     // saem undefined e o expandir do dia derruba o app no ErrorBoundary.
-    const classified = classifyDayTxs(current.systemTxs)
+    const classified = classifyDayTxs(current.systemTxs, ofxIds)
     current.systemOnlyTxs = classified.systemOnlyTxs
     current.ofxOnlyTxs = classified.ofxOnlyTxs
     current.dayDiffDelta = classified.dayDiffDelta
@@ -196,14 +221,15 @@ export function buildDailyBalances({
         }
       }
       current.systemTxs.push(t)
-      if (t?.ofx_id) current.bankTxs.push(t)
+      if (isBankSide(t, ofxIds)) current.bankTxs.push(t)
     }
 
-    // Acumula SEMPRE: sistema soma tudo; banco soma somente o extrato OFX.
+    // Acumula SEMPRE: sistema soma tudo; banco soma o extrato OFX e as pernas
+    // espelho de transferência confirmadas pelo extrato (mesma regra do corte).
     // Meses anteriores ao selecionado compõem o saldo corrido até o dia.
     const delta = signedAmount(t)
     systemRunning += delta
-    if (t?.ofx_id) bankRunning += delta
+    if (isBankSide(t, ofxIds)) bankRunning += delta
     systemRunning = round2(systemRunning)
     bankRunning = round2(bankRunning)
   }
@@ -245,27 +271,30 @@ export function impliedOpeningBalance(allTransactions: any[], currentBalances: n
 }
 
 /**
- * Saldo de abertura do BANCO: saldo atual menos o líquido SOMENTE do extrato
- * OFX importado (ofx_id presente). O dedupe por ofx_id garante que
- * reimportar não duplica o histórico.
+ * Saldo de abertura do BANCO: saldo atual menos o líquido do lado BANCO —
+ * extrato OFX importado (ofx_id) MAIS as pernas espelho de transferência
+ * confirmadas pelo extrato (isBankSide; mesma regra da série diária, para a
+ * abertura não dessincronizar do running).
  */
 export function impliedBankOpeningBalance(
   allTransactions: any[],
   currentBalances: number[],
 ): number {
   const totalBalance = currentBalances.reduce((acc, v) => acc + (Number(v) || 0), 0)
-  const ofxNet = allTransactions
-    .filter((t) => t?.ofx_id)
+  const ofxIds = ofxSideIds(allTransactions)
+  const bankNet = allTransactions
+    .filter((t) => isBankSide(t, ofxIds))
     .reduce((acc, t) => acc + signedAmount(t), 0)
-  return round2(totalBalance - ofxNet)
+  return round2(totalBalance - bankNet)
 }
 
 /**
  * Origem da diferença do mês: a soma — com sinal — das movimentações DATADAS
- * DEPOIS do mês selecionado que não têm ofx_id (baixas de títulos, ajustes e
- * transferências manuais lançadas só no sistema, sem correspondência no
- * extrato importado). Com o corte de mês ativo, é exatamente o valor da
- * diferença acumulada do último dia (sistema − banco = −soma). Somente leitura.
+ * DEPOIS do mês selecionado que NÃO são do lado banco (sem ofx_id e sem par
+ * de transferência confirmado pelo extrato — baixas de títulos, ajustes e
+ * transferências manuais sem correspondência no extrato importado). Com o
+ * corte de mês ativo, é exatamente o valor da diferença acumulada do último
+ * dia (sistema − banco = −soma). Somente leitura.
  */
 export interface PostMonthOrigin {
   /** Líquido (com sinal) das movimentações pós-mês que só existem no sistema */
@@ -275,10 +304,11 @@ export interface PostMonthOrigin {
 }
 
 export function postMonthSystemOnlyNet(transactions: any[], month: string): PostMonthOrigin {
+  const ofxIds = ofxSideIds(transactions)
   const txs = transactions
     .filter((t) => {
       const key = dayKey(t?.date)
-      return !!key && key.slice(0, 7) > month && !t?.ofx_id
+      return !!key && key.slice(0, 7) > month && !isBankSide(t, ofxIds)
     })
     .sort((a, b) => dayKey(a?.date).localeCompare(dayKey(b?.date)))
   const net = round2(txs.reduce((acc, t) => acc + signedAmount(t), 0))
@@ -308,6 +338,7 @@ export interface PostMonthNet {
 }
 
 export function postMonthNet(transactions: any[], month: string): PostMonthNet {
+  const ofxIds = ofxSideIds(transactions)
   const txs = transactions
     .filter((t) => {
       const key = dayKey(t?.date)
@@ -315,7 +346,7 @@ export function postMonthNet(transactions: any[], month: string): PostMonthNet {
     })
     .sort((a, b) => dayKey(a?.date).localeCompare(dayKey(b?.date)))
   const net = round2(txs.reduce((acc, t) => acc + signedAmount(t), 0))
-  const systemOnlyTxs = txs.filter((t) => !t?.ofx_id)
+  const systemOnlyTxs = txs.filter((t) => !isBankSide(t, ofxIds))
   return {
     net,
     count: txs.length,
