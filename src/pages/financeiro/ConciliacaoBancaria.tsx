@@ -107,6 +107,18 @@ export default function ConciliacaoBancaria() {
   // Seletor de período POR MÊS: filtra TODAS as abas da conciliação (pendentes,
   // movimentações conciliadas e comparação de saldos) para o mês escolhido.
   const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthValue())
+  // Mês de REFERÊNCIA dos títulos candidatos (aba Compatíveis): posiciona a
+  // janela da busca de lançamentos prováveis — navegar ‹ › muda a lista sem
+  // digitar data. Ao selecionar uma movimentação, começa no mês dela.
+  const [refMonth, setRefMonth] = useState<string>(currentMonthValue())
+  const changeRefMonth = (next: string) => {
+    setRefMonth(next)
+    // O mês de referência passa a definir a janela: limpa o refinamento por
+    // atalho para os dois controles não brigar (o atalho continua funcionando
+    // e pode ser escolhido novamente a qualquer momento).
+    setTitlePreset('todo_periodo')
+    setTitleRange({ from: null, to: null })
+  }
 
   const [payables, setPayables] = useState<any[]>([])
   const [receivables, setReceivables] = useState<any[]>([])
@@ -596,6 +608,9 @@ export default function ConciliacaoBancaria() {
                     onClick={() => {
                       setSelectedTx(tx)
                       setActionTab('match')
+                      // Referência começa no mês da movimentação: as setas ‹ ›
+                      // levam rápido ao período atrasado dos títulos.
+                      setRefMonth(monthOfTx(tx) || currentMonthValue())
                     }}
                     className={`w-full text-left p-2 rounded-md cursor-pointer border transition-colors ${selectedTx?.id === tx.id ? 'border-blue-500 bg-blue-50' : 'border-transparent hover:bg-slate-100'}`}
                   >
@@ -661,6 +676,10 @@ export default function ConciliacaoBancaria() {
                         // vencimento/recebimento + busca por texto.
                         const dateFiltered = titles.filter((t) => {
                           const day = titleDateOf(t)
+                          // Mês de referência SEMPRE restringe (posiciona o
+                          // período); o atalho "Período do vencimento" refinA
+                          // dentro dele quando ativo.
+                          if (day.slice(0, 7) !== refMonth) return false
                           if (titleRange.from || titleRange.to) {
                             if (!day || !dayInRange(day, titleRange)) return false
                           }
@@ -677,6 +696,19 @@ export default function ConciliacaoBancaria() {
                             {/* Seletor de período (estilo Conta Azul): atalhos +
                                 navegação ‹ › de mês + busca por texto. */}
                             <div className="flex flex-wrap items-end gap-2 pb-1 border-b">
+                              <div className="space-y-1">
+                                <Label
+                                  htmlFor="title-ref-month"
+                                  className="text-xs text-muted-foreground"
+                                >
+                                  Mês de referência
+                                </Label>
+                                <MonthNavigator
+                                  value={refMonth}
+                                  onChange={changeRefMonth}
+                                  ariaLabel="Mês de referência dos títulos"
+                                />
+                              </div>
                               <div className="space-y-1">
                                 <Label
                                   htmlFor="title-period-preset"
@@ -753,9 +785,8 @@ export default function ConciliacaoBancaria() {
                                 className="text-xs text-muted-foreground pb-1.5"
                                 aria-live="polite"
                               >
-                                {isAllTime(titleRange)
-                                  ? 'Mostrando todos os títulos'
-                                  : `Período: ${rangeLabel(titleRange)}`}
+                                Referência: {formatMonthLabel(refMonth)}
+                                {!isAllTime(titleRange) && ` · Período: ${rangeLabel(titleRange)}`}
                               </span>
                             </div>
                             {suggestions.length === 0 && (
