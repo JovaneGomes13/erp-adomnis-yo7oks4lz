@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-27T00:40:18.595Z",
+  "generatedAt": "2026-11-27T22:16:49.239Z",
   "collections": [
     {
       "name": "users",
@@ -610,7 +610,7 @@
         {
           "name": "current_balance",
           "type": "number",
-          "required": true,
+          "required": false,
           "system": false
         },
         {

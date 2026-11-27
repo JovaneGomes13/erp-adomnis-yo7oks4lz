@@ -39,6 +39,40 @@ import { withCompanyFilter, withCompany } from '@/lib/company'
 import { useRealtime } from '@/hooks/use-realtime'
 import { cn } from '@/lib/utils'
 
+// Rótulos em português para os erros campo a campo do PocketBase
+// (ClientResponseError.response.data = { campo: { message } }).
+const FIELD_LABELS: Record<string, string> = {
+  name: 'Nome (Apelido)',
+  bank_name: 'Instituição Financeira',
+  agency: 'Agência',
+  account_number: 'Número da Conta',
+  current_balance: 'Saldo Inicial',
+  opening_balance_date: 'Data Inicial do Saldo',
+  type: 'Tipo de conta',
+  user_id: 'Usuário',
+  company: 'Empresa',
+}
+
+/** "Failed to create record" → motivo específico campo a campo, em português. */
+function describeAccountError(error: unknown): string {
+  const data = (error as any)?.response?.data
+  if (data && typeof data === 'object') {
+    const parts: string[] = []
+    for (const [field, detail] of Object.entries(data)) {
+      const msg =
+        detail && typeof detail === 'object' && 'message' in (detail as any)
+          ? String((detail as any).message)
+          : String(detail)
+      if (msg) parts.push(`${FIELD_LABELS[field] || field}: ${msg}`)
+    }
+    if (parts.length > 0) return parts.join(' · ')
+  }
+  return (
+    (error as any)?.response?.message ||
+    ((error as any)?.message ?? 'Erro inesperado ao salvar a conta.')
+  )
+}
+
 const ACCOUNT_TYPES = [
   {
     id: 'conta_corrente',
@@ -151,7 +185,11 @@ export default function ContasFinanceiras() {
         setEditingId(null)
       }, 300)
     } catch (e: any) {
-      toast({ title: 'Erro', description: e.message, variant: 'destructive' })
+      toast({
+        title: 'Erro ao salvar conta',
+        description: describeAccountError(e),
+        variant: 'destructive',
+      })
     }
   }
 
