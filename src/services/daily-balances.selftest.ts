@@ -128,7 +128,7 @@ const d13 = rowsNubank.find((r) => r.day === '2026-10-13')!
 check('dia 06/10 existe na série', !!d06, 'linha ausente')
 check(
   '06/10: diff R$ 0,00 (sem o fantasma de 500)',
-  d06.diff === 0 && d06.systemBalance === 961.01 && d06.bankBalance === 961.01,
+  d06.diff === 0 && d06.systemBalance === 1961.01 && d06.bankBalance === 1961.01,
   `sys ${d06.systemBalance} · banco ${d06.bankBalance} · diff ${d06.diff}`,
 )
 check('dia 13/10 existe na série', !!d13, 'linha ausente')

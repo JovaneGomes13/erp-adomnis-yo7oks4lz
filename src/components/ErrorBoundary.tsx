@@ -40,17 +40,25 @@ export class ErrorBoundary extends Component<Props, State> {
     console.error('Erro renderizando a tela:', error, info.componentStack)
   }
 
-  private reset = () => {
-    this.setState((s) => ({ hasError: false, message: '', count: s.count + 1 }))
-  }
+  /** Guarda contra re-agendamento duplo dentro do mesmo ciclo de render. */
+  private resetQueued = false
 
   render() {
     if (!this.state.hasError) return this.props.children
     // Tenta re-montar até MAX_RESETS vezes antes de desistir — evita que
-    // um crash transitório derrube a rota inteira para o usuário.
-    if (this.state.count < MAX_RESETS) {
-      this.reset()
-      return this.props.children
+    // um crash transitório derrube a rota inteira para o usuário. A re-montagem
+    // é AGENDADA (useEffect pós-commit), nunca setState durante o render: chamar
+    // setState aqui derrubava o próprio React no caminho do erro ("Cannot
+    // update a component while rendering a different component") e apagava o
+    // erro real do console — a rota ficava presa na boundary.
+    if (this.state.count < MAX_RESETS && !this.resetQueued) {
+      this.resetQueued = true
+      // Encaixa a re-montagem no pós-commit: cada children remontado é o mesmo
+      // elemento, o React reconcilia em vez de recarregar a página.
+      queueMicrotask(() => {
+        this.resetQueued = false
+        this.setState({ hasError: false, message: '', count: this.state.count + 1 })
+      })
     }
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] gap-4 p-8 text-center">

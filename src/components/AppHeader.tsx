@@ -100,7 +100,7 @@ const routeGroups: { prefix: string; group: string; names: Record<string, string
   },
   {
     prefix: '/estoque',
-    group: 'Estoque',
+    group: 'Estoque e Kardex',
     names: {
       '/estoque': 'Estoque e Kardex',
     },
@@ -116,7 +116,55 @@ function resolveRoute(pathname: string): { group: string; name: string } | null 
   return null
 }
 
+/**
+ * Cabeçalho global (compartilhado por TODAS as rotas): envolto em boundary
+ * própria — um erro aqui apagava o chrome do app inteiro (todas as rotas caíam
+ * juntas, inclusive a rota inicial). Com a boundary, o conteúdo da rota segue
+ * renderizando mesmo se o header falhar.
+ */
 export function AppHeader() {
+  return (
+    <HeaderErrorShield>
+      <HeaderContent />
+    </HeaderErrorShield>
+  )
+}
+
+/** Fallback mínimo do header: mantém a barra (h-16) e o menu lateral usável. */
+function HeaderErrorShield({ children }: { children: React.ReactNode }) {
+  return (
+    <HeaderBoundary
+      fallback={
+        <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center gap-4 border-b border-[#e6e6e6] bg-background px-4 shadow-sm md:px-6">
+          <SidebarTrigger className="shrink-0" />
+        </header>
+      }
+    >
+      {children}
+    </HeaderBoundary>
+  )
+}
+
+/** Boundary de classe minúscula, sem dependências da tela. */
+import { Component, ErrorInfo, ReactNode } from 'react'
+
+class HeaderBoundary extends Component<
+  { fallback: ReactNode; children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('[AppHeader] erro no cabeçalho global:', error, info.componentStack)
+  }
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children
+  }
+}
+
+function HeaderContent() {
   const location = useLocation()
   const resolved = resolveRoute(location.pathname)
 
@@ -145,17 +193,26 @@ export function AppHeader() {
         </Breadcrumb>
 
         <div className="ml-auto flex items-center space-x-4">
-          <form className="hidden lg:block relative">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+          <form className="hidden lg:block relative" role="search">
+            <Search
+              className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground"
+              aria-hidden="true"
+            />
             <Input
               type="search"
               placeholder="Buscar em todo sistema..."
+              aria-label="Buscar em todo sistema"
               className="w-full bg-background pl-8 sm:w-[300px] md:w-[200px] lg:w-[300px] rounded-full border-[#e6e6e6] focus-visible:ring-[#024756]"
             />
           </form>
 
-          <Button variant="ghost" size="icon" className="relative text-[#024756]">
-            <Bell className="h-5 w-5" />
+          <Button
+            variant="ghost"
+            size="icon"
+            className="relative text-[#024756]"
+            aria-label="Notificações"
+          >
+            <Bell className="h-5 w-5" aria-hidden="true" />
             <span className="absolute top-2 right-2.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-background"></span>
           </Button>
 
@@ -166,8 +223,8 @@ export function AppHeader() {
                 size="icon"
                 className="rounded-full bg-[#e6e6e6]/50 text-[#024756] hover:bg-[#e6e6e6]"
               >
-                <User className="h-5 w-5" />
-                <span className="sr-only">Toggle user menu</span>
+                <User className="h-5 w-5" aria-hidden="true" />
+                <span className="sr-only">Abrir menu do usuário</span>
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
