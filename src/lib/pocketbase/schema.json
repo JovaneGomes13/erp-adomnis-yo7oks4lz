@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-28T19:39:41.025Z",
+  "generatedAt": "2026-11-28T22:20:57.306Z",
   "collections": [
     {
       "name": "users",
@@ -1402,6 +1402,13 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "company_type",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["comercio", "servicos", "ambos"]
         }
       ],
       "indexes": []

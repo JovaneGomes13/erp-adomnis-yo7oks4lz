@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'rea
 import { Toaster } from '@/components/ui/toaster'
 import { AuthProvider, useAuth } from '@/hooks/use-auth'
 import Login from './pages/Login'
+import Onboarding from './pages/Onboarding'
 import { Toaster as Sonner } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import Layout from './components/Layout'
@@ -45,9 +46,13 @@ import {
  * Proteção de rotas: sem sessão válida, REDIRECIONA para /login em vez de
  * renderizar a tela (que derrubaria "/" no ErrorBoundary). Enquanto o
  * AuthProvider valida a sessão (authRefresh), segura a renderização.
+ *
+ * FASE 1 DO ONBOARDING: usuário logado SEM empresa vinculada cai no
+ * assistente /onboarding (fora do Layout padrão). Usuário COM empresa segue
+ * o fluxo atual — nada muda para quem já usa o sistema.
  */
 function RequireAuth() {
-  const { user, loading } = useAuth()
+  const { user, loading, companyId } = useAuth()
   const location = useLocation()
   if (loading) {
     return (
@@ -63,7 +68,21 @@ function RequireAuth() {
   if (!user) {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />
   }
+  // Sem empresa vinculada: assistente de criação (self-service, sem painel).
+  if (!companyId) {
+    return <Onboarding />
+  }
   return <Outlet />
+}
+
+/**
+ * /onboarding: renderizada direto pelo guard (sem Layout/menu), apenas
+ * quando não há empresa vinculada — usuário COM empresa que digitar a URL
+ * cai na home (fluxo atual intacto).
+ */
+function OnboardingRoute() {
+  const { companyId } = useAuth()
+  return companyId ? <Navigate to="/" replace /> : <Onboarding />
 }
 
 const App = () => (
@@ -77,6 +96,10 @@ const App = () => (
           <Route path="/login" element={<Login />} />
           {/* Demais rotas: protegidas por sessão válida */}
           <Route element={<RequireAuth />}>
+            {/* /onboarding: renderizada direto pelo guard (sem Layout/menu),
+                apenas quando não há empresa vinculada — usuário COM empresa
+                que digitar a URL cai na home (fluxo atual intacto). */}
+            <Route path="/onboarding" element={<OnboardingRoute />} />
             <Route element={<Layout />}>
               <Route
                 path="/"
