@@ -154,8 +154,8 @@ export default function MinhaEmpresa() {
         <CardContent>
           {!form ? (
             <p className="text-sm text-muted-foreground">
-              Seu usuário ainda não está vinculado a uma empresa. Faça login novamente — o sistema
-              cria e vincula a empresa automaticamente.
+              Seu usuário ainda não está vinculado a uma empresa. Faça login novamente — o
+              assistente &quot;Criar minha empresa&quot; permite criar e vincular a sua.
             </p>
           ) : (
             <form

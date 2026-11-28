@@ -124,8 +124,8 @@ export default function Onboarding() {
                 />
                 {cnpjWarn && (
                   <p id="onb-cnpj-warn" className="text-xs text-amber-600">
-                    CNPJ inválido — você pode continuar assim e corrigir depois em Configurações &gt;
-                    Minha Empresa.
+                    CNPJ inválido — você pode continuar assim e corrigir depois em Configurações
+                    &gt; Minha Empresa.
                   </p>
                 )}
               </div>
@@ -190,8 +190,8 @@ export default function Onboarding() {
               </Button>
 
               <p className="text-xs text-muted-foreground text-center">
-                Ao criar, o sistema já cadastra o plano de contas padrão (receitas e despesas) para a
-                sua empresa.
+                Ao criar, o sistema já cadastra o plano de contas padrão (receitas e despesas) para
+                a sua empresa.
               </p>
             </form>
           )}
