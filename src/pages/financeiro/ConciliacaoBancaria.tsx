@@ -78,6 +78,7 @@ import {
   postMonthSystemOnlyNet,
   postMonthNet,
   summarizeDaily,
+  type AccountBalanceAnchor,
 } from '@/services/daily-balances'
 import { ComparacaoSaldos } from '@/components/financeiro/ComparacaoSaldos'
 
@@ -500,11 +501,31 @@ export default function ConciliacaoBancaria() {
     selectedAccount === 'all'
       ? accounts.map((a) => Number(a.current_balance) || 0)
       : accounts.filter((a) => a.id === selectedAccount).map((a) => Number(a.current_balance) || 0)
+  // Âncora(s) de saldo real da(s) conta(s) em foco: o saldo oficial do extrato
+  // (LEDGERBAL, gravado em bank_statement_final_balance na importação do OFX —
+  // migração 0049). É ela que classifica o que o banco lançou e o OFX não traz
+  // como transação (ex.: rendimento de R$ 0,10 em jan/2026). Contas sem âncora
+  // gravada simplesmente não entram na lista — o cálculo segue como antes.
+  const balanceAnchors: AccountBalanceAnchor[] = (
+    selectedAccount === 'all' ? accounts : accounts.filter((a) => a.id === selectedAccount)
+  )
+    .map((a) => ({
+      accountId: String(a?.id ?? ''),
+      anchor: {
+        balance: Number(a?.bank_statement_final_balance) || 0,
+        date: String(a?.updated ?? '').slice(0, 10),
+      },
+    }))
+    .filter(
+      (a) => !!a.accountId && a.anchor.balance > 0 && /^\d{4}-\d{2}-\d{2}$/.test(a.anchor.date),
+    )
+
   const dailyRows = buildDailyBalances({
     transactions: accountTxs,
     month: selectedMonth,
     openingBalance: impliedOpeningBalance(accountTxs, balances),
     bankOpeningBalance: impliedBankOpeningBalance(accountTxs, balances),
+    balanceAnchors,
   })
   const dailySummary = summarizeDaily(dailyRows)
   // Origem da diferença do mês: movimentações pós-mês lançadas só no sistema
@@ -1082,6 +1103,7 @@ export default function ConciliacaoBancaria() {
             postMonth={postMonthAll}
             singleAccount={selectedAccount !== 'all'}
             categories={categories}
+            anchors={balanceAnchors}
           />
         </TabsContent>
       </Tabs>

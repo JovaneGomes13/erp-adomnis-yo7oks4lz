@@ -7,6 +7,7 @@ import type {
   DailyBalancesSummary,
   PostMonthOrigin,
   PostMonthNet,
+  AccountBalanceAnchor,
 } from '@/services/daily-balances'
 import { round2, signedAmount } from '@/services/daily-balances'
 
@@ -18,6 +19,8 @@ export interface ComparacaoSaldosProps {
   singleAccount: boolean
   /** Categorias financeiras (para o nome junto ao lançamento do sistema) */
   categories?: any[]
+  /** Âncoras de saldo de extrato por conta (migração 0049) — fundamento da causa "rendimento lançado só no banco" */
+  anchors?: AccountBalanceAnchor[]
 }
 
 /** Descrição curta e estável de uma movimentação (para a decomposição). */
@@ -57,6 +60,7 @@ export function ComparacaoSaldos({
   postMonth,
   singleAccount,
   categories = [],
+  anchors = [],
 }: ComparacaoSaldosProps) {
   const [openDay, setOpenDay] = useState<string | null>(null)
   const [showPostMonth, setShowPostMonth] = useState(false)
@@ -207,6 +211,7 @@ export function ComparacaoSaldos({
                   row={r}
                   singleAccount={singleAccount}
                   categories={categories}
+                  hasStatementAnchor={anchors.length > 0}
                   onClose={() => setOpenDay(null)}
                 />
               )}
@@ -231,6 +236,8 @@ interface DayDetailProps {
   row: DailyBalanceRow
   singleAccount: boolean
   categories: any[]
+  /** true quando a conta tem saldo oficial de extrato gravado (âncora) */
+  hasStatementAnchor: boolean
   onClose: () => void
 }
 
@@ -240,7 +247,13 @@ interface DayDetailProps {
  * e "Movimentado no banco" (OFX) com pares alinhados por valor/dia — e linha
  * "Totais do dia" com Conta Azul (R$) / Banco (R$) / Diferença (R$).
  */
-function DayDetail({ row, singleAccount, categories, onClose }: DayDetailProps) {
+function DayDetail({
+  row,
+  singleAccount,
+  categories,
+  hasStatementAnchor,
+  onClose,
+}: DayDetailProps) {
   const dayDiff = Math.abs(row.diff) >= 0.005
   const categoryName = (id: any) => {
     const c = categories?.find((x) => x?.id === id)
@@ -409,6 +422,19 @@ function DayDetail({ row, singleAccount, categories, onClose }: DayDetailProps) 
               {row.dayDiffDelta < 0 ? '−' : '+'} {brl(Math.abs(row.dayDiffDelta))}
             </strong>{' '}
             — vinda dos lançamentos sem par listados acima.
+          </p>
+        )}
+        {/* Causa NOMEADA da diferença: o que o banco lançou e o extrato OFX não
+            traz como transação (rendimento/juros/tarifa), apurado pela âncora
+            do saldo oficial do extrato (bank_statement_final_balance). */}
+        {row.untrackedBankDelta !== 0 && (
+          <p className="mt-0.5 text-[11px] text-amber-800">
+            <strong>Causa: rendimento lançado só no banco</strong> —{' '}
+            {row.untrackedBankDelta > 0 ? '+' : '−'} {brl(Math.abs(row.untrackedBankDelta))}{' '}
+            creditado pelo banco e ausente do extrato OFX importado (apurado pelo saldo oficial do
+            extrato
+            {hasStatementAnchor ? '' : ', âncora não gravada'}). Diferença ajustada:{' '}
+            <strong>{brl(row.adjustedDiff)}</strong>.
           </p>
         )}
       </div>

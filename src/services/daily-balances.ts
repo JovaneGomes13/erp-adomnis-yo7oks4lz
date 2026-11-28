@@ -69,6 +69,27 @@ export interface BankBalanceAnchor {
 }
 
 /**
+ * Delta bancário NÃO RASTREADO até a âncora do extrato: saldo oficial do
+ * extrato (LEDGERBAL, ex. 1.484,34 em 31/01/2026) menos o líquido das
+ * movimentações do banco daquela conta até aquela data (1.484,24). É o que o
+ * banco lançou e o extrato OFX NÃO traz como transação — rendimento, juros,
+ * tarifa (a diferença de R$ 0,10 do jan/2026). Nunca lança: âncora ausente,
+ * inválida ou sem movimentações retorna 0; a chamada da série passa sempre
+ * bankTxs válido, mas a defesa evita regressão de runtime (o app já caiu uma
+ * vez por função ausente nesta cadeia).
+ */
+export function untrackedBankDeltaOf(
+  anchor: BankBalanceAnchor | null | undefined,
+  bankTxs: any[] | null | undefined,
+): number {
+  const balance = Number(anchor?.balance)
+  if (!Number.isFinite(balance)) return 0
+  const txs = Array.isArray(bankTxs) ? bankTxs : []
+  const bankNet = txs.reduce((acc, t) => acc + signedAmount(t), 0)
+  return round2(balance - bankNet)
+}
+
+/**
  * Lado BANCO = extrato OFX (ofx_id) OU perna espelho de transferência cuja
  * outra perna veio do extrato — o banco movimentou as duas contas naquele
  * momento, mesmo sem extrato importado da conta espelho.
@@ -145,6 +166,14 @@ export function signedAmount(t: any): number {
   return t?.type === 'Entrada' ? amt : -amt
 }
 
+/** Âncora de saldo de extrato vinculada a UMA conta (migração 0049). */
+export interface AccountBalanceAnchor {
+  /** id da bank_account dona da âncora */
+  accountId: string
+  /** saldo oficial do extrato (LEDGERBAL) e a data dele */
+  anchor: BankBalanceAnchor
+}
+
 export interface BuildDailyBalancesOptions {
   /** Todas as movimentações da CONTA até o fim do mês selecionado (sort por date) */
   transactions: any[]
@@ -154,14 +183,8 @@ export interface BuildDailyBalancesOptions {
   openingBalance: number
   /** Saldo de abertura do BANCO (antes do 1º lançamento OFX conhecido) */
   bankOpeningBalance: number
-  /** Âncora(s) de saldo real da(s) conta(s) em foco, quando conhecidas */
-  balanceAnchors?: BankBalanceAnchor[]
-}
-
-/** Âncora de saldo real de UMA conta: saldo oficial de um extrato importado. */
-export interface AccountBalanceAnchor {
-  accountId: string
-  anchor: BankBalanceAnchor
+  /** Âncoras de saldo de extrato por conta (opcional; sem elas, adjustedDiff = diff) */
+  balanceAnchors?: AccountBalanceAnchor[]
 }
 
 /**
