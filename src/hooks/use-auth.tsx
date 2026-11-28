@@ -60,37 +60,30 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }
 
   useEffect(() => {
-    const autoLogin = async () => {
+    const bootstrap = async () => {
       if (!pb.authStore.isValid) {
-        try {
-          await pb
-            .collection('users')
-            .authWithPassword('jovanegomes13@hotmail.com', 'securepassword123')
-        } catch (e) {
-          console.error('Auto login failed', e)
-        }
-      } else {
+        // Sem sessão: limpa qualquer resíduo expirado e libera a UI —
+        // as rotas protegidas redirecionam para /login. NADA de login automático.
+        pb.authStore.clear()
+        setLoading(false)
+        return
+      }
+      try {
         // Sessão vinda do localStorage pode ser antiga: o record em cache pode
         // não ter users.company (gravado antes do campo existir). authRefresh
         // traz o registro atual do servidor antes de resolver a empresa.
-        try {
-          await pb.collection('users').authRefresh()
-        } catch (e) {
-          console.error('Auth refresh failed — tentando relogin automático', e)
-          try {
-            await pb
-              .collection('users')
-              .authWithPassword('jovanegomes13@hotmail.com', 'securepassword123')
-          } catch (e2) {
-            console.error('Auto login failed', e2)
-          }
-        }
+        await pb.collection('users').authRefresh()
+      } catch (e) {
+        console.error('Sessão inválida/expirada — limpando authStore', e)
+        pb.authStore.clear()
+        setLoading(false)
+        return
       }
       await loadCompany(pb.authStore.record)
       setLoading(false)
     }
 
-    autoLogin()
+    bootstrap()
 
     const unsubscribe = pb.authStore.onChange((_token, record) => {
       setUser(record)
