@@ -538,7 +538,7 @@ export default function ConciliacaoBancaria() {
   const postMonthAll = postMonthNet(accountTxs, selectedMonth)
 
   return (
-    <div className="flex flex-col h-[calc(100dvh-100px)] space-y-2">
+    <div className="flex flex-col h-[calc(100dvh-80px)] space-y-2 -mt-1">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 shrink-0">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[#024756]">Conciliação Bancária</h1>

@@ -119,10 +119,10 @@
 
   /* Container global de página: um ÚNICO ponto de espaçamento entre o
      cabeçalho fixo (h-16) e o conteúdo de TODAS as telas — o vão vertical
-     ficou menor (0.75rem/1rem) para que tabelas e listas subam quase até o
-     topo, sem mexer em tela nenhuma individualmente. */
+     ficou ainda menor (0.375rem/0.5rem) para que tabelas e listas subam
+     quase até o topo, sem mexer em tela nenhuma individualmente. */
   .page-container {
-    @apply flex-1 w-full max-w-[1600px] mx-auto px-6 lg:px-8 py-3 lg:py-4;
+    @apply flex-1 w-full max-w-[1600px] mx-auto px-6 lg:px-8 py-1.5 lg:py-2;
   }
 
   @media (prefers-reduced-motion: reduce) {

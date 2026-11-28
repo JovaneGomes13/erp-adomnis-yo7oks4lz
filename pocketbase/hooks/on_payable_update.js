@@ -28,8 +28,10 @@ onRecordUpdateRequest((e) => {
   const record = e.record
   const newStatus = record.get('status')
 
-  // Baixa: cria o lançamento bancário na data real do pagamento
-  // (body.payment_date quando informado pelo frontend; senão, agora).
+  // Baixa: cria o lançamento bancário na data real do pagamento. 'date' é
+  // REQUIRED em bank_transactions: body.payment_date → competence_date →
+  // due_date → agora. "0001-01-01..." (zero date do PocketBase, valor truthy)
+  // conta como vazio — era a causa de "date: cannot be blank".
   // Guarda anti-duplicidade: só cria se não existe movimentação vinculada.
   if (newStatus === 'Pago' && oldStatus !== 'Pago') {
     const bankAccountId = record.get('bank_account_id')
@@ -45,19 +47,43 @@ onRecordUpdateRequest((e) => {
         if (existing.length > 0) {
           throw new Error('já existe movimentação vinculada')
         }
-        const paymentDate = e.requestInfo().body.payment_date
+        // Inline (JSVM: sem declarações de top-level visíveis nos callbacks).
+        // 'date' é REQUIRED em bank_transactions: body.payment_date →
+        // competence_date → due_date. "0001-01-01..." (zero date do PocketBase,
+        // valor truthy) conta como vazio — era a causa de "date: cannot be blank".
+        let btDate = null
+        const dateCandidates = [
+          e.requestInfo().body.payment_date,
+          record.get('competence_date'),
+          record.get('due_date'),
+          record.get('created'),
+          new Date().toISOString(),
+        ]
+        for (const dv of dateCandidates) {
+          const s = dv ? String(dv).trim() : ''
+          if (s !== '' && s.indexOf('0001-01-01') !== 0) {
+            btDate = dv
+            break
+          }
+        }
+        if (!btDate) {
+          throw new Error('sem data válida para a movimentação')
+        }
         const btCol = $app.findCollectionByNameOrId('bank_transactions')
         const bt = new Record(btCol)
         bt.set('user_id', record.get('user_id'))
         bt.set('bank_account_id', bankAccountId)
         bt.set('description', 'Pagamento: ' + record.get('description'))
         bt.set('amount', record.get('amount'))
-        bt.set('date', paymentDate ? paymentDate : new Date().toISOString())
+        bt.set('date', btDate)
         bt.set('type', 'Saída')
         bt.set('payable_id', record.get('id'))
         $app.save(bt)
       } catch (err) {
-        console.log('Error creating bank transaction from payable:', err)
+        console.log(
+          'Error creating bank transaction from payable (title ' + record.get('id') + '):',
+          err,
+        )
       }
     }
   }

@@ -29,15 +29,29 @@ onRecordCreateRequest((e) => {
           0,
         )
         if (existing.length === 0) {
+          // Inline (JSVM: sem declarações de top-level visíveis nos callbacks).
           // 'date' é REQUIRED em bank_transactions: data real do recebimento
           // (body.receipt_date) se informada; senão a data do título
-          // (competence_date/due_date); senão, agora.
-          const receiptDate = e.requestInfo().body.receipt_date
-          const btDate =
-            receiptDate ||
-            e.record.get('competence_date') ||
-            e.record.get('due_date') ||
-            new Date().toISOString()
+          // (competence_date/due_date); senão, agora. "0001-01-01..." (zero
+          // date do PocketBase, valor truthy) conta como vazio — era a causa
+          // de "date: cannot be blank".
+          let btDate = null
+          const dateCandidates = [
+            e.requestInfo().body.receipt_date,
+            e.record.get('competence_date'),
+            e.record.get('due_date'),
+            new Date().toISOString(),
+          ]
+          for (const dv of dateCandidates) {
+            const s = dv ? String(dv).trim() : ''
+            if (s !== '' && s.indexOf('0001-01-01') !== 0) {
+              btDate = dv
+              break
+            }
+          }
+          if (!btDate) {
+            throw new Error('sem data válida para a movimentação')
+          }
           const btCol = $app.findCollectionByNameOrId('bank_transactions')
           const bt = new Record(btCol)
           bt.set('user_id', e.record.get('user_id'))
@@ -50,7 +64,10 @@ onRecordCreateRequest((e) => {
           $app.save(bt)
         }
       } catch (err) {
-        console.log('Error creating bank transaction from receivable:', err)
+        console.log(
+          'Error creating bank transaction from receivable (title ' + e.record.get('id') + '):',
+          err,
+        )
       }
     }
   }
@@ -113,15 +130,29 @@ onRecordCreateRequest((e) => {
           0,
         )
         if (existing.length === 0) {
+          // Inline (JSVM: sem declarações de top-level visíveis nos callbacks).
           // 'date' é REQUIRED em bank_transactions: data real do pagamento
           // (body.payment_date) se informada; senão a data do título
-          // (competence_date/due_date); senão, agora.
-          const paymentDate = e.requestInfo().body.payment_date
-          const btDate =
-            paymentDate ||
-            e.record.get('competence_date') ||
-            e.record.get('due_date') ||
-            new Date().toISOString()
+          // (competence_date/due_date); senão, agora. "0001-01-01..." (zero
+          // date do PocketBase, valor truthy) conta como vazio — era a causa
+          // de "date: cannot be blank".
+          let btDate = null
+          const dateCandidates = [
+            e.requestInfo().body.payment_date,
+            e.record.get('competence_date'),
+            e.record.get('due_date'),
+            new Date().toISOString(),
+          ]
+          for (const dv of dateCandidates) {
+            const s = dv ? String(dv).trim() : ''
+            if (s !== '' && s.indexOf('0001-01-01') !== 0) {
+              btDate = dv
+              break
+            }
+          }
+          if (!btDate) {
+            throw new Error('sem data válida para a movimentação')
+          }
           const btCol = $app.findCollectionByNameOrId('bank_transactions')
           const bt = new Record(btCol)
           bt.set('user_id', e.record.get('user_id'))
@@ -134,7 +165,10 @@ onRecordCreateRequest((e) => {
           $app.save(bt)
         }
       } catch (err) {
-        console.log('Error creating bank transaction from payable:', err)
+        console.log(
+          'Error creating bank transaction from payable (title ' + e.record.get('id') + '):',
+          err,
+        )
       }
     }
   }
