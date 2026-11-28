@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import {
   Upload,
   Link as LinkIcon,
@@ -479,63 +479,106 @@ export default function ConciliacaoBancaria() {
   // "2026-01-05 12:00:00.000Z" → "2026-01"; valor inválido não casa com nenhum
   // mês (linha invisível no filtro de mês, exibição segue segura via safeDay).
   const monthOfTx = (t: any) => String(t?.date ?? '').slice(0, 7)
-  const displayTxs = transactions.filter(
-    (t) =>
-      (selectedAccount === 'all' || t.bank_account_id === selectedAccount) &&
-      monthOfTx(t) === selectedMonth,
+  // FIX DE VOLUME (crash da conciliação com a empresa real): os derivados da
+  // tela eram recalculados A CADA RENDER (cada tecla na busca, cada seleção de
+  // linha) sobre TODAS as movimentações. Com milhares de lançamentos isso
+  // congelava a tela e a derrubava no ErrorBoundary. useMemo devolve EXATAMENTE
+  // os mesmos resultados — nenhum filtro ou lista muda de valor.
+  const displayTxs = useMemo(
+    () =>
+      transactions.filter(
+        (t) =>
+          (selectedAccount === 'all' || t.bank_account_id === selectedAccount) &&
+          monthOfTx(t) === selectedMonth,
+      ),
+    [transactions, selectedAccount, selectedMonth],
   )
-  const pendingTxs = displayTxs.filter((t) => !t.payable_id && !t.receivable_id && !isTransfer(t))
-  const conciliatedTxs = displayTxs.filter((t) => t.payable_id || t.receivable_id || isTransfer(t))
+  const pendingTxs = useMemo(
+    () => displayTxs.filter((t) => !t.payable_id && !t.receivable_id && !isTransfer(t)),
+    [displayTxs],
+  )
+  const conciliatedTxs = useMemo(
+    () => displayTxs.filter((t) => t.payable_id || t.receivable_id || isTransfer(t)),
+    [displayTxs],
+  )
 
   // Comparação de saldos DIA A DIA (estilo Conta Azul): a série usa as
   // movimentações da CONTA selecionada (ou de todas) até o fim do mês, com
   // saldo de abertura implícito derivado do current_balance do hook de saldo.
   // Somente leitura — não cria, altera nem exclui movimentação.
-  const accountTxs =
-    selectedAccount === 'all'
-      ? transactions
-      : transactions.filter((t) => t.bank_account_id === selectedAccount)
+  const accountTxs = useMemo(
+    () =>
+      selectedAccount === 'all'
+        ? transactions
+        : transactions.filter((t) => t.bank_account_id === selectedAccount),
+    [transactions, selectedAccount],
+  )
   // Saldo(is) atual(is) da(S) conta(s) em foco — com conta selecionada, NÃO somar
   // as outras contas, senão a abertura implícita sai errada.
-  const balances =
-    selectedAccount === 'all'
-      ? accounts.map((a) => Number(a.current_balance) || 0)
-      : accounts.filter((a) => a.id === selectedAccount).map((a) => Number(a.current_balance) || 0)
+  const balances = useMemo(
+    () =>
+      selectedAccount === 'all'
+        ? accounts.map((a) => Number(a.current_balance) || 0)
+        : accounts
+            .filter((a) => a.id === selectedAccount)
+            .map((a) => Number(a.current_balance) || 0),
+    [accounts, selectedAccount],
+  )
   // Âncora(s) de saldo real da(s) conta(s) em foco: o saldo oficial do extrato
   // (LEDGERBAL, gravado em bank_statement_final_balance na importação do OFX —
   // migração 0049). É ela que classifica o que o banco lançou e o OFX não traz
   // como transação (ex.: rendimento de R$ 0,10 em jan/2026). Contas sem âncora
   // gravada simplesmente não entram na lista — o cálculo segue como antes.
-  const balanceAnchors: AccountBalanceAnchor[] = (
-    selectedAccount === 'all' ? accounts : accounts.filter((a) => a.id === selectedAccount)
+  const balanceAnchors: AccountBalanceAnchor[] = useMemo(
+    () =>
+      (selectedAccount === 'all' ? accounts : accounts.filter((a) => a.id === selectedAccount))
+        .map((a) => ({
+          accountId: String(a?.id ?? ''),
+          anchor: {
+            balance: Number(a?.bank_statement_final_balance) || 0,
+            date: String(a?.updated ?? '').slice(0, 10),
+          },
+        }))
+        .filter(
+          (a) => !!a.accountId && a.anchor.balance > 0 && /^\d{4}-\d{2}-\d{2}$/.test(a.anchor.date),
+        ),
+    [accounts, selectedAccount],
   )
-    .map((a) => ({
-      accountId: String(a?.id ?? ''),
-      anchor: {
-        balance: Number(a?.bank_statement_final_balance) || 0,
-        date: String(a?.updated ?? '').slice(0, 10),
-      },
-    }))
-    .filter(
-      (a) => !!a.accountId && a.anchor.balance > 0 && /^\d{4}-\d{2}-\d{2}$/.test(a.anchor.date),
-    )
 
-  const dailyRows = buildDailyBalances({
-    transactions: accountTxs,
-    month: selectedMonth,
-    openingBalance: impliedOpeningBalance(accountTxs, balances),
-    bankOpeningBalance: impliedBankOpeningBalance(accountTxs, balances),
-    balanceAnchors,
-  })
-  const dailySummary = summarizeDaily(dailyRows)
+  const opening = useMemo(
+    () => ({
+      openingBalance: impliedOpeningBalance(accountTxs, balances),
+      bankOpeningBalance: impliedBankOpeningBalance(accountTxs, balances),
+    }),
+    [accountTxs, balances],
+  )
+
+  const dailyRows = useMemo(
+    () =>
+      buildDailyBalances({
+        transactions: accountTxs,
+        month: selectedMonth,
+        openingBalance: opening.openingBalance,
+        bankOpeningBalance: opening.bankOpeningBalance,
+        balanceAnchors,
+      }),
+    [accountTxs, selectedMonth, opening, balanceAnchors],
+  )
+  const dailySummary = useMemo(() => summarizeDaily(dailyRows), [dailyRows])
   // Origem da diferença do mês: movimentações pós-mês lançadas só no sistema
   // (sem ofx_id). Só tem efeito quando a conta está selecionada — com "Todas
   // as contas" o comparativo banco↔sistema não fecha por construção.
-  const postMonthOrigin = postMonthSystemOnlyNet(accountTxs, selectedMonth)
+  const postMonthOrigin = useMemo(
+    () => postMonthSystemOnlyNet(accountTxs, selectedMonth),
+    [accountTxs, selectedMonth],
+  )
   // Reconciliação do saldo ATUAL com o fechamento do mês: inclui TODAS as
   // movimentações pós-mês (OFX e só-sistema) — explica a diferença histórica
   // (ex.: jan/2026: saldo atual 1.216,67 = fechamento 1.484,24 − 267,57 de fev→nov).
-  const postMonthAll = postMonthNet(accountTxs, selectedMonth)
+  const postMonthAll = useMemo(
+    () => postMonthNet(accountTxs, selectedMonth),
+    [accountTxs, selectedMonth],
+  )
 
   return (
     <div className="flex flex-col h-[calc(100dvh-80px)] space-y-2 -mt-1">

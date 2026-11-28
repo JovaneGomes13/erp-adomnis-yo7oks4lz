@@ -239,17 +239,46 @@ export function buildDailyBalances({
       .map((a) => String(a.date).slice(0, 10))
       .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
       .sort()[0] ?? ''
+  // FIX DE VOLUME (crash da conciliação com a empresa real): o líquido do lado
+  // banco por conta era recalculado com um filter O(n) POR DIA da série — com
+  // meses de extrato isso virava O(dias × movimentações) e congelava a aba de
+  // saldos. O líquido acumulado por conta passa a ser pré-computado UMA vez
+  // (soma prefixa sobre a MESMA lista ordenada) e cada consulta vira busca
+  // binária. Resultado EXATAMENTE igual: mesmo conjunto (mesma conta, dayKey
+  // válida, dia ≤ dia consultado, lado banco), mesma soma de signedAmount.
+  const bankNetByAccount = new Map<string, { days: string[]; prefix: number[] }>()
+  for (const t of sorted) {
+    const key = dayKey(t?.date)
+    if (!key || !isBankSide(t, ofxIds)) continue
+    const accountId = String(t?.bank_account_id ?? '')
+    const entry = bankNetByAccount.get(accountId) ?? { days: [], prefix: [] }
+    entry.days.push(key)
+    entry.prefix.push(
+      (entry.prefix.length > 0 ? entry.prefix[entry.prefix.length - 1] : 0) + signedAmount(t),
+    )
+    bankNetByAccount.set(accountId, entry)
+  }
+  /** Líquido do lado banco da conta até o dia (inclusive) — mesmo valor do filter+reduce anterior. */
+  const bankNetUntil = (accountId: string, dayKeyStr: string): number => {
+    const entry = bankNetByAccount.get(accountId)
+    if (!entry || entry.days.length === 0) return 0
+    let lo = 0
+    let hi = entry.days.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (entry.days[mid] <= dayKeyStr) lo = mid + 1
+      else hi = mid
+    }
+    return lo === 0 ? 0 : entry.prefix[lo - 1]
+  }
   const untrackedDeltaFor = (dayKeyStr: string) =>
     round2(
       [...anchorByAccount.entries()].reduce((acc, [accountId, anchor]) => {
-        const bankTxs = sorted.filter(
-          (t) =>
-            t.bank_account_id === accountId &&
-            dayKey(t?.date) !== '' &&
-            dayKey(t?.date) <= dayKeyStr &&
-            isBankSide(t, ofxIds),
-        )
-        return acc + untrackedBankDeltaOf(anchor, bankTxs)
+        // Mesma semântica de untrackedBankDeltaOf (saldo oficial − líquido do
+        // lado banco até o dia), consultando a soma prefixa em O(log n).
+        const balance = Number(anchor?.balance)
+        if (!Number.isFinite(balance)) return acc
+        return acc + (balance - bankNetUntil(accountId, dayKeyStr))
       }, 0),
     )
 
