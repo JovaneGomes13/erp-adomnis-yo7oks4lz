@@ -131,7 +131,7 @@ export function AppHeader() {
 }
 
 /** Fallback mínimo do header: mantém a barra (h-16) e o menu lateral usável. */
-function HeaderErrorShield({ children }: { children: React.ReactNode }) {
+function HeaderErrorShield({ children }: { children: ReactNode }) {
   return (
     <HeaderBoundary
       fallback={
