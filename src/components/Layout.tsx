@@ -9,7 +9,9 @@ export default function Layout() {
       <AppSidebar />
       <SidebarInset className="bg-muted/30">
         <AppHeader />
-        <main className="flex-1 p-6 lg:p-8 w-full max-w-[1600px] mx-auto page-transition">
+        {/* py-3/lg:py-4 (classe global .page-container): vão mínimo entre o
+            cabeçalho e o conteúdo — vale para TODAS as telas do sistema. */}
+        <main className="page-container page-transition motion-reduce:motion-reduce:animate-none">
           <Outlet />
         </main>
         <footer className="py-6 px-8 mt-auto border-t bg-background/50 text-center text-sm text-muted-foreground">

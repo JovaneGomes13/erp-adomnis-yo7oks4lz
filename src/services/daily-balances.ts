@@ -4,15 +4,16 @@
  *
  * Somente LEITURA — nenhum hook, saldo ou movimentação é alterado aqui.
  *
- * PERNAS ESPELHO DE TRANSFERÊNCIA (fix do fantasma de R$ 500 em 06/10/2026):
- * quando UMA das pernas da transferência veio do extrato (ofx_id), o banco
- * realmente movimentou os DOIS lados — a perna espelho (transfer_pair_id, sem
- * ofx_id, ex.: conta sem extrato importado) também é real para o banco e passa
- * a contar no lado BANCO (isBankSide). Sem isso, como os dois saldos derivam
- * para trás do current_balance de hoje, diff(dia) = −(líquido "só no sistema"
- * DEPOIS do dia): a diferença da espelho aparecia em todos os dias ANTERIORES
- * a ela (06/10–12/10) e sumia na data dela (13/10) — o fantasma que o usuário
- * viu. Pernas sem par confirmado pelo OFX continuam "só no sistema".
+ * PERNAS ESPELHO DE TRANSFERÊNCIA (fix do Pix duplicado de R$ 500 em 13/10):
+ * o lado BANCO espelha EXATAMENTE o extrato importado — só entra o que tem
+ * ofx_id. A perna espelho de transferência (transfer_pair_id, SEM ofx_id,
+ * criada pelo hook na conta destino, ex. "Empréstimo - Sócio") NÃO existe no
+ * OFX da conta e permanece "só no sistema": contá-la no banco duplicava o Pix
+ * de R$ 500 no dia 13/10 e fabricava diferença −500 nos dias anteriores
+ * (06/10–12/10, abertura implícita derivada do current_balance). Critério
+ * seguro (validado nos dados reais): movimentações livres legítimas em
+ * bank_transactions SEMPRE têm ofx_id ou transfer_pair_id — nenhuma cai fora
+ * do lado banco por esta regra; apenas a espelho sem confirmação do extrato.
  *
  * CORTE DE MÊS (fix da diferença fantasma): a série de cada lado é fechada no
  * FIM DO MÊS selecionado — movimentações dos meses seguintes NÃO entram em
@@ -90,12 +91,16 @@ export function untrackedBankDeltaOf(
 }
 
 /**
- * Lado BANCO = extrato OFX (ofx_id) OU perna espelho de transferência cuja
- * outra perna veio do extrato — o banco movimentou as duas contas naquele
- * momento, mesmo sem extrato importado da conta espelho.
+ * Lado BANCO = EXATAMENTE o extrato OFX: só entra o que tem ofx_id.
+ *
+ * Perna espelho de transferência (transfer_pair_id, SEM ofx_id) fica FORA —
+ * ela não existe no OFX importado da conta e contá-la no banco duplicava o
+ * lançamento (Pix de R$ 500 em 13/10) e fabricava diferença nos dias
+ * anteriores. O parâmetro ofxIds é mantido por compatibilidade com as
+ * chamadas existentes e não altera o resultado.
  */
-export function isBankSide(t: any, ofxIds: Set<string>): boolean {
-  return !!t?.ofx_id || (!!t?.transfer_pair_id && ofxIds.has(String(t.transfer_pair_id)))
+export function isBankSide(t: any, _ofxIds?: Set<string>): boolean {
+  return !!t?.ofx_id
 }
 
 /** ids das pernas vindas do extrato OFX (para casar pares de transferência). */
