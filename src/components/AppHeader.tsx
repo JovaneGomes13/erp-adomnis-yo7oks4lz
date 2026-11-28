@@ -11,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useLocation, Link } from 'react-router-dom'
+import { reportClientError } from '@/lib/report-client-error'
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -158,6 +159,8 @@ class HeaderBoundary extends Component<
   }
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('[AppHeader] erro no cabeçalho global:', error, info.componentStack)
+    // Fire-and-forget: chega aos logs do servidor com prefixo CLIENT_ERROR
+    reportClientError(error, info.componentStack)
   }
   render() {
     return this.state.failed ? this.props.fallback : this.props.children
