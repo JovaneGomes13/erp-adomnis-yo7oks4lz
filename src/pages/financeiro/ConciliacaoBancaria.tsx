@@ -634,9 +634,12 @@ export default function ConciliacaoBancaria() {
           </TabsTrigger>
         </TabsList>
 
+        {/* data-[state=inactive]:hidden garante que painéis inativos NÃO ocupem
+            espaço: as classes flex/overflow sobrescrevem o atributo hidden do
+            Radix, empilhando painéis e criando o vão em branco sob as abas. */}
         <TabsContent
           value="pendentes"
-          className="flex-1 flex gap-3 overflow-hidden mt-0 px-4 pt-2 pb-4"
+          className="flex-1 flex gap-3 overflow-hidden mt-0 px-4 pt-2 pb-4 data-[state=inactive]:hidden"
         >
           <Card className="w-1/3 flex flex-col border-[#e6e6e6]">
             <div className="px-2 py-1 border-b bg-slate-50 font-semibold text-sm">
@@ -1016,7 +1019,10 @@ export default function ConciliacaoBancaria() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="movimentacoes" className="flex-1 px-4 pt-2 pb-4 mt-0 overflow-y-auto">
+        <TabsContent
+          value="movimentacoes"
+          className="flex-1 px-4 pt-2 pb-4 mt-0 overflow-y-auto data-[state=inactive]:hidden"
+        >
           <Card>
             <Table>
               <TableHeader>
@@ -1082,7 +1088,10 @@ export default function ConciliacaoBancaria() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="saldos" className="flex-1 px-4 pt-2 pb-4 mt-0 overflow-y-auto">
+        <TabsContent
+          value="saldos"
+          className="flex-1 px-4 pt-2 pb-4 mt-0 overflow-y-auto data-[state=inactive]:hidden"
+        >
           <p className="sr-only">
             Colunas: Data, Saldo no sistema, Saldo no banco e Diferença — clique em uma data para
             ver o desmembramento do dia.
