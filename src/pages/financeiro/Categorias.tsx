@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Plus, Trash, Edit, ChevronRight, ChevronDown } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -16,7 +16,6 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
   DialogFooter,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -91,11 +90,81 @@ export default function CategoriasFinanceiras() {
 
   const toggleExpand = (id: string) => setExpanded((prev) => ({ ...prev, [id]: !prev[id] }))
 
-  const buildTree = (cats: any[], parentId: string | null = null): any[] => {
-    return cats
-      .filter((c) => (c.parent_id || null) === parentId)
-      .map((c) => ({ ...c, children: buildTree(cats, c.id) }))
+  /** Descendentes de um nó (para nunca oferecê-los como "Categoria Pai" e evitar ciclo). */
+  const descendantIds = (cats: any[], rootId: string): Set<string> => {
+    const childrenOf = new Map<string, string[]>()
+    for (const c of cats) {
+      const pid = c.parent_id || ''
+      if (pid && pid !== c.id) {
+        const arr = childrenOf.get(pid) ?? []
+        arr.push(c.id)
+        childrenOf.set(pid, arr)
+      }
+    }
+    const result = new Set<string>()
+    const stack = [rootId]
+    while (stack.length) {
+      const cur = stack.pop()!
+      for (const childId of childrenOf.get(cur) ?? []) {
+        if (!result.has(childId)) {
+          result.add(childId)
+          stack.push(childId)
+        }
+      }
+    }
+    return result
+  }
+
+  /**
+   * Monta a árvore de categorias à prova de duplicação e de crash:
+   * - cada nó entra UMA única vez (guard `emitted`): nem ciclo, nem raiz
+   *   repetida, nem stack overflow por referência circular;
+   * - pai inexistente na lista (ou do outro tipo, ex. Despesa apontando para
+   *   Receita) vira raiz provisória em vez de sumir ou quebrar o render;
+   * - auto-referência (parent_id = próprio id) é ignorada.
+   */
+  const buildTree = (cats: any[]): any[] => {
+    const childrenOf = new Map<string, any[]>()
+    const ids = new Set(cats.map((c) => c.id))
+    const typeOf = new Map(cats.map((c) => [c.id, c.type]))
+
+    for (const c of cats) {
+      const pid = c.parent_id || ''
+      if (!pid || pid === c.id) continue
+      // só pendura se o pai está na MESMA lista (mesmo tipo/aba)
+      if (!ids.has(pid) || typeOf.get(pid) !== c.type) continue
+      const arr = childrenOf.get(pid) ?? []
+      arr.push(c)
+      childrenOf.set(pid, arr)
+    }
+
+    const emitted = new Set<string>()
+    const attach = (node: any): any => {
+      emitted.add(node.id)
+      const children = (childrenOf.get(node.id) ?? [])
+        .filter((child) => !emitted.has(child.id))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map(attach)
+      return { ...node, children }
+    }
+
+    const roots = cats
+      .filter((c) => {
+        const pid = c.parent_id || ''
+        return !pid || pid === c.id || !ids.has(pid) || typeOf.get(pid) !== c.type
+      })
       .sort((a, b) => a.name.localeCompare(b.name))
+
+    const tree: any[] = []
+    for (const root of roots) {
+      if (!emitted.has(root.id)) tree.push(attach(root))
+    }
+    // Rede de segurança: qualquer nó que sobrou (ciclo impossível de enraizar)
+    // entra como raiz, sem estourar a pilha.
+    for (const c of cats) {
+      if (!emitted.has(c.id)) tree.push(attach(c))
+    }
+    return tree
   }
 
   const renderTree = (nodes: any[], level = 0) => {
@@ -173,8 +242,11 @@ export default function CategoriasFinanceiras() {
     })
   }
 
-  const currentCategories = categories.filter((c) => c.type === tab)
-  const tree = buildTree(currentCategories)
+  const currentCategories = useMemo(
+    () => categories.filter((c) => c.type === tab),
+    [categories, tab],
+  )
+  const tree = useMemo(() => buildTree(currentCategories), [currentCategories])
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
@@ -217,18 +289,20 @@ export default function CategoriasFinanceiras() {
           </DialogHeader>
           <form onSubmit={handleSubmit} className="space-y-4 mt-2">
             <div className="space-y-2">
-              <Label>Descrição da conta</Label>
+              <Label htmlFor="cat-name">Descrição da conta</Label>
               <Input
+                id="cat-name"
                 name="name"
                 defaultValue={editing?.name}
                 required
+                autoComplete="off"
                 placeholder="Ex: 3.01 Receitas Vendas"
               />
             </div>
             <div className="space-y-2">
-              <Label>Categoria Pai (Opcional)</Label>
+              <Label htmlFor="cat-parent">Categoria Pai (Opcional)</Label>
               <Select name="parent_id" defaultValue={parentForNew || undefined}>
-                <SelectTrigger>
+                <SelectTrigger id="cat-parent">
                   <SelectValue placeholder="Raiz (Nível 1)" />
                 </SelectTrigger>
                 <SelectContent>
@@ -236,7 +310,10 @@ export default function CategoriasFinanceiras() {
                     -- Raiz (Nível 1) --
                   </SelectItem>
                   {currentCategories
-                    .filter((c) => c.id !== editing?.id)
+                    .filter((c) => {
+                      if (c.id === editing?.id) return false
+                      return !descendantIds(currentCategories, editing?.id ?? '').has(c.id)
+                    })
                     .map((c) => (
                       <SelectItem key={c.id} value={c.id}>
                         {c.name}
@@ -266,16 +343,7 @@ export default function CategoriasFinanceiras() {
             </TabsList>
           </div>
           <CardContent className="p-0">
-            <TabsContent value="Receita" className="m-0 border-none outline-none">
-              {tree.length > 0 ? (
-                renderTree(tree)
-              ) : (
-                <div className="p-8 text-center text-muted-foreground">
-                  Nenhuma categoria encontrada.
-                </div>
-              )}
-            </TabsContent>
-            <TabsContent value="Despesa" className="m-0 border-none outline-none">
+            <TabsContent value={tab} className="m-0 border-none outline-none">
               {tree.length > 0 ? (
                 renderTree(tree)
               ) : (
