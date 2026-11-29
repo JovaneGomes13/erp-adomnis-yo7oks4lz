@@ -78,6 +78,15 @@ function titlePeriod(t: { competence_date?: string; due_date: string }): string 
 }
 
 /**
+ * Título no período: mensal ("2026-01" casa com o mês) ou anual ("2026"
+ * casa com qualquer mês do ano). Comparar titlePeriod(t) === period direto
+ * quebrava a visão anual — "2026-03" nunca é igual a "2026".
+ */
+function inPeriod(t: { competence_date?: string; due_date: string }, period: string): boolean {
+  return titlePeriod(t).slice(0, period.length) === period
+}
+
+/**
  * Caminho de nomes da categoria (categoria + ancestrais), para classificar
  * custo × despesa pela estrutura real do plano de contas (ex.: "2.02 Custos
  * e Produtos" → "2.02.01 Custo da Mercadoria Vendida").
@@ -140,7 +149,7 @@ export function getDrePeriod(
 
   const receita =
     receivables
-      .filter((t) => t.status !== 'Cancelado' && t.status !== 'Perda' && titlePeriod(t) === period)
+      .filter((t) => t.status !== 'Cancelado' && t.status !== 'Perda' && inPeriod(t, period))
       .reduce((a, t) => a + (Number(t.amount) || 0), 0) +
     periodAdjustments
       .filter((a) => !a.payable_id)
@@ -153,7 +162,7 @@ export function getDrePeriod(
 
   const { custos, despesas } = payables.reduce(
     (acc, p) => {
-      if (p.status === 'Cancelado' || titlePeriod(p) !== period) return acc
+      if (p.status === 'Cancelado' || !inPeriod(p, period)) return acc
       if (isCostPayable(p, categories)) acc.custos += Number(p.amount) || 0
       else acc.despesas += Number(p.amount) || 0
       return acc
@@ -193,14 +202,14 @@ export function getDreCategoryLines(
 
   for (const r of receivables) {
     if (r.status === 'Cancelado' || r.status === 'Perda') continue
-    if (titlePeriod(r) !== period) continue
+    if (!inPeriod(r, period)) continue
     const id = r.category_id || 'sem'
     bump(id, nameOf(r.category_id) || 'Sem categoria', 'receita', Number(r.amount) || 0)
   }
 
   for (const p of payables) {
     if (p.status === 'Cancelado') continue
-    if (titlePeriod(p) !== period) continue
+    if (!inPeriod(p, period)) continue
     const id = p.category_id || 'sem'
     const group = isCostPayable(p, categories) ? 'custo' : 'despesa'
     bump(id, nameOf(p.category_id) || 'Sem categoria', group, Number(p.amount) || 0)
@@ -248,7 +257,7 @@ export function getDreGroupLines(
 
   for (const r of receivables) {
     if (r.status === 'Cancelado' || r.status === 'Perda') continue
-    if (titlePeriod(r) !== period) continue
+    if (!inPeriod(r, period)) continue
     bump(
       'receita',
       r.category_id || 'sem',
@@ -270,7 +279,7 @@ export function getDreGroupLines(
   }
   for (const p of payables) {
     if (p.status === 'Cancelado') continue
-    if (titlePeriod(p) !== period) continue
+    if (!inPeriod(p, period)) continue
     const group: CategoryLine['group'] = isCostPayable(p, categories) ? 'custo' : 'despesa'
     bump(
       group,
