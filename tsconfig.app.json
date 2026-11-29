@@ -18,8 +18,7 @@
     "noImplicitAny": false,
     "noFallthroughCasesInSwitch": false,
     "paths": {
-      "*/*": ["./*"],
-      "@/*": ["./src/*"]
+    "@/*": ["./src/*"]
     }
   },
   "include": ["src", "tailwind.config.ts", "*.tsx"]
