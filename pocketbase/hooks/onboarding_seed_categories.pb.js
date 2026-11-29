@@ -1,15 +1,17 @@
 //
-// FASE 1 DO ONBOARDING — seed do plano de contas padrão da NOVA empresa.
+// PRODUTOS E SERVIÇOS — adaptação do plano de contas ao TIPO de empresa.
 //
-// Chamado pelo frontend após criar a empresa e vincular o usuário (rota
-// /onboarding, visível para usuários sem company). Autenticado: o endpoint
-// é o "seed" do assistente e só CRIA categorias para uma empresa informada.
-// Idempotente: se a empresa já tem categorias próprias, nada é criado
-// (protege contra duplo clique também).
+// O endpoint onboarding/seed-categories agora recebe company_type no body
+// (servicos | comercio | ambos, do select do assistente /onboarding) e semeia
+// a variante correspondente. Sem company_type no body → variante "ambos"
+// (plano completo, compatível com chamadas antigas).
 //
-// Regras do projeto respeitadas: nenhuma declaração top-level referenciada
-// dentro de callbacks (JSVM executa callbacks em pool separado) — todo o
-// código fica inline no corpo do handler.
+// EMPRESAS EXISTENTES NÃO SÃO TOCADAS: o seed continua idempotente — se a
+// empresa já tem QUALQUER categoria própria, sai sem criar nada. A S2
+// (hq1lxlnld8bbcmr) e a Teste2 jamais passam por aqui (têm categorias).
+//
+// Guarda de numeração (0.0.151) mantida: nó numerado fora do pai da própria
+// numeração derruba a chamada com BadRequestError — árvore nunca torta.
 //
 routerAdd(
   'POST',
@@ -21,6 +23,7 @@ routerAdd(
     if (!companyId) {
       throw new BadRequestError('company_id é obrigatório')
     }
+    const companyType = body.company_type || 'ambos'
 
     // Empresa precisa existir (o id chega da tela que acabou de criá-la).
     let company = null
@@ -93,22 +96,46 @@ routerAdd(
       return record.id
     }
 
-    // Plano de contas padrão para MEI/ME de comércio e serviços, na MESMA
-    // hierarquia já usada pelo ERP (grupos 1. Receitas / 2. Despesas com
-    // subgrupos numerados), adaptado ao schema real (name, type
-    // Receita|Despesa, parent_id, company).
-    //
-    // FORMATO OFICIAL aprovado pelo dono do projeto ("pode seguir esse nível
-    // hierárquico com as numerações", 4 níveis). CADA nó é gravado com o
-    // número prefixado no name e o parent_id re-verificado ANTES do save
-    // (guarda de numeração): o pai de um "a.b.c..." sempre tem o prefixo
-    // "a.b" — elimina a classe de bug de nó pendurado no grupo errado (p.ex.
-    // "2.02.01 Fornecedores / Mercadorias" sob "2.01.03.02 Juros e Multas",
-    // que desalinha DRE e fluxo de caixa). Conteúdo: APENAS o plano
-    // genérico/hierárquico — nenhuma categoria personalizada de contabilidade
-    // de empresa específica (S2: Anuidade CRC, Confraternização, Combustível,
-    // Correios, etc.) entra no seed de empresas novas.
+    // Raiz comum às variantes.
     const r1 = createCat('1. Receitas', 'Receita')
+    const d1 = createCat('2. Despesas', 'Despesa')
+
+    if (companyType === 'servicos') {
+      // VARIANTE SERVIÇOS: receita de serviços em destaque; sem custo de
+      // mercadorias; despesas operacionais enxutas.
+      const r11 = createCat('1.01 Receitas de Serviços', 'Receita', r1)
+      createCat('1.01.01 Serviços prestados', 'Receita', r11)
+      createCat('1.01.01.01 Serviços contínuos', 'Receita', r11)
+      createCat('1.01.01.02 Serviços eventuais', 'Receita', r11)
+      const r12 = createCat('1.02 Receitas Financeiras', 'Receita', r1)
+      createCat('1.02.01 Rendimentos e juros recebidos', 'Receita', r12)
+      const r13 = createCat('1.03 Outras Receitas', 'Receita', r1)
+      createCat('1.03.01 Reembolsos e indenizações', 'Receita', r13)
+      createCat('1.03.02 Vendas de ativos', 'Receita', r13)
+
+      const d21 = createCat('2.01 Despesas Operacionais', 'Despesa', d1)
+      const d211 = createCat('2.01.01 Despesas com Pessoal', 'Despesa', d21)
+      createCat('2.01.01.01 Salários e Pró-labore', 'Despesa', d211)
+      createCat('2.01.01.02 Encargos e Benefícios', 'Despesa', d211)
+      const d212 = createCat('2.01.02 Despesas Administrativas', 'Despesa', d21)
+      createCat('2.01.02.01 Aluguel', 'Despesa', d212)
+      createCat('2.01.02.02 Água, Luz e Telefone', 'Despesa', d212)
+      createCat('2.01.02.03 Internet', 'Despesa', d212)
+      createCat('2.01.02.04 Marketing', 'Despesa', d212)
+      createCat('2.01.02.05 Transporte', 'Despesa', d212)
+      const d213 = createCat('2.01.03 Despesas Financeiras', 'Despesa', d21)
+      createCat('2.01.03.01 Tarifas Bancárias', 'Despesa', d213)
+      createCat('2.01.03.02 Juros e Multas', 'Despesa', d213)
+      const d23 = createCat('2.03 Impostos e Taxas', 'Despesa', d1)
+      createCat('2.03.01 Impostos sobre Serviços', 'Despesa', d23)
+      const d24 = createCat('2.04 Outras Obrigações', 'Despesa', d1)
+      createCat('2.04.01 Outras Despesas', 'Despesa', d24)
+
+      return e.json(200, { created: createdCount, skipped: false, variant: 'servicos' })
+    }
+
+    // VARIANTE COMÉRCIO (comercio | ambos | sem tipo no body): o plano
+    // oficial aprovado pelo dono (0.0.151), com custo de mercadorias.
     const r11 = createCat('1.01 Receitas de Vendas e Serviços', 'Receita', r1)
     createCat('1.01.01 Vendas de mercadorias', 'Receita', r11)
     createCat('1.01.02 Serviços prestados', 'Receita', r11)
@@ -118,7 +145,6 @@ routerAdd(
     createCat('1.03.01 Reembolsos e indenizações', 'Receita', r13)
     createCat('1.03.02 Vendas de ativos', 'Receita', r13)
 
-    const d1 = createCat('2. Despesas', 'Despesa')
     const d21 = createCat('2.01 Despesas Operacionais', 'Despesa', d1)
     const d211 = createCat('2.01.01 Despesas com Pessoal', 'Despesa', d21)
     createCat('2.01.01.01 Salários e Pró-labore', 'Despesa', d211)
@@ -139,7 +165,7 @@ routerAdd(
     const d24 = createCat('2.04 Outras Obrigações', 'Despesa', d1)
     createCat('2.04.01 Outras Despesas', 'Despesa', d24)
 
-    return e.json(200, { created: createdCount, skipped: false })
+    return e.json(200, { created: createdCount, skipped: false, variant: 'comercio' })
   },
   $apis.requireAuth(),
 )
