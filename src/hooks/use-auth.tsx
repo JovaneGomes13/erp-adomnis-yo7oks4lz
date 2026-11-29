@@ -74,12 +74,26 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         // traz o registro atual do servidor antes de resolver a empresa.
         await pb.collection('users').authRefresh()
       } catch (e) {
+        // Sessão inválida/expirada: limpa TUDO (token + localStorage podre) —
+        // o guard (RequireAuth) manda para /login. Falha de rede momentânea
+        // também cai aqui: melhor relogar do que renderizar com sessão podre.
         console.error('Sessão inválida/expirada — limpando authStore', e)
-        pb.authStore.clear()
+        try {
+          pb.authStore.clear()
+        } catch {
+          /* authStore corrompido além do clear: segue sem sessão */
+        }
         setLoading(false)
         return
       }
-      await loadCompany(pb.authStore.record)
+      try {
+        await loadCompany(pb.authStore.record)
+      } catch (e) {
+        // Falha ao carregar a empresa NUNCA pode quebrar a renderização:
+        // segue sem companyId (guard manda ao /onboarding).
+        console.error('Falha ao resolver empresa no bootstrap', e)
+        setCompany(null)
+      }
       setLoading(false)
     }
 
@@ -87,7 +101,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     const unsubscribe = pb.authStore.onChange((_token, record) => {
       setUser(record)
-      loadCompany(record)
+      // O callback do authStore roda fora do React (ex.: token morto detectado
+      // em outra aba/request): qualquer falha aqui derrubaria a rota atual no
+      // ErrorBoundary. Isolada — o erro é logado, a UI segue de pé.
+      try {
+        void loadCompany(record)
+      } catch (e) {
+        console.error('Falha ao recarregar empresa no onChange do authStore', e)
+      }
     })
 
     return () => {

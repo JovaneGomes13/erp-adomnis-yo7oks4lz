@@ -126,6 +126,15 @@ export default function Index() {
 
       const lowStock = products.filter((p) => Number(p.stock) <= 5)
 
+      // current_balance é number NULLABLE no schema (bank_accounts): um saldo
+      // null/undefined aqui derrubava "/" no ErrorBoundary na 1ª renderização
+      // (b.current_balance.toLocaleString não existe em null). Normaliza ANTES
+      // de chegar ao render — nenhum valor não-numérico sai deste ponto.
+      const safeBanks = (Array.isArray(banks) ? banks : []).map((b) => ({
+        ...b,
+        current_balance: Number(b?.current_balance ?? 0) || 0,
+      }))
+
       setData({
         payablesToday: pT,
         payablesOverdue: pO,
@@ -133,7 +142,7 @@ export default function Index() {
         receivablesToday: rT,
         receivablesOverdue: rO,
         receivablesUpcoming: rU,
-        banks,
+        banks: safeBanks,
         salesToday: sT,
         lowStock,
       })
@@ -165,7 +174,14 @@ export default function Index() {
   })
   useRealtime('sales', loadCharts)
 
-  const bankTotal = data.banks.reduce((acc, b) => acc + b.current_balance, 0)
+  // Defensive duplo: mesmo se um dia um bank escapar da normalização (ex.:
+  // realtime chegando entre load e render), o render nunca lança.
+  const bankTotal = data.banks.reduce((acc, b) => acc + (Number(b?.current_balance) || 0), 0)
+  const bankNameOf = (b: any) => String(b?.name ?? 'Conta')
+  const bankBalanceOf = (b: any) =>
+    (Number(b?.current_balance) || 0).toLocaleString('pt-BR', {
+      minimumFractionDigits: 2,
+    })
 
   return (
     <div className="space-y-6 animate-fade-in-up">
@@ -259,10 +275,8 @@ export default function Index() {
             <div className="space-y-4 flex-1">
               {data.banks.slice(0, 3).map((b) => (
                 <div key={b.id} className="flex justify-between items-center">
-                  <span className="font-medium text-sm text-muted-foreground">{b.name}</span>
-                  <span className="font-semibold text-foreground">
-                    R$ {b.current_balance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                  </span>
+                  <span className="font-medium text-sm text-muted-foreground">{bankNameOf(b)}</span>
+                  <span className="font-semibold text-foreground">R$ {bankBalanceOf(b)}</span>
                 </div>
               ))}
             </div>

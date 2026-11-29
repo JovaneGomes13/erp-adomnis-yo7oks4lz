@@ -1,4 +1,5 @@
 import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom'
+import pb from '@/lib/pocketbase/client'
 import { Toaster } from '@/components/ui/toaster'
 import { AuthProvider, useAuth } from '@/hooks/use-auth'
 import Login from './pages/Login'
@@ -65,7 +66,16 @@ function RequireAuth() {
       </div>
     )
   }
+  // Sem usuário no contexto: o AuthProvider já limpou a sessão (inválida,
+  // expirada ou inexistente) — vai para /login. NUNCA renderiza a tela.
   if (!user) {
+    return <Navigate to="/login" replace state={{ from: location.pathname }} />
+  }
+  // Defesa em profundidade: usuário presente mas SEM token válido no authStore
+  // (sessão morreu no meio do uso, localStorage podre) — limpa e vai ao login
+  // em vez de renderizar a rota com credenciais mortas.
+  if (!pb.authStore.isValid) {
+    pb.authStore.clear()
     return <Navigate to="/login" replace state={{ from: location.pathname }} />
   }
   // Sem empresa vinculada: assistente de criação (self-service, sem painel).

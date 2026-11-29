@@ -210,7 +210,15 @@ export default function ContasFinanceiras() {
     }
   }
 
-  const totalBalance = accounts.reduce((acc, account) => acc + account.current_balance, 0)
+  // current_balance é number NULLABLE no schema (bank_accounts): normaliza antes
+  // de formatar — um saldo null/undefined lançava TypeError e derrubava a rota
+  // /financeiro/contas no ErrorBoundary. Mesma proteção do Dashboard.
+  const totalBalance = accounts.reduce(
+    (acc, account) => acc + (Number(account?.current_balance) || 0),
+    0,
+  )
+  const saldoOf = (conta: any) =>
+    (Number(conta?.current_balance) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })
   const isCaixinha = selectedType === 'caixinha'
 
   return (
@@ -446,7 +454,7 @@ export default function ContasFinanceiras() {
                     {conta.type === 'caixinha' ? '-' : conta.bank_name || '-'}
                   </TableCell>
                   <TableCell className="text-right font-bold text-lg text-foreground">
-                    R$ {conta.current_balance.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    R$ {saldoOf(conta)}
                   </TableCell>
                   <TableCell>
                     <div className="flex justify-end gap-1">
