@@ -34,7 +34,7 @@ import {
 } from '@/components/ui/dialog'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/hooks/use-auth'
-import pb from '@/lib/pocketbase/client'
+import { pb } from '@/lib/pocketbase/client'
 import { withCompanyFilter, withCompany } from '@/lib/company'
 import { useRealtime } from '@/hooks/use-realtime'
 import { cn } from '@/lib/utils'
@@ -154,9 +154,11 @@ export default function ContasFinanceiras() {
     e.preventDefault()
     const fd = new FormData(e.currentTarget)
     try {
-      // Em edição NÃO enviamos current_balance: o saldo corrente é mantido
-      // exclusivamente pelo hook on_bank_transaction_balance no backend.
-      // O campo de formulário define apenas o saldo inicial na criação.
+      // O campo "balance" do formulário é o SALDO INICIAL da conta. Na criação
+      // define o current_balance; na edição ele corrige o saldo (caso relatado:
+      // 0,00 → R$ 100,00 não gravava porque o update nunca enviava o campo).
+      // O saldo corrente do dia a dia continua sendo mantido pelo hook
+      // on_bank_transaction_balance no backend.
       const data: Record<string, any> = {
         user_id: user?.id,
         name: fd.get('name'),
@@ -165,9 +167,7 @@ export default function ContasFinanceiras() {
         agency: fd.get('agency') || '',
         account_number: fd.get('account_number') || '',
         opening_balance_date: fd.get('opening_balance_date') || new Date().toISOString(),
-      }
-      if (!editingId) {
-        data.current_balance = parseFloat(fd.get('balance') as string) || 0
+        current_balance: parseFloat(fd.get('balance') as string) || 0,
       }
 
       if (editingId) {
@@ -206,7 +206,13 @@ export default function ContasFinanceiras() {
       await pb.collection('bank_accounts').delete(id)
       toast({ title: 'Sucesso', description: 'Conta financeira excluída.' })
     } catch (e: any) {
-      toast({ title: 'Erro', description: 'Erro ao excluir conta.', variant: 'destructive' })
+      // O hook on_bank_account_protect bloqueia a exclusão de contas com
+      // movimentações (400 do servidor) — mostra o motivo real, não falha genérica.
+      toast({
+        title: 'Exclusão não permitida',
+        description: describeAccountError(e),
+        variant: 'destructive',
+      })
     }
   }
 
@@ -361,16 +367,28 @@ export default function ContasFinanceiras() {
                   )}
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
-                      <Label>Saldo Inicial (R$)</Label>
+                      <Label>
+                        {editingId
+                          ? 'Saldo Inicial (R$) — correção manual do saldo'
+                          : 'Saldo Inicial (R$)'}
+                      </Label>
                       <Input
                         name="balance"
                         type="number"
                         step="0.01"
                         required
                         defaultValue={
-                          editingId ? accounts.find((a) => a.id === editingId)?.current_balance : 0
+                          editingId
+                            ? Number(accounts.find((a) => a.id === editingId)?.current_balance) || 0
+                            : 0
                         }
                       />
+                      {editingId && (
+                        <p className="text-xs text-muted-foreground">
+                          Editar este campo ajusta o saldo da conta. As movimentações (extrato,
+                          conciliação e DRE) permanecem intactas.
+                        </p>
+                      )}
                     </div>
                     <div className="space-y-2">
                       <Label>Data Inicial do Saldo *</Label>

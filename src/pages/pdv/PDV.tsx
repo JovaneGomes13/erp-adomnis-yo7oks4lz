@@ -24,11 +24,11 @@ import {
   DialogFooter,
   DialogDescription,
 } from '@/components/ui/dialog'
-import { NovaMovimentacaoModal } from '@/components/pdv/NovaMovimentacaoModal'
 import { useToast } from '@/hooks/use-toast'
-import { addMovement } from '@/stores/useFinancialStore'
 import { addNfce } from '@/stores/useNfceStore'
-import pb from '@/lib/pocketbase/client'
+import { pb } from '@/lib/pocketbase/client'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { Wrench, ArrowDownToLine, ArrowUpFromLine, ReceiptText } from 'lucide-react'
 import { getBankAccounts } from '@/services/financial'
 import { withCompanyFilter, withCompany, strictCompanyFilter } from '@/lib/company'
 import { useRealtime } from '@/hooks/use-realtime'
@@ -81,6 +81,12 @@ export default function PDV() {
   const [showPayment, setShowPayment] = useState(false)
   const [paymentMethod, setPaymentMethod] = useState('Dinheiro')
   const [isProcessing, setIsProcessing] = useState(false)
+  // Movimentos de caixa (Entrada/Sangria) sobre a conta "Caixa Geral"
+  // (coleção cash_movements, backend 0.0.153).
+  const [cashModal, setCashModal] = useState<null | 'reforco' | 'sangria'>(null)
+  const [cashAmount, setCashAmount] = useState('')
+  const [cashDescription, setCashDescription] = useState('')
+  const [cashSaving, setCashSaving] = useState(false)
 
   const loadProducts = async () => {
     try {
@@ -97,7 +103,11 @@ export default function PDV() {
     try {
       const accs = await getBankAccounts()
       setBankAccounts(accs)
-      const caixa = accs.find((a: any) => a.name?.toLowerCase().includes('caixa'))
+      // Conta "Caixa Geral" do PDV (bank_accounts.kind = 'caixa_geral'):
+      // destino das entradas/saídas de caixa e da entrada à vista da venda.
+      const caixa =
+        accs.find((a: any) => a.kind === 'caixa_geral') ||
+        accs.find((a: any) => a.name?.toLowerCase().includes('caixa'))
       setBankAccountId((prev) => prev || caixa?.id || accs[0]?.id || '')
     } catch (e) {
       console.error(e)
@@ -144,9 +154,12 @@ export default function PDV() {
     if (e?.action) loadProducts()
   })
 
+  // PRODUTOS E SERVIÇOS (item_kind do backend 0.0.153): serviços não têm
+  // estoque — são sempre vendáveis; produtos exigem saldo > 0.
+  const isServiceItem = (p: any) => (p.item_kind || 'produto') === 'servico'
   const filteredProducts = products.filter(
     (p) =>
-      (p.stock || 0) > 0 &&
+      (isServiceItem(p) || (p.stock || 0) > 0) &&
       (p.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
         (p.ean || '').includes(searchTerm) ||
         (p.sku || '').toLowerCase().includes(searchTerm.toLowerCase())),
@@ -167,7 +180,7 @@ export default function PDV() {
   }
 
   const addToCart = (product: any) => {
-    if ((product.stock || 0) <= 0) {
+    if (!isServiceItem(product) && (product.stock || 0) <= 0) {
       toast({
         title: 'Estoque Esgotado',
         description: 'Não há saldo para vender este item.',
@@ -211,16 +224,63 @@ export default function PDV() {
     0,
   )
 
-  const handleMovimentacaoSave = (mov: any) => {
-    addMovement(mov)
-    toast({
-      title: 'Movimentação Salva',
-      description: 'Registro de caixa computado com sucesso.',
-      className: 'bg-emerald-50 border-emerald-200',
-    })
-  }
+  const isCashMethod = (m: string) => ['Dinheiro', 'PIX', 'Cartão'].includes(m)
 
-  const isCashMethod = (m: string) => m === 'Dinheiro' || m === 'PIX' || m === 'Cartão Débito'
+  // Entrada (reforço) e Sangria (saída) — grava em cash_movements sobre a
+  // conta "Caixa Geral". O espelho financeiro (bank_transaction) e o saldo
+  // são mantidos pelo hook on_cash_movement no servidor.
+  const handleCashSave = async () => {
+    const amount = parseFloat(cashAmount.replace(',', '.'))
+    const caixaGeral = bankAccounts.find((a: any) => a.kind === 'caixa_geral')
+    if (!caixaGeral) {
+      toast({
+        title: 'Caixa Geral não encontrada',
+        description: 'Nenhuma conta "Caixa Geral" está cadastrada nesta empresa.',
+        variant: 'destructive',
+      })
+      return
+    }
+    if (isNaN(amount) || amount <= 0) {
+      toast({
+        title: 'Valor inválido',
+        description: 'Informe um valor maior que zero.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setCashSaving(true)
+    try {
+      await pb.collection('cash_movements').create(
+        withCompany({
+          user_id: user?.id,
+          account_id: caixaGeral.id,
+          kind: cashModal,
+          amount,
+          method: 'dinheiro',
+          description:
+            cashDescription ||
+            (cashModal === 'reforco' ? 'Reforço de caixa (PDV)' : 'Sangria de caixa (PDV)'),
+          movement_date: new Date().toISOString(),
+        }),
+      )
+      toast({
+        title: cashModal === 'reforco' ? 'Entrada registrada' : 'Sangria registrada',
+        description: `Movimento no Caixa Geral: R$ ${amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+        className: 'bg-emerald-50 border-emerald-200',
+      })
+      setCashModal(null)
+      setCashAmount('')
+      setCashDescription('')
+    } catch (error: any) {
+      toast({
+        title: 'Erro ao registrar movimento',
+        description: error?.response?.message || error?.message || 'Tente novamente.',
+        variant: 'destructive',
+      })
+    } finally {
+      setCashSaving(false)
+    }
+  }
 
   const handleFinalize = async () => {
     if (isProcessing) return
@@ -297,6 +357,7 @@ export default function PDV() {
             user_id,
             sale_id: sale.id,
             product_id: item.product.id,
+            item_kind: isServiceItem(item.product) ? 'servico' : 'produto',
             quantity: qty,
             unit_price: price,
             total_price: Number((qty * price).toFixed(2)),
@@ -376,8 +437,42 @@ export default function PDV() {
             Terminal otimizado para operações rápidas.
           </p>
         </div>
-        <div>
-          <NovaMovimentacaoModal onSave={handleMovimentacaoSave} />
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button
+            variant="outline"
+            className="border-emerald-500 text-emerald-700 hover:bg-emerald-50"
+            onClick={() => {
+              setCashModal('reforco')
+              setCashAmount('')
+              setCashDescription('')
+            }}
+          >
+            <ArrowDownToLine className="mr-2 h-4 w-4" /> Entrada
+          </Button>
+          <Button
+            variant="outline"
+            className="border-rose-500 text-rose-700 hover:bg-rose-50"
+            onClick={() => {
+              setCashModal('sangria')
+              setCashAmount('')
+              setCashDescription('')
+            }}
+          >
+            <ArrowUpFromLine className="mr-2 h-4 w-4" /> Sangria
+          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span tabIndex={0} className="inline-flex rounded-md">
+                <Button variant="outline" disabled>
+                  <ReceiptText className="mr-2 h-4 w-4" /> NFC-e
+                </Button>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>
+              NFC-e desabilitada: é necessário um certificado digital A1 (Configurações Fiscais)
+              para emitir.
+            </TooltipContent>
+          </Tooltip>
         </div>
       </div>
 
@@ -406,8 +501,17 @@ export default function PDV() {
                   onClick={() => setSelectedProduct(prod)}
                 >
                   <CardContent className="p-4 flex flex-col items-center justify-center text-center min-h-[120px]">
-                    <Package className="w-8 h-8 text-muted-foreground mb-2 opacity-50 group-hover:opacity-100 group-hover:text-[#024756] transition-colors" />
+                    {isServiceItem(prod) ? (
+                      <Wrench className="w-8 h-8 text-muted-foreground mb-2 opacity-50 group-hover:opacity-100 group-hover:text-[#024756] transition-colors" />
+                    ) : (
+                      <Package className="w-8 h-8 text-muted-foreground mb-2 opacity-50 group-hover:opacity-100 group-hover:text-[#024756] transition-colors" />
+                    )}
                     <span className="font-medium text-xs mb-1 line-clamp-2">{prod.name}</span>
+                    {isServiceItem(prod) && (
+                      <span className="text-[10px] uppercase tracking-wide text-sky-700 bg-sky-50 border border-sky-200 rounded px-1.5 py-0.5 mb-1">
+                        Serviço
+                      </span>
+                    )}
                     <span className="text-[#024756] font-bold text-sm">
                       R${' '}
                       {(Number(prod.price) || 0).toLocaleString('pt-BR', {
@@ -541,7 +645,9 @@ export default function PDV() {
                   })}
                 </p>
                 <p className="text-sm font-medium text-muted-foreground mt-3 bg-muted/50 px-3 py-1 rounded-full inline-block">
-                  Estoque: {selectedProduct.stock} {selectedProduct.unit_of_measure || 'UN'}
+                  {isServiceItem(selectedProduct)
+                    ? 'Serviço — sem controle de estoque'
+                    : `Estoque: ${selectedProduct.stock} ${selectedProduct.unit_of_measure || 'UN'}`}
                 </p>
               </div>
             </div>
@@ -611,7 +717,7 @@ export default function PDV() {
             )}
 
             <div className="grid grid-cols-2 gap-3">
-              {['Dinheiro', 'PIX', 'Cartão Crédito', 'Cartão Débito'].map((method) => (
+              {['Dinheiro', 'PIX', 'Cartão'].map((method) => (
                 <Button
                   key={method}
                   variant={paymentMethod === method ? 'default' : 'outline'}
@@ -658,6 +764,80 @@ export default function PDV() {
                 </>
               ) : (
                 'Confirmar Pagamento'
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Entrada (reforço) / Sangria (saída) de caixa — coleção cash_movements */}
+      <Dialog
+        open={!!cashModal}
+        onOpenChange={(o) => !cashSaving && setCashModal(o ? cashModal : null)}
+      >
+        <DialogContent className="sm:max-w-[420px] border-[#e6e6e6]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              {cashModal === 'reforco' ? (
+                <ArrowDownToLine className="w-5 h-5 text-emerald-600" />
+              ) : (
+                <ArrowUpFromLine className="w-5 h-5 text-rose-600" />
+              )}
+              {cashModal === 'reforco' ? 'Entrada de caixa (reforço)' : 'Sangria de caixa (saída)'}
+            </DialogTitle>
+            <DialogDescription>
+              Registra o movimento na conta "Caixa Geral". O saldo é atualizado pelo servidor.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-2">
+              <Label htmlFor="cash-amount">Valor (R$) *</Label>
+              <Input
+                id="cash-amount"
+                type="number"
+                step="0.01"
+                min="0.01"
+                inputMode="decimal"
+                placeholder="0,00"
+                value={cashAmount}
+                onChange={(e) => setCashAmount(e.target.value)}
+                autoFocus
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="cash-description">Observação</Label>
+              <Input
+                id="cash-description"
+                placeholder={
+                  cashModal === 'reforco' ? 'Ex: fundo de troco' : 'Ex: retirada para depósito'
+                }
+                value={cashDescription}
+                onChange={(e) => setCashDescription(e.target.value)}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">Conta: Caixa Geral</p>
+          </div>
+          <DialogFooter className="border-t border-[#e6e6e6] pt-4">
+            <Button variant="outline" onClick={() => setCashModal(null)} disabled={cashSaving}>
+              Cancelar
+            </Button>
+            <Button
+              className={
+                cashModal === 'reforco'
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  : 'bg-rose-600 hover:bg-rose-700 text-white'
+              }
+              onClick={handleCashSave}
+              disabled={cashSaving}
+            >
+              {cashSaving ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Salvando...
+                </>
+              ) : cashModal === 'reforco' ? (
+                'Registrar Entrada'
+              ) : (
+                'Registrar Sangria'
               )}
             </Button>
           </DialogFooter>
