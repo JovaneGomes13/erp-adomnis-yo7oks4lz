@@ -45,7 +45,44 @@ routerAdd(
 
     let createdCount = 0
     const col = $app.findCollectionByNameOrId('financial_categories')
+
+    // Guarda de numeração: valida ANTES de gravar que o nó numerado está
+    // pendurado no pai da numeração correta (pai de "a.b.c" tem prefixo
+    // "a.b"; raízes "a." e grupos "a.b" podem ficar na raiz). Qualquer nó
+    // fora da sua numeração quebra a chamada, não envenena o plano.
+    const numberingPrefixOf = (name) => {
+      const m = /^(\d+(?:\.\d+)*)\.?\s/.exec(name || '')
+      return m ? m[1] : ''
+    }
     const createCat = (name, type, parentId) => {
+      if (parentId) {
+        let parentName = ''
+        try {
+          parentName = $app.findRecordById('financial_categories', parentId).getString('name')
+        } catch (_) {
+          throw new BadRequestError('Categoria pai não encontrada para "' + name + '"')
+        }
+        const parentCode = numberingPrefixOf(parentName)
+        const childCode = numberingPrefixOf(name)
+        if (childCode && parentCode) {
+          const childParts = childCode.split('.')
+          const expectedParentCode = childParts.slice(0, -1).join('.')
+          if (parentCode !== expectedParentCode) {
+            throw new BadRequestError(
+              'Plano de contas inválido: "' +
+                name +
+                '" (' +
+                childCode +
+                ') não pode ser filha de "' +
+                parentName +
+                '" (' +
+                parentCode +
+                ')',
+            )
+          }
+        }
+      }
+
       const record = new Record(col)
       record.set('company', companyId)
       record.set('name', name)
@@ -60,13 +97,26 @@ routerAdd(
     // hierarquia já usada pelo ERP (grupos 1. Receitas / 2. Despesas com
     // subgrupos numerados), adaptado ao schema real (name, type
     // Receita|Despesa, parent_id, company).
+    //
+    // FORMATO OFICIAL aprovado pelo dono do projeto ("pode seguir esse nível
+    // hierárquico com as numerações", 4 níveis). CADA nó é gravado com o
+    // número prefixado no name e o parent_id re-verificado ANTES do save
+    // (guarda de numeração): o pai de um "a.b.c..." sempre tem o prefixo
+    // "a.b" — elimina a classe de bug de nó pendurado no grupo errado (p.ex.
+    // "2.02.01 Fornecedores / Mercadorias" sob "2.01.03.02 Juros e Multas",
+    // que desalinha DRE e fluxo de caixa). Conteúdo: APENAS o plano
+    // genérico/hierárquico — nenhuma categoria personalizada de contabilidade
+    // de empresa específica (S2: Anuidade CRC, Confraternização, Combustível,
+    // Correios, etc.) entra no seed de empresas novas.
     const r1 = createCat('1. Receitas', 'Receita')
     const r11 = createCat('1.01 Receitas de Vendas e Serviços', 'Receita', r1)
     createCat('1.01.01 Vendas de mercadorias', 'Receita', r11)
     createCat('1.01.02 Serviços prestados', 'Receita', r11)
     const r12 = createCat('1.02 Receitas Financeiras', 'Receita', r1)
     createCat('1.02.01 Rendimentos e juros recebidos', 'Receita', r12)
-    createCat('1.03 Outras Receitas', 'Receita', r1)
+    const r13 = createCat('1.03 Outras Receitas', 'Receita', r1)
+    createCat('1.03.01 Reembolsos e indenizações', 'Receita', r13)
+    createCat('1.03.02 Vendas de ativos', 'Receita', r13)
 
     const d1 = createCat('2. Despesas', 'Despesa')
     const d21 = createCat('2.01 Despesas Operacionais', 'Despesa', d1)
@@ -86,7 +136,8 @@ routerAdd(
     createCat('2.02.01 Fornecedores / Mercadorias', 'Despesa', d22)
     const d23 = createCat('2.03 Impostos e Taxas', 'Despesa', d1)
     createCat('2.03.01 Impostos sobre Vendas', 'Despesa', d23)
-    createCat('2.04 Outras Obrigações', 'Despesa', d1)
+    const d24 = createCat('2.04 Outras Obrigações', 'Despesa', d1)
+    createCat('2.04.01 Outras Despesas', 'Despesa', d24)
 
     return e.json(200, { created: createdCount, skipped: false })
   },
