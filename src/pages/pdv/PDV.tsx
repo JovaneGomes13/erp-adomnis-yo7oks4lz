@@ -30,7 +30,7 @@ import { addMovement } from '@/stores/useFinancialStore'
 import { addNfce } from '@/stores/useNfceStore'
 import pb from '@/lib/pocketbase/client'
 import { getBankAccounts } from '@/services/financial'
-import { withCompanyFilter, withCompany } from '@/lib/company'
+import { withCompanyFilter, withCompany, strictCompanyFilter } from '@/lib/company'
 import { useRealtime } from '@/hooks/use-realtime'
 import { useAuth } from '@/hooks/use-auth'
 import {
@@ -108,7 +108,7 @@ export default function PDV() {
   const loadSalesCategory = async () => {
     try {
       const cats = await pb.collection('financial_categories').getList(1, 1, {
-        filter: withCompanyFilter("type='Receita' && name~'Receitas de Mercadorias'"),
+        filter: strictCompanyFilter("type='Receita' && name~'Receitas de Mercadorias'"),
       })
       setSalesCategoryId(cats.items[0]?.id || '')
     } catch (e) {

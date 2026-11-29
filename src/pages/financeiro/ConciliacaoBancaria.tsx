@@ -157,7 +157,7 @@ export default function ConciliacaoBancaria() {
       setReceivables(r)
 
       const c = await pb.collection('financial_categories').getFullList({
-        filter: withCompanyFilter(),
+        filter: strictCompanyFilter(),
       })
       setCategories(c)
 

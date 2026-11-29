@@ -54,7 +54,7 @@ import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/hooks/use-auth'
 import pb from '@/lib/pocketbase/client'
 import { getCustomers, createCustomer, type CustomerRecord } from '@/services/customers'
-import { withCompanyFilter, withCompany } from '@/lib/company'
+import { withCompanyFilter, withCompany, strictCompanyFilter } from '@/lib/company'
 import { getBankAccounts } from '@/services/financial'
 import { getSales } from '@/services/sales'
 import { brl, todayISO } from '@/lib/format'
@@ -1025,7 +1025,7 @@ export function NovaVendaServicoModal({ open, onOpenChange, tipo = 'servico', on
       .then((bs) => setBankAccounts(bs.map((b) => ({ id: b.id, name: b.name }))))
       .catch(() => {})
     pb.collection('financial_categories')
-      .getFullList({ sort: 'name', filter: withCompanyFilter() })
+      .getFullList({ sort: 'name', filter: strictCompanyFilter() })
       .then((cs) => {
         const receitas = cs.filter((c) => c.type === 'Receita')
         // "Centro de custo" não existe como módulo no banco — usamos as

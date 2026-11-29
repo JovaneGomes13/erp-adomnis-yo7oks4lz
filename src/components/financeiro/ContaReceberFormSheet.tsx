@@ -19,7 +19,7 @@ import {
 import { useAuth } from '@/hooks/use-auth'
 import pb from '@/lib/pocketbase/client'
 import { createAccountReceivable, updateAccountReceivable } from '@/services/financial'
-import { withCompanyFilter, withCompany } from '@/lib/company'
+import { withCompanyFilter, withCompany, strictCompanyFilter } from '@/lib/company'
 
 export function ContaReceberFormSheet({ modal, onClose, onSuccess, toast }: any) {
   const { user } = useAuth()
@@ -45,7 +45,7 @@ export function ContaReceberFormSheet({ modal, onClose, onSuccess, toast }: any)
         .then(setBankAccounts)
         .catch(() => {})
       pb.collection('financial_categories')
-        .getFullList({ filter: withCompanyFilter("type='Receita'") })
+        .getFullList({ filter: strictCompanyFilter("type='Receita'") })
         .then(setCategories)
         .catch(() => {})
     }

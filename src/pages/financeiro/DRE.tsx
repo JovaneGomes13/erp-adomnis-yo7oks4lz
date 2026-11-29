@@ -20,7 +20,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
-import { withCompanyFilter } from '@/lib/company'
+import { withCompanyFilter, strictCompanyFilter } from '@/lib/company'
 import { useToast } from '@/hooks/use-toast'
 import { brl } from '@/lib/format'
 import { getDrePeriod, getDreCategoryLines, CategoryLine } from '@/services/dre'
@@ -68,7 +68,7 @@ export default function DRE() {
           .collection('conciliation_adjustments')
           .getFullList({ filter: withCompanyFilter() })
           .catch(() => [] as any[]),
-        pb.collection('financial_categories').getFullList({ filter: withCompanyFilter() }),
+        pb.collection('financial_categories').getFullList({ filter: strictCompanyFilter() }),
       ])
       setReceivables(rData)
       setPayables(pData)

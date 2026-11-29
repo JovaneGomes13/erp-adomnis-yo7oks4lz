@@ -1,5 +1,5 @@
 import pb from '@/lib/pocketbase/client'
-import { withCompanyFilter, withCompany } from '@/lib/company'
+import { withCompanyFilter, withCompany, strictCompanyFilter } from '@/lib/company'
 
 export const getAccountsPayable = () =>
   pb.collection('accounts_payable').getFullList({
@@ -42,10 +42,14 @@ export const getBankTransactions = () =>
 export const createBankTransaction = (data: any) =>
   pb.collection('bank_transactions').create(withCompany(data))
 
+/**
+ * Categorias financeiras SEMPRE estritas por empresa: registros sem company
+ * (árvores de seed órfãs) nunca entram na lista de nenhuma empresa.
+ */
 export const getFinancialCategories = () =>
   pb
     .collection('financial_categories')
-    .getFullList({ sort: 'type,name', filter: withCompanyFilter() })
+    .getFullList({ sort: 'type,name', filter: strictCompanyFilter() })
 export const createFinancialCategory = (data: any) =>
   pb.collection('financial_categories').create(withCompany(data))
 export const updateFinancialCategory = (id: string, data: any) =>

@@ -20,7 +20,7 @@ import {
 import { useAuth } from '@/hooks/use-auth'
 import pb from '@/lib/pocketbase/client'
 import { createAccountPayable, updateAccountPayable } from '@/services/financial'
-import { withCompanyFilter, withCompany } from '@/lib/company'
+import { withCompanyFilter, withCompany, strictCompanyFilter } from '@/lib/company'
 import { parseNFeXML } from '@/lib/xml-parser'
 
 export function ContaPagarFormSheet({ modal, onClose, onSuccess, toast }: any) {
@@ -43,7 +43,7 @@ export function ContaPagarFormSheet({ modal, onClose, onSuccess, toast }: any) {
         .then(setBankAccounts)
         .catch(console.error)
       pb.collection('financial_categories')
-        .getFullList({ filter: withCompanyFilter("type='Despesa'") })
+        .getFullList({ filter: strictCompanyFilter("type='Despesa'") })
         .then(setCategories)
         .catch(console.error)
     }

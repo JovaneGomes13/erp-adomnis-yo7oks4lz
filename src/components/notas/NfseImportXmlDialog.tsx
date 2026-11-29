@@ -21,7 +21,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import pb from '@/lib/pocketbase/client'
-import { withCompany, withCompanyFilter } from '@/lib/company'
+import { withCompany, strictCompanyFilter } from '@/lib/company'
 import { todayISO, brl, fmtDate } from '@/lib/format'
 import { parseNfseXmlBatch, type NfseXmlData } from '@/lib/nfse-xml-parser'
 import { extractXmlsFromZip, isZip, looksLikeXml } from '@/lib/nfse-zip'
@@ -249,7 +249,7 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
     try {
       const cats = await pb
         .collection('financial_categories')
-        .getFullList({ filter: withCompanyFilter() })
+        .getFullList({ filter: strictCompanyFilter() })
       const receitas = cats.filter((c) => c.type === 'Receita')
       const pref =
         receitas.find((c) => /1\.01\.02/.test(c.name)) ||

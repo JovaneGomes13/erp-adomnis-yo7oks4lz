@@ -27,6 +27,19 @@ export function withCompanyFilter(...parts: (string | undefined | false)[]): str
 }
 
 /**
+ * Filtro ESTRICTO por empresa: registros SEM empresa (company vazio) NUNCA
+ * aparecem. Usado em financial_categories para que árvores de seed órfãs
+ * (hook legado on_user_create_seed_categories) nunca virem raízes extras na
+ * árvore de categorias de nenhuma empresa, mesmo que resquícios voltem.
+ * Sem empresa no usuário, mantém o comportamento antigo (sem filtro).
+ */
+export function strictCompanyFilter(...parts: (string | undefined | false)[]): string {
+  const c = getUserCompanyId()
+  const base = c ? `company = "${c}"` : ''
+  return [base, ...parts.filter(Boolean)].filter(Boolean).join(' && ')
+}
+
+/**
  * Campos de criação padrão: company da empresa do usuário. O hook do servidor
  * (on_record_create_set_company.js) reforça no backend; aqui o valor já sai
  * correto na primeira gravação (o aceite exige company preenchida no create).
