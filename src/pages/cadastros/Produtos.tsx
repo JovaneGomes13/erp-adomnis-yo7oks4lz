@@ -1,5 +1,17 @@
-import { useState, useEffect } from 'react'
-import { Search, Box, Barcode, MoreHorizontal, Edit, Tag, Copy, Trash, Ban } from 'lucide-react'
+import { useState, useEffect, useCallback } from 'react'
+import {
+  Search,
+  Box,
+  Barcode,
+  MoreHorizontal,
+  Edit,
+  Tag,
+  Copy,
+  Trash,
+  Ban,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import {
@@ -28,27 +40,49 @@ import { useToast } from '@/hooks/use-toast'
 import { NovoProdutoModal } from '@/components/cadastros/NovoProdutoModal'
 import { EditarProdutoModal } from '@/components/cadastros/EditarProdutoModal'
 
+const PER_PAGE = 50
+
 export default function Produtos() {
   const { user } = useAuth()
   const { toast } = useToast()
   const [searchTerm, setSearchTerm] = useState('')
+  const [debouncedTerm, setDebouncedTerm] = useState('')
   const [products, setProducts] = useState<any[]>([])
+  const [page, setPage] = useState(1)
+  const [totalPages, setTotalPages] = useState(1)
+  const [totalItems, setTotalItems] = useState(0)
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     try {
-      const data = await pb.collection('products').getFullList({
+      const search = debouncedTerm.trim()
+      const result = await pb.collection('products').getList(page, PER_PAGE, {
         sort: '-created',
-        filter: withCompanyFilter(),
+        filter: withCompanyFilter(search && `(name ~ "${search}" || sku ~ "${search}")`),
       })
-      setProducts(data)
+      setProducts(result.items)
+      setTotalPages(result.totalPages)
+      setTotalItems(result.totalItems)
+      // A busca pode reduzir a lista e deixar a página atual além do fim.
+      if (result.items.length === 0 && page > 1 && result.totalPages > 0) {
+        setPage(1)
+      }
     } catch (e) {
       console.error(e)
     }
-  }
+  }, [page, debouncedTerm])
+
+  // Debounce da busca: digitação filtra no servidor sem disparar a cada tecla.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedTerm(searchTerm)
+      setPage(1)
+    }, 300)
+    return () => clearTimeout(t)
+  }, [searchTerm])
 
   useEffect(() => {
     loadData()
-  }, [])
+  }, [loadData])
   useRealtime('products', loadData)
 
   const handleSaveProduto = async (data: any) => {
@@ -68,6 +102,8 @@ export default function Produtos() {
         }),
       )
       toast({ title: 'Produto Cadastrado', className: 'bg-emerald-50 border-emerald-200' })
+      setPage(1)
+      await loadData()
     } catch (e) {
       toast({ title: 'Erro', variant: 'destructive' })
     }
@@ -111,16 +147,16 @@ export default function Produtos() {
         }),
       )
       toast({ title: 'Produto Clonado' })
+      setPage(1)
+      await loadData()
     } catch (e) {
       toast({ title: 'Erro ao clonar', variant: 'destructive' })
     }
   }
 
-  const filteredProducts = products.filter(
-    (p) =>
-      p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (p.sku && p.sku.toLowerCase().includes(searchTerm.toLowerCase())),
-  )
+  const filteredProducts = products
+
+  const goToPage = (p: number) => setPage(Math.min(Math.max(1, p), totalPages))
 
   return (
     <div className="space-y-6 animate-fade-in-up">
@@ -240,6 +276,34 @@ export default function Produtos() {
               )}
             </TableBody>
           </Table>
+          <div className="flex items-center justify-between gap-2 border-t border-[#e6e6e6] px-4 py-3 text-sm">
+            <span className="text-muted-foreground">
+              {totalItems} {totalItems === 1 ? 'produto' : 'produtos'}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page <= 1}
+                onClick={() => goToPage(page - 1)}
+                aria-label="Página anterior"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+              <span className="text-muted-foreground">
+                Página {Math.min(page, Math.max(totalPages, 1))} de {Math.max(totalPages, 1)}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page >= totalPages}
+                onClick={() => goToPage(page + 1)}
+                aria-label="Próxima página"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
         </CardContent>
       </Card>
     </div>
