@@ -21,6 +21,14 @@ import {
 import pb from '@/lib/pocketbase/client'
 import { useToast } from '@/hooks/use-toast'
 import type { ProductRecord } from '@/services/catalog'
+import ServicoFiscalSections from '@/components/cadastros/ServicoFiscalSections'
+import {
+  emptyServicoFiscal,
+  fiscalFromService,
+  fiscalFieldsOf,
+  type ServicoFiscalData,
+} from '@/services/catalog'
+import { getNfseEmitter } from '@/services/nfse'
 
 type ItemKind = 'produto' | 'servico'
 
@@ -46,10 +54,23 @@ export function EditarProdutoModal({
   const { toast } = useToast()
   const [saving, setSaving] = useState(false)
   const [itemKind, setItemKind] = useState<ItemKind>('produto')
+  // Dados fiscais do serviço (Dados fiscais + Impostos municipais).
+  const [fiscal, setFiscal] = useState<ServicoFiscalData>(emptyServicoFiscal)
+  /** Alíquota ISS padrão das configurações fiscais (botão 'Usar padrão'). */
+  const [defaultIssRate, setDefaultIssRate] = useState<number | undefined>(undefined)
 
   useEffect(() => {
     if (produto) setItemKind(produto.item_kind === 'servico' ? 'servico' : 'produto')
   }, [produto])
+
+  // Recarrega os dados fiscais salvos do serviço a cada item aberto.
+  useEffect(() => {
+    if (!open || !produto || (fixedKind ?? itemKind) !== 'servico') return
+    setFiscal(fiscalFromService(produto))
+    getNfseEmitter()
+      .then((em) => setDefaultIssRate(Number(em?.iss_rate ?? 0) || 0))
+      .catch(() => setDefaultIssRate(undefined))
+  }, [open, produto, fixedKind, itemKind])
 
   if (!produto) return null
 
@@ -70,6 +91,7 @@ export function EditarProdutoModal({
         stock: isServico ? 0 : Number(fd.get('estoque')) || 0,
         ncm: String(fd.get('ncm') || ''),
         item_kind: fixedKind ?? itemKind,
+        ...(isServico ? fiscalFieldsOf(fiscal) : {}),
       })
       toast({
         title: isServico ? 'Serviço Atualizado' : 'Produto Atualizado',
@@ -185,6 +207,14 @@ export function EditarProdutoModal({
                 <Input id="edit-ncm" name="ncm" defaultValue={produto.ncm || ''} />
               </div>
             </div>
+          )}
+
+          {isServico && (
+            <ServicoFiscalSections
+              fiscal={fiscal}
+              onChange={setFiscal}
+              defaultIssRate={defaultIssRate}
+            />
           )}
 
           <DialogFooter className="pt-4">

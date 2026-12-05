@@ -1,5 +1,148 @@
 import pb from '@/lib/pocketbase/client'
-import { withCompanyFilter, withCompany } from '@/lib/company'
+import { withCompanyFilter, withCompany, getUserCompanyId } from '@/lib/company'
+import { getMyCompany } from '@/services/companies'
+import { getNfseEmitter } from '@/services/nfse'
+
+/** Uma linha de "Impostos municipais": ISS devido em um município. */
+export type ServicoIssCidade = {
+  city: string
+  rate: number
+  retained: boolean
+  responsible: 'Prestador' | 'Tomador'
+}
+
+/** Dados fiscais do SERVIÇO (item_kind = 'servico') — campos 0054 de products. */
+export type ServicoFiscalData = {
+  use_company_cnae: boolean
+  cnae: string
+  operation_nature: string
+  service_code_municipal: string
+  nbs_code: string
+  complementary_municipal_code: string
+  municipal_benefit_id: string
+  lc116_code: string
+  ibs_cbs_operation_code: string
+  simples_activity_code: string
+  tax_classification: string
+  iss_cities: ServicoIssCidade[]
+}
+
+export const emptyServicoFiscal = (): ServicoFiscalData => ({
+  use_company_cnae: false,
+  cnae: '',
+  operation_nature: '',
+  service_code_municipal: '',
+  nbs_code: '',
+  complementary_municipal_code: '',
+  municipal_benefit_id: '',
+  lc116_code: '',
+  ibs_cbs_operation_code: '',
+  simples_activity_code: '',
+  tax_classification: '',
+  iss_cities: [],
+})
+
+/**
+ * Normaliza o fiscal_iss_cities cru do PocketBase (json field vem como bytes
+ * interpretados pelo SDK — pode chegar array, string JSON ou null) para
+ * ServicoIssCidade[]. null nunca crasheia; valores legados vêm com default.
+ */
+export const parseIssCities = (raw: any): ServicoIssCidade[] => {
+  let rows: any = raw
+  if (typeof rows === 'string') {
+    try {
+      rows = JSON.parse(rows)
+    } catch {
+      rows = []
+    }
+  }
+  if (!Array.isArray(rows)) return []
+  return rows.map((r) => ({
+    city: String(r?.city ?? ''),
+    rate: Number(r?.rate) || 0,
+    retained: Boolean(r?.retained),
+    responsible: r?.responsible === 'Tomador' ? 'Tomador' : 'Prestador',
+  }))
+}
+
+/** Lê os dados fiscais de um registro de serviço (products, item_kind=servico). */
+export const servicoFiscalOf = (record: any): ServicoFiscalData => ({
+  use_company_cnae: Boolean(record?.fiscal_use_company_cnae),
+  cnae: String(record?.fiscal_cnae || ''),
+  operation_nature: String(record?.fiscal_operation_nature || ''),
+  service_code_municipal: String(record?.fiscal_service_code_municipal || ''),
+  nbs_code: String(record?.fiscal_nbs_code || ''),
+  complementary_municipal_code: String(record?.fiscal_complementary_municipal_code || ''),
+  municipal_benefit_id: String(record?.fiscal_municipal_benefit_id || ''),
+  lc116_code: String(record?.fiscal_lc116_code || ''),
+  ibs_cbs_operation_code: String(record?.fiscal_ibs_cbs_operation_code || ''),
+  simples_activity_code: String(record?.fiscal_simples_activity_code || ''),
+  tax_classification: String(record?.fiscal_tax_classification || ''),
+  iss_cities: parseIssCities(record?.fiscal_iss_cities),
+})
+
+/** Alias de leitura usado pelos modais de serviço. */
+export const fiscalFromService = servicoFiscalOf
+
+/**
+ * Payload fiscal a partir do que o modal/página envia: aceita tanto
+ * { fiscal: ServicoFiscalData } (NovoProdutoModal) quanto o record cru do
+ * PocketBase (clonagem na tela Serviços). null = nada a salvar.
+ */
+export const fiscalFieldsOfService = (data: any): Record<string, any> | null => {
+  if (!data) return null
+  if (data.fiscal && typeof data.fiscal === 'object') {
+    return fiscalFieldsOf(data.fiscal as ServicoFiscalData)
+  }
+  if (
+    data.fiscal_cnae !== undefined ||
+    data.fiscal_lc116_code !== undefined ||
+    data.fiscal_iss_cities !== undefined
+  ) {
+    return fiscalFieldsOf(servicoFiscalOf(data))
+  }
+  return null
+}
+
+/** Payload de products com os campos de 0054 (só chaves não vazias). */
+export const fiscalFieldsOf = (f: ServicoFiscalData) => ({
+  fiscal_use_company_cnae: f.use_company_cnae,
+  fiscal_cnae: f.cnae.trim(),
+  fiscal_operation_nature: f.operation_nature.trim(),
+  fiscal_service_code_municipal: f.service_code_municipal.trim(),
+  fiscal_nbs_code: f.nbs_code.trim(),
+  fiscal_complementary_municipal_code: f.complementary_municipal_code.trim(),
+  fiscal_municipal_benefit_id: f.municipal_benefit_id.trim(),
+  fiscal_lc116_code: f.lc116_code.trim(),
+  fiscal_ibs_cbs_operation_code: f.ibs_cbs_operation_code.trim(),
+  fiscal_simples_activity_code: f.simples_activity_code.trim(),
+  fiscal_tax_classification: f.tax_classification.trim(),
+  fiscal_iss_cities: f.iss_cities,
+})
+
+/**
+ * CNAE principal + município da empresa logada para o toggle
+ * 'Utilizar o CNAE principal — Dados Empresa'. Fonte: emissor NFS-e da
+ * empresa (campo cnae, que o usuário mantém em Configurações fiscais) com
+ * fallback ao endereço/município da empresa. Falha é silenciosa: o formulário
+ * segue editável sem CNAE.
+ */
+export const getCompanyCnaePrincipal = async (): Promise<{ cnae: string; city: string }> => {
+  try {
+    const emitter = await getNfseEmitter()
+    let cnae = String(emitter?.cnae || '').trim()
+    let city = ''
+    if (!cnae) {
+      const company = await getMyCompany(getUserCompanyId())
+      city = String(company?.endereco || '').trim()
+    }
+    // CNAE pode estar salvo '0000000' ou com máscara; devolve como está.
+    return { cnae, city }
+  } catch (e) {
+    console.error('Falha ao buscar CNAE principal da empresa', e)
+    return { cnae: '', city: '' }
+  }
+}
 
 export type ProductRecord = {
   id: string

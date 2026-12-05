@@ -10,6 +10,8 @@ export type NfseEmitter = {
   regime: 'Simples Nacional' | 'Lucro Presumido' | 'Lucro Real'
   iss_rate: number
   iss_retention_rate: number
+  /** CNAE principal da empresa emissora (fonte do toggle do cadastro de serviço). */
+  cnae?: string
   endereco: string
   email: string
   ambiente: 'Homologação' | 'Produção'

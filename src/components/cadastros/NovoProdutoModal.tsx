@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Plus, Box, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -19,6 +19,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import ServicoFiscalSections from '@/components/cadastros/ServicoFiscalSections'
+import { emptyServicoFiscal, fiscalFieldsOf, type ServicoFiscalData } from '@/services/catalog'
+import { getNfseEmitter } from '@/services/nfse'
 
 type NovoProdutoModalProps = {
   onSave: (data: any) => void
@@ -29,6 +32,21 @@ type NovoProdutoModalProps = {
 export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalProps) {
   const [open, setOpen] = useState(false)
   const isServico = kind === 'servico'
+
+  // Dados fiscais do serviço (seções Dados fiscais + Impostos municipais).
+  const [fiscal, setFiscal] = useState<ServicoFiscalData>(emptyServicoFiscal)
+  /** Alíquota ISS padrão das configurações fiscais (botão 'Usar padrão'). */
+  const [defaultIssRate, setDefaultIssRate] = useState<number | undefined>(undefined)
+
+  // Zera o formulário fiscal a cada abertura e carrega o padrão de ISS
+  // das configurações fiscais da empresa (nfse_emitters.iss_rate).
+  useEffect(() => {
+    if (!open || !isServico) return
+    setFiscal(emptyServicoFiscal())
+    getNfseEmitter()
+      .then((em) => setDefaultIssRate(Number(em?.iss_rate ?? 0) || 0))
+      .catch(() => setDefaultIssRate(undefined))
+  }, [open, isServico])
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -48,6 +66,8 @@ export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalP
       csosn: formData.get('csosn'),
       pisCofins: formData.get('pisCofins'),
       item_kind: kind,
+      // Serviço: payload pronto dos campos fiscais (0054) — o pai espalha.
+      ...(isServico ? { fiscal: fiscalFieldsOf(fiscal) } : {}),
     })
     setOpen(false)
   }
@@ -207,6 +227,14 @@ export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalP
                 </div>
               </div>
             </>
+          )}
+
+          {isServico && (
+            <ServicoFiscalSections
+              fiscal={fiscal}
+              onChange={setFiscal}
+              defaultIssRate={defaultIssRate}
+            />
           )}
 
           <DialogFooter className="pt-4">

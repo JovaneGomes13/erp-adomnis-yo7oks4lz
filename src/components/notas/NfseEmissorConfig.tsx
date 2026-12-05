@@ -24,6 +24,7 @@ const EMPTY: Partial<NfseEmitter> = {
   endereco: '',
   email: '',
   ambiente: 'Homologação',
+  cnae: '',
 }
 
 export default function NfseEmissorConfig({ onSaved }: { onSaved?: () => void }) {
@@ -118,6 +119,18 @@ export default function NfseEmissorConfig({ onSaved }: { onSaved?: () => void })
           <div className="space-y-2">
             <Label>Inscrição Municipal</Label>
             <Input value={form.im ?? ''} onChange={(e) => set('im', e.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <Label>CNAE principal</Label>
+            <Input
+              value={form.cnae ?? ''}
+              onChange={(e) => set('cnae', e.target.value)}
+              placeholder="Ex.: 6201-5/01 — Desenvolvimento de software"
+              aria-describedby="cnae-help"
+            />
+            <p id="cnae-help" className="text-xs text-muted-foreground">
+              Usado pelo cadastro de serviços (toggle &quot;Utilizar o CNAE principal&quot;).
+            </p>
           </div>
           <div className="space-y-2">
             <Label>Regime Tributário</Label>

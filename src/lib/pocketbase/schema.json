@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-05T02:27:32.326Z",
+  "generatedAt": "2026-12-05T16:46:50.056Z",
   "collections": [
     {
       "name": "users",
@@ -275,6 +275,84 @@
           "required": false,
           "system": false,
           "collectionRef": "financial_categories"
+        },
+        {
+          "name": "fiscal_cnae",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_service_code_municipal",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_nbs_code",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_complementary_municipal_code",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_municipal_benefit_id",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_lc116_code",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_ibs_cbs_operation_code",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_simples_activity_code",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_tax_classification",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_operation_nature",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_cost_center",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_use_company_cnae",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fiscal_iss_cities",
+          "type": "json",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": []
@@ -1195,6 +1273,12 @@
           "required": false,
           "system": false,
           "collectionRef": "companies"
+        },
+        {
+          "name": "cnae",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": []
