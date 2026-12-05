@@ -107,21 +107,25 @@ export const fiscalFieldsOfService = (data: any): Record<string, any> | null => 
   return null
 }
 
-/** Payload de products com os campos de 0054 (só chaves não vazias). */
-export const fiscalFieldsOf = (f: ServicoFiscalData) => ({
-  fiscal_use_company_cnae: f.use_company_cnae,
-  fiscal_cnae: f.cnae.trim(),
-  fiscal_operation_nature: f.operation_nature.trim(),
-  fiscal_service_code_municipal: f.service_code_municipal.trim(),
-  fiscal_nbs_code: f.nbs_code.trim(),
-  fiscal_complementary_municipal_code: f.complementary_municipal_code.trim(),
-  fiscal_municipal_benefit_id: f.municipal_benefit_id.trim(),
-  fiscal_operation_indicator: f.operation_indicator.trim(),
-  fiscal_lc116_code: f.lc116_code.trim(),
-  fiscal_ibs_cbs_operation_code: f.ibs_cbs_operation_code.trim(),
-  fiscal_simples_activity_code: f.simples_activity_code.trim(),
-  fiscal_tax_classification: f.tax_classification.trim(),
-  fiscal_iss_cities: f.iss_cities,
+/**
+ * Payload de products com os campos de 0054. Null-safe por construção:
+ * nenhum campo pode chegar null/undefined do PocketBase — todo acesso é
+ * String(x || '').trim() / Boolean(x) / ?? [] (padrão anti-crash do ERP).
+ */
+export const fiscalFieldsOf = (f?: ServicoFiscalData | null) => ({
+  fiscal_use_company_cnae: Boolean(f?.use_company_cnae),
+  fiscal_cnae: String(f?.cnae || '').trim(),
+  fiscal_operation_nature: String(f?.operation_nature || '').trim(),
+  fiscal_service_code_municipal: String(f?.service_code_municipal || '').trim(),
+  fiscal_nbs_code: String(f?.nbs_code || '').trim(),
+  fiscal_complementary_municipal_code: String(f?.complementary_municipal_code || '').trim(),
+  fiscal_municipal_benefit_id: String(f?.municipal_benefit_id || '').trim(),
+  fiscal_operation_indicator: String(f?.operation_indicator || '').trim(),
+  fiscal_lc116_code: String(f?.lc116_code || '').trim(),
+  fiscal_ibs_cbs_operation_code: String(f?.ibs_cbs_operation_code || '').trim(),
+  fiscal_simples_activity_code: String(f?.simples_activity_code || '').trim(),
+  fiscal_tax_classification: String(f?.tax_classification || '').trim(),
+  fiscal_iss_cities: Array.isArray(f?.iss_cities) ? f.iss_cities : [],
 })
 
 /**
