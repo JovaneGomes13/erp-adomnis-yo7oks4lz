@@ -29,10 +29,13 @@ const MAX_RESETS = 3
  * um reset re-importa/monta e, se o módulo já corrigido está no bundle,
  * a tela abre normalmente.
  *
- * Diagnóstico: o erro também é reportado ao backend
- * (POST /backend/v1/log-client-error → log "CLIENT_ERROR" no servidor) e a
- * tela de erro exibe mensagem, nome e stack em texto monoespaçado ABERTO,
- * para o usuário copiar/tirar print sem precisar abrir o console.
+ * Diagnóstico: o erro também é reportado ao backend — POST autenticado em
+ * /backend/v1/client-errors (hook pocketbase/hooks/log_client_error.pb.js,
+ * middleware $apis.requireAuth()), caindo para a rota pública
+ * /backend/v1/log-client-error se a sessão/token for recusado — e aparece
+ * nos logs do servidor com o prefixo "CLIENT_ERROR". A tela de erro exibe
+ * mensagem, nome e stack em texto monoespaçado ABERTO e SELECIONÁVEL, para o
+ * usuário copiar/tirar print sem precisar abrir o console.
  */
 export class ErrorBoundary extends Component<Props, State> {
   state: State = { hasError: false, error: null, count: 0 }
@@ -99,17 +102,23 @@ function ErrorScreen({ error, onReload }: { error: Error | null; onReload: () =>
         <dl className="space-y-2 text-sm">
           <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
             <dt className="font-semibold text-[#024756] sm:w-24 sm:shrink-0">Erro:</dt>
-            <dd className="font-mono text-xs break-words">{name}</dd>
+            <dd className="font-mono text-xs break-words select-text">{name}</dd>
           </div>
           <div className="flex flex-col gap-0.5 sm:flex-row sm:gap-2">
             <dt className="font-semibold text-[#024756] sm:w-24 sm:shrink-0">Mensagem:</dt>
-            <dd className="font-mono text-xs break-words">{message}</dd>
+            <dd className="font-mono text-xs break-words select-text">{message}</dd>
           </div>
         </dl>
 
         <div className="mt-3">
-          <p className="mb-1 text-sm font-semibold text-[#024756]">Stack (10 primeiras linhas):</p>
-          <pre className="max-h-64 overflow-auto rounded-md bg-[#024756]/95 p-3 font-mono text-[11px] leading-relaxed text-white whitespace-pre-wrap break-words select-all">
+          <p className="mb-1 text-sm font-semibold text-[#024756]">
+            Stack (10 primeiras linhas) — selecione e copie:
+          </p>
+          <pre
+            tabIndex={0}
+            aria-label="Stack do erro, selecione e copie com Ctrl+C"
+            className="max-h-64 overflow-auto rounded-md bg-[#024756]/95 p-3 font-mono text-[11px] leading-relaxed text-white whitespace-pre-wrap break-words select-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500"
+          >
             {stack}
           </pre>
         </div>

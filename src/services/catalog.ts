@@ -67,6 +67,24 @@ export const parseIssCities = (raw: any): ServicoIssCidade[] => {
   }))
 }
 
+/**
+ * Guarda null-safe (padrão anti-crash do ERP): devolve SEMPRE um
+ * ServicoFiscalData completo a partir de qualquer entrada (undefined/null/
+ * objeto parcial/record cru do PocketBase) — sem lançar. É a função que os
+ * modais e ServicoFiscalSections usam antes de renderizar/editar o fiscal.
+ */
+export const safeServicoFiscal = (fiscal?: ServicoFiscalData | null): ServicoFiscalData => {
+  if (!fiscal || typeof fiscal !== 'object') return emptyServicoFiscal()
+  return {
+    ...emptyServicoFiscal(),
+    ...(fiscal as ServicoFiscalData),
+    // iss_cities SEMPRE array: json do PocketBase pode vir string/null/array.
+    iss_cities: Array.isArray((fiscal as any).iss_cities)
+      ? (fiscal.iss_cities as ServicoIssCidade[])
+      : parseIssCities((fiscal as any).fiscal_iss_cities ?? (fiscal as any).iss_cities),
+  }
+}
+
 /** Lê os dados fiscais de um registro de serviço (products, item_kind=servico). */
 export const servicoFiscalOf = (record: any): ServicoFiscalData => ({
   use_company_cnae: Boolean(record?.fiscal_use_company_cnae),

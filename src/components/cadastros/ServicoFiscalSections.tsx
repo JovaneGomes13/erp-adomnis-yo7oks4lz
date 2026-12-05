@@ -9,7 +9,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { emptyServicoFiscal, type ServicoIssCidade } from '@/services/catalog'
+import {
+  safeServicoFiscal,
+  type ServicoFiscalData,
+  type ServicoIssCidade,
+} from '@/services/catalog'
 import ServicoDadosFiscais from '@/components/cadastros/ServicoDadosFiscais'
 
 /**
@@ -34,16 +38,12 @@ type Props = {
 /**
  * Componente à prova de null (padrão anti-crash do ERP): `fiscal` pode chegar
  * undefined/null (estado de transição, bundle legado hidratado, record sem os
- * campos 0054) — toda leitura é blindada, nenhuma linha desta grade pode
- * derrubar a tela no caminho clique Salvar → re-render.
+ * campos 0054) — a guarda vive em safeServicoFiscal (catalog.ts, testada no
+ * selftest), nenhuma linha desta grade pode derrubar a tela no caminho
+ * clique Salvar → re-render.
  */
 export default function ServicoFiscalSections({ fiscal, onChange, defaultIssRate }: Props) {
-  const safeFiscal: ServicoFiscalData = {
-    ...emptyServicoFiscal(),
-    ...(fiscal && typeof fiscal === 'object' ? fiscal : {}),
-    // iss_cities SEMPRE array: json do PocketBase pode vir string/null/array.
-    iss_cities: Array.isArray((fiscal as any)?.iss_cities) ? fiscal!.iss_cities : [],
-  }
+  const safeFiscal = safeServicoFiscal(fiscal)
   const cities: ServicoIssCidade[] = safeFiscal.iss_cities
 
   const set = (patch: Partial<ServicoFiscalData>) =>

@@ -22,6 +22,8 @@ import pb from '@/lib/pocketbase/client'
 import { useToast } from '@/hooks/use-toast'
 import type { ProductRecord } from '@/services/catalog'
 import ServicoFiscalSections from '@/components/cadastros/ServicoFiscalSections'
+import FiscalErrorBoundary from '@/components/cadastros/FiscalErrorBoundary'
+import { reportClientError } from '@/lib/report-client-error'
 import {
   emptyServicoFiscal,
   fiscalFromService,
@@ -102,7 +104,16 @@ export function EditarProdutoModal({
       onOpenChange(false)
     } catch (err) {
       console.error('Falha ao atualizar produto', err)
-      toast({ title: 'Erro ao atualizar', variant: 'destructive' })
+      // Vai para os logs do servidor (stream hooks): diagnóstico central.
+      reportClientError(err, { context: 'EditarProdutoModal.handleSubmit' })
+      toast({
+        title: 'Erro ao atualizar',
+        description:
+          err instanceof Error && err.message
+            ? `Motivo: ${err.message}`
+            : 'Veja os detalhes no console ou tente novamente.',
+        variant: 'destructive',
+      })
     } finally {
       setSaving(false)
     }
@@ -217,11 +228,13 @@ export function EditarProdutoModal({
           )}
 
           {isServico && (
-            <ServicoFiscalSections
-              fiscal={fiscal}
-              onChange={setFiscal}
-              defaultIssRate={defaultIssRate}
-            />
+            <FiscalErrorBoundary>
+              <ServicoFiscalSections
+                fiscal={fiscal}
+                onChange={setFiscal}
+                defaultIssRate={defaultIssRate}
+              />
+            </FiscalErrorBoundary>
           )}
 
           <DialogFooter className="pt-4">

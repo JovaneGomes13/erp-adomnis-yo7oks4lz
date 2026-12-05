@@ -1,7 +1,13 @@
 /**
  * Reporte fire-and-forget de erros do client para o backend.
  *
- * POST {base}/backend/v1/log-client-error
+ * 1º POST {base}/backend/v1/client-errors — AUTENTICADO (header Authorization
+ *    com o token da sessão PocketBase; rota com $apis.requireAuth() no hook,
+ *    prefixo /backend/v1/ obrigatório para rotas custom nesta plataforma).
+ *    Se o servidor recusar o token (401/403 — sessão expirada, token antigo
+ *    após troca de senha), cai para a rota pública:
+ * 2º POST {base}/backend/v1/log-client-error — pública, sem auth.
+ *
  * O hook do PocketBase loga com prefixo "CLIENT_ERROR" nos logs do servidor.
  * Nunca bloqueia a UI nem lança: fetch com catch silencioso.
  *
@@ -9,9 +15,11 @@
  * e `new URL('/backend/v1/...', baseRelativo)` resolu contra a origem errada
  * (causa histórica do reporte nunca chegar aos logs do servidor).
  */
+import pb from '@/lib/pocketbase/client'
 
 const MAX_STACK_LINES = 10
-const LOG_PATH = '/backend/v1/log-client-error'
+const AUTH_LOG_PATH = '/backend/v1/client-errors'
+const PUBLIC_LOG_PATH = '/backend/v1/log-client-error'
 
 /** Origem absoluta do backend PocketBase; cai para a própria origem da página. */
 function backendBase(): string {
@@ -50,26 +58,57 @@ export function reportClientError(error: unknown, componentStack?: string) {
       ts: new Date().toISOString(),
     }
 
-    const post = (url: string) =>
+    const post = (url: string, withAuth: boolean) =>
       fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(withAuth ? { Authorization: authHeader() } : {}),
+        },
         body: JSON.stringify(payload),
         keepalive: true,
       })
 
-    // Tenta {base}{path}; se a rota não existir nesse prefixo (404), tenta
-    // {base}/api{path} — cobre as duas montagens de rotas custom do PocketBase.
-    void post(backendBase() + LOG_PATH)
-      .then((res) => {
-        if (res.status === 404 || res.status === 405) {
-          return post(backendBase() + '/api' + LOG_PATH).catch(() => {})
+    /**
+     * Tenta a rota AUTENTICADA; só se recusar (401/403 — token recusado, ou
+     * 404/405 — hook ainda não deployado) cai para a rota pública, que
+     * garante que o stack chegue aos logs de todo jeito. Qualquer falha de
+     * rede é silenciosa.
+     */
+    const tryAuth = async (): Promise<boolean> => {
+      try {
+        const r1 = await post(backendBase() + AUTH_LOG_PATH, true)
+        if (r1.ok) return true
+        if (r1.status !== 404 && r1.status !== 405 && r1.status !== 401 && r1.status !== 403)
+          return true
+      } catch {
+        /* rede/recusa — cai para a rota pública */
+      }
+      return false
+    }
+
+    void tryAuth()
+      .then(async (ok) => {
+        if (ok) return
+        try {
+          await post(backendBase() + PUBLIC_LOG_PATH, false)
+        } catch {
+          /* silencioso por design */
         }
-        return undefined
       })
       .catch(() => {})
   } catch {
     /* idem — instrumentação de diagnóstico jamais pode derrubar a UI */
+  }
+}
+
+/** Header Authorization da sessão PocketBase atual (ou string vazia). */
+function authHeader(): string {
+  try {
+    const token = pb.authStore.token
+    return token ? `Bearer ${token}` : ''
+  } catch {
+    return ''
   }
 }
 

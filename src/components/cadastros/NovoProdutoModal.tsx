@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Plus, Box, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -20,8 +20,10 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import ServicoFiscalSections from '@/components/cadastros/ServicoFiscalSections'
+import FiscalErrorBoundary from '@/components/cadastros/FiscalErrorBoundary'
 import { emptyServicoFiscal, fiscalFieldsOf, type ServicoFiscalData } from '@/services/catalog'
 import { getNfseEmitter } from '@/services/nfse'
+import { useServicoDraft } from '@/hooks/use-servico-draft'
 
 type NovoProdutoModalProps = {
   onSave: (data: any) => void
@@ -38,10 +40,25 @@ export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalP
   /** Alíquota ISS padrão das configurações fiscais (botão 'Usar padrão'). */
   const [defaultIssRate, setDefaultIssRate] = useState<number | undefined>(undefined)
 
-  // Zera o formulário fiscal a cada abertura e carrega o padrão de ISS
-  // das configurações fiscais da empresa (nfse_emitters.iss_rate).
+  // Rascunho do formulário de SERVIÇO (localStorage): restaura o que o
+  // usuário já digitou se o modal reabrir (inclusive após crash/recarga) e
+  // limpa após salvar com sucesso. Nada muda para kind='produto'.
+  const formRef = useRef<HTMLFormElement | null>(null)
+  const {
+    setValues: setDraftValues,
+    read: readDraftValues,
+    clear: clearDraft,
+  } = useServicoDraft({
+    enabled: isServico && open,
+  })
+
+  // Ao abrir o modal de serviço: restaura o rascunho no DOM (defaults +
+  // valores salvos) e carrega o padrão de ISS das configurações fiscais
+  // (nfse_emitters.iss_rate). Sem rascunho, campos ficam nos defaults.
   useEffect(() => {
     if (!open || !isServico) return
+    const saved = readDraftValues()
+    if (saved && Object.keys(saved).length > 0) restoreDraftIntoDom(formRef.current, saved)
     setFiscal(emptyServicoFiscal())
     getNfseEmitter()
       .then((em) => setDefaultIssRate(Number(em?.iss_rate ?? 0) || 0))
@@ -51,6 +68,7 @@ export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalP
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const formData = new FormData(e.currentTarget)
+    clearDraft()
     onSave({
       nome: formData.get('nome'),
       ean: formData.get('ean'),
@@ -111,7 +129,12 @@ export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalP
               : 'Preencha os dados técnicos para emissão de NFe e controle de estoque.'}
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleSubmit} className="space-y-4 mt-2">
+        <form
+          ref={formRef}
+          onSubmit={handleSubmit}
+          onChange={isServico ? () => setDraftValues(formRef.current) : undefined}
+          className="space-y-4 mt-2"
+        >
           <div className="space-y-2">
             <Label>
               {isServico ? 'Descrição / Nome do Serviço' : 'Descrição / Nome do Produto'}
@@ -237,11 +260,13 @@ export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalP
           )}
 
           {isServico && (
-            <ServicoFiscalSections
-              fiscal={fiscal}
-              onChange={setFiscal}
-              defaultIssRate={defaultIssRate}
-            />
+            <FiscalErrorBoundary>
+              <ServicoFiscalSections
+                fiscal={fiscal}
+                onChange={setFiscal}
+                defaultIssRate={defaultIssRate}
+              />
+            </FiscalErrorBoundary>
           )}
 
           <DialogFooter className="pt-4">
