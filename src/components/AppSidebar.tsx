@@ -68,7 +68,7 @@ const frenteDeCaixaItems: NavItem[] = [
 ]
 
 const produtosItems: NavItem[] = [
-  { label: 'Cadastro de produtos', to: '/cadastros/produtos', icon: Box },
+  { label: 'Produtos e Serviços', to: '/cadastros/produtos', icon: Box },
   { label: 'Importar XML (produtos)', to: '/compras/importar-xml', icon: ShoppingCart },
 ]
 
@@ -121,7 +121,7 @@ const configuracoesItems: NavItem[] = [
 
 const collapsibleGroups: NavGroup[] = [
   { title: 'Frente de Caixa', items: frenteDeCaixaItems },
-  { title: 'Produtos', items: produtosItems },
+  { title: 'Produtos e Serviços', items: produtosItems },
   { title: 'Serviços', items: servicosItems, defaultOpen: true },
   { title: 'Compras', items: comprasItems },
   { title: 'Financeiro', items: financeiroItems, defaultOpen: true },

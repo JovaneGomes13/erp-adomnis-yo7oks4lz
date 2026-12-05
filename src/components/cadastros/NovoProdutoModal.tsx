@@ -40,6 +40,7 @@ export function NovoProdutoModal({ onSave }: { onSave: (data: any) => void }) {
       cfop: formData.get('cfop'),
       csosn: formData.get('csosn'),
       pisCofins: formData.get('pisCofins'),
+      item_kind: formData.get('item_kind'),
     })
     setOpen(false)
   }
@@ -64,6 +65,19 @@ export function NovoProdutoModal({ onSave }: { onSave: (data: any) => void }) {
           <div className="space-y-2">
             <Label>Descrição / Nome do Produto</Label>
             <Input name="nome" required placeholder="Ex: Servidor Rack 1U" />
+          </div>
+
+          <div className="space-y-2">
+            <Label>Tipo</Label>
+            <Select name="item_kind" defaultValue="produto">
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="produto">Produto (controla estoque)</SelectItem>
+                <SelectItem value="servico">Serviço (sem estoque)</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
           <div className="grid grid-cols-2 gap-4">

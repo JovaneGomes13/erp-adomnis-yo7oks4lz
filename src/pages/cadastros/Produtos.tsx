@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback } from 'react'
 import {
   Search,
   Box,
-  Barcode,
   MoreHorizontal,
   Edit,
   Tag,
@@ -39,6 +38,7 @@ import { useAuth } from '@/hooks/use-auth'
 import { useToast } from '@/hooks/use-toast'
 import { NovoProdutoModal } from '@/components/cadastros/NovoProdutoModal'
 import { EditarProdutoModal } from '@/components/cadastros/EditarProdutoModal'
+import type { ProductRecord } from '@/services/catalog'
 
 const PER_PAGE = 50
 
@@ -51,6 +51,7 @@ export default function Produtos() {
   const [page, setPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [totalItems, setTotalItems] = useState(0)
+  const [editing, setEditing] = useState<ProductRecord | null>(null)
 
   const loadData = useCallback(async () => {
     try {
@@ -99,6 +100,7 @@ export default function Produtos() {
           description: data.ean || '',
           unit_of_measure: data.um || 'UN',
           status: data.status || 'Ativo',
+          item_kind: data.item_kind === 'servico' ? 'servico' : 'produto',
         }),
       )
       toast({ title: 'Produto Cadastrado', className: 'bg-emerald-50 border-emerald-200' })
@@ -144,6 +146,7 @@ export default function Produtos() {
           description: prod.description,
           unit_of_measure: prod.unit_of_measure,
           status: 'Ativo',
+          item_kind: prod.item_kind === 'servico' ? 'servico' : 'produto',
         }),
       )
       toast({ title: 'Produto Clonado' })
@@ -190,6 +193,7 @@ export default function Produtos() {
               <TableRow>
                 <TableHead>SKU</TableHead>
                 <TableHead>Descrição</TableHead>
+                <TableHead>Tipo</TableHead>
                 <TableHead>UM</TableHead>
                 <TableHead>NCM</TableHead>
                 <TableHead className="text-right">Estoque</TableHead>
@@ -206,6 +210,11 @@ export default function Produtos() {
                   </TableCell>
                   <TableCell className="font-medium flex items-center gap-2">
                     <Box className="h-4 w-4 text-accent shrink-0" /> {prod.name}
+                  </TableCell>
+                  <TableCell className="text-xs">
+                    <Badge variant="outline">
+                      {prod.item_kind === 'servico' ? 'Serviço' : 'Produto'}
+                    </Badge>
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
                     {prod.unit_of_measure || 'UN'}
@@ -235,7 +244,7 @@ export default function Produtos() {
                       <DropdownMenuContent align="end">
                         <DropdownMenuLabel>Ações</DropdownMenuLabel>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem onClick={() => {}}>
+                        <DropdownMenuItem onSelect={() => setEditing(prod)}>
                           <Edit className="mr-2 h-4 w-4" /> Editar
                         </DropdownMenuItem>
                         <DropdownMenuItem
@@ -269,7 +278,7 @@ export default function Produtos() {
               ))}
               {filteredProducts.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
+                  <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
                     Nenhum produto encontrado.
                   </TableCell>
                 </TableRow>
@@ -306,6 +315,14 @@ export default function Produtos() {
           </div>
         </CardContent>
       </Card>
+      <EditarProdutoModal
+        produto={editing}
+        open={editing !== null}
+        onOpenChange={(o) => {
+          if (!o) setEditing(null)
+        }}
+        onSaved={loadData}
+      />
     </div>
   )
 }

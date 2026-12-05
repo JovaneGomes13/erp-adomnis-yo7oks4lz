@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Pencil, Box } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Box } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -8,144 +8,171 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
   DialogFooter,
   DialogDescription,
 } from '@/components/ui/dialog'
-import { Product, updateProduct } from '@/stores/useInventoryStore'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import pb from '@/lib/pocketbase/client'
 import { useToast } from '@/hooks/use-toast'
+import type { ProductRecord } from '@/services/catalog'
 
-export function EditarProdutoModal({ produto }: { produto: Product }) {
-  const [open, setOpen] = useState(false)
+type ItemKind = 'produto' | 'servico'
+
+/**
+ * Edição de produto/serviço da coleção `products` (catálogo do PDV).
+ * Controlado pelo pai: abre quando `produto` está preenchido.
+ */
+export function EditarProdutoModal({
+  produto,
+  open,
+  onOpenChange,
+  onSaved,
+}: {
+  produto: ProductRecord | null
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onSaved: () => void
+}) {
   const { toast } = useToast()
+  const [saving, setSaving] = useState(false)
+  const [itemKind, setItemKind] = useState<ItemKind>('produto')
 
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  useEffect(() => {
+    if (produto) setItemKind(produto.item_kind === 'servico' ? 'servico' : 'produto')
+  }, [produto])
+
+  if (!produto) return null
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    const formData = new FormData(e.currentTarget)
-    updateProduct(produto.id, {
-      name: formData.get('nome') as string,
-      ean: formData.get('ean') as string,
-      sku: formData.get('sku') as string,
-      currentStock: parseInt(formData.get('estoque') as string) || 0,
-      minStock: parseInt(formData.get('minStock') as string) || 5,
-      costPrice: parseFloat(formData.get('costPrice') as string) || 0,
-      sellPrice: parseFloat(formData.get('preco') as string) || 0,
-      ncm: formData.get('ncm') as string,
-      cfop: formData.get('cfop') as string,
-      csosn: formData.get('csosn') as string,
-      pisCofins: formData.get('pisCofins') as string,
-    })
-
-    toast({
-      title: 'Produto Atualizado',
-      description: 'As alterações foram salvas com sucesso.',
-      className: 'bg-emerald-50 border-emerald-200',
-    })
-    setOpen(false)
+    if (saving) return
+    const fd = new FormData(e.currentTarget)
+    setSaving(true)
+    try {
+      await pb.collection('products').update(produto.id, {
+        name: String(fd.get('nome') || '').trim(),
+        sku: String(fd.get('sku') || ''),
+        description: String(fd.get('ean') || ''),
+        cost_price: Number(fd.get('costPrice')) || 0,
+        price: Number(fd.get('preco')) || 0,
+        stock: Number(fd.get('estoque')) || 0,
+        ncm: String(fd.get('ncm') || ''),
+        item_kind: itemKind,
+      })
+      toast({
+        title: 'Produto Atualizado',
+        description: 'As alterações foram salvas com sucesso.',
+        className: 'bg-emerald-50 border-emerald-200',
+      })
+      onSaved()
+      onOpenChange(false)
+    } catch (err) {
+      console.error('Falha ao atualizar produto', err)
+      toast({ title: 'Erro ao atualizar', variant: 'destructive' })
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="text-muted-foreground hover:text-[#024756] hover:bg-[#024756]/10"
-        >
-          <Pencil className="h-4 w-4" />
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-[600px] overflow-y-auto max-h-screen">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[600px] overflow-y-auto max-h-dvh">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-xl">
-            <Box className="w-5 h-5" /> Editar Produto
+            <Box className="w-5 h-5" aria-hidden="true" /> Editar{' '}
+            {itemKind === 'servico' ? 'Serviço' : 'Produto'}
           </DialogTitle>
           <DialogDescription>
-            Atualize os dados técnicos e tributários do produto.
+            Atualize os dados do item. Serviços não movimentam estoque no PDV.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4 mt-2">
           <div className="space-y-2">
-            <Label>Descrição / Nome do Produto</Label>
-            <Input name="nome" required defaultValue={produto.name} />
+            <Label htmlFor="edit-nome">Descrição / Nome</Label>
+            <Input id="edit-nome" name="nome" required defaultValue={produto.name} />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="edit-item-kind">Tipo</Label>
+            <Select value={itemKind} onValueChange={(v) => setItemKind(v as ItemKind)}>
+              <SelectTrigger id="edit-item-kind">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="produto">Produto (controla estoque)</SelectItem>
+                <SelectItem value="servico">Serviço (sem estoque)</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>Código de Barras (EAN/GTIN)</Label>
-              <Input name="ean" defaultValue={produto.ean === '-' ? '' : produto.ean} />
+              <Label htmlFor="edit-ean">Código de Barras (EAN/GTIN)</Label>
+              <Input id="edit-ean" name="ean" defaultValue={produto.description || ''} />
             </div>
             <div className="space-y-2">
-              <Label>SKU / Referência Interna</Label>
-              <Input name="sku" required defaultValue={produto.sku} />
+              <Label htmlFor="edit-sku">SKU / Referência Interna</Label>
+              <Input id="edit-sku" name="sku" required defaultValue={produto.sku} />
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>Preço de Custo (R$)</Label>
+              <Label htmlFor="edit-cost">Preço de Custo (R$)</Label>
               <Input
+                id="edit-cost"
                 name="costPrice"
                 type="number"
                 step="0.01"
                 required
-                defaultValue={produto.costPrice}
+                defaultValue={produto.cost_price || 0}
               />
             </div>
             <div className="space-y-2">
-              <Label>Preço Base de Venda (R$)</Label>
+              <Label htmlFor="edit-preco">Preço Base de Venda (R$)</Label>
               <Input
+                id="edit-preco"
                 name="preco"
                 type="number"
                 step="0.01"
                 required
-                defaultValue={produto.sellPrice}
+                defaultValue={produto.price || 0}
               />
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>Quantidade em Estoque</Label>
-              <Input name="estoque" type="number" required defaultValue={produto.currentStock} />
+              <Label htmlFor="edit-estoque">Quantidade em Estoque</Label>
+              <Input
+                id="edit-estoque"
+                name="estoque"
+                type="number"
+                required
+                defaultValue={produto.stock || 0}
+              />
             </div>
             <div className="space-y-2">
-              <Label>Estoque Mínimo (Alerta)</Label>
-              <Input name="minStock" type="number" required defaultValue={produto.minStock} />
-            </div>
-          </div>
-
-          <div className="space-y-3 bg-muted/30 p-4 rounded-lg border border-border mt-4">
-            <h4 className="text-sm font-semibold text-[#024756]">
-              Configuração Tributária (NFe/PDV)
-            </h4>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Código NCM</Label>
-                <Input name="ncm" required defaultValue={produto.ncm} />
-              </div>
-              <div className="space-y-2">
-                <Label>CFOP Padrão (Venda)</Label>
-                <Input name="cfop" defaultValue={produto.cfop} />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>CSOSN / CST (ICMS)</Label>
-                <Input name="csosn" defaultValue={produto.csosn} />
-              </div>
-              <div className="space-y-2">
-                <Label>PIS/COFINS</Label>
-                <Input name="pisCofins" defaultValue={produto.pisCofins} />
-              </div>
+              <Label htmlFor="edit-ncm">Código NCM</Label>
+              <Input id="edit-ncm" name="ncm" defaultValue={produto.ncm || ''} />
             </div>
           </div>
 
           <DialogFooter className="pt-4">
-            <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancelar
             </Button>
-            <Button type="submit" className="bg-accent text-white hover:bg-accent/90">
+            <Button
+              type="submit"
+              className="bg-accent text-white hover:bg-accent/90"
+              aria-disabled={saving}
+            >
               Salvar Alterações
             </Button>
           </DialogFooter>

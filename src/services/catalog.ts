@@ -13,6 +13,7 @@ export type ProductRecord = {
   cost_price: number
   unit_of_measure: string
   status: 'Ativo' | 'Inativo'
+  item_kind?: 'produto' | 'servico'
   created: string
   updated: string
 }

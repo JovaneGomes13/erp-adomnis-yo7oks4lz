@@ -105,7 +105,7 @@ export const createCompanyOnboarding = async (input: {
   try {
     const res = await pb.send('/backend/v1/adomnis/onboarding/seed-categories', {
       method: 'POST',
-      body: { company_id: created.id },
+      body: { company_id: created.id, company_type: input.companyType },
     })
     categoriesCreated = Number(res?.created) || 0
   } catch (err) {
