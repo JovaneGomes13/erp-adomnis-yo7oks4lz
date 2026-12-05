@@ -9,7 +9,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import type { ServicoFiscalData, ServicoIssCidade } from '@/services/catalog'
+import { emptyServicoFiscal, type ServicoIssCidade } from '@/services/catalog'
 import ServicoDadosFiscais from '@/components/cadastros/ServicoDadosFiscais'
 
 /**
@@ -25,14 +25,29 @@ const introText =
   'Consulte os dados abaixo com seu contador, ou valide em uma nota fiscal emitida com este serviço na sua prefeitura.'
 
 type Props = {
-  fiscal: ServicoFiscalData
+  fiscal?: ServicoFiscalData | null
   onChange: (f: ServicoFiscalData) => void
   /** Alíquota de ISS padrão das configurações fiscais da empresa (nfse_emitters.iss_rate). */
   defaultIssRate?: number
 }
 
+/**
+ * Componente à prova de null (padrão anti-crash do ERP): `fiscal` pode chegar
+ * undefined/null (estado de transição, bundle legado hidratado, record sem os
+ * campos 0054) — toda leitura é blindada, nenhuma linha desta grade pode
+ * derrubar a tela no caminho clique Salvar → re-render.
+ */
 export default function ServicoFiscalSections({ fiscal, onChange, defaultIssRate }: Props) {
-  const set = (patch: Partial<ServicoFiscalData>) => onChange({ ...fiscal, ...patch })
+  const safeFiscal: ServicoFiscalData = {
+    ...emptyServicoFiscal(),
+    ...(fiscal && typeof fiscal === 'object' ? fiscal : {}),
+    // iss_cities SEMPRE array: json do PocketBase pode vir string/null/array.
+    iss_cities: Array.isArray((fiscal as any)?.iss_cities) ? fiscal!.iss_cities : [],
+  }
+  const cities: ServicoIssCidade[] = safeFiscal.iss_cities
+
+  const set = (patch: Partial<ServicoFiscalData>) =>
+    onChange({ ...safeFiscal, ...patch } as ServicoFiscalData)
 
   return (
     <div className="space-y-6">
@@ -42,7 +57,7 @@ export default function ServicoFiscalSections({ fiscal, onChange, defaultIssRate
           <h3 className="text-sm font-semibold">Dados fiscais</h3>
           <p className="text-xs text-muted-foreground mt-0.5">{introText}</p>
         </div>
-        <ServicoDadosFiscais fiscal={fiscal} set={set} />
+        <ServicoDadosFiscais fiscal={safeFiscal} set={set} />
       </section>
 
       {/* --------------------- IMPOSTOS MUNICIPAIS ---------------------- */}
@@ -55,11 +70,11 @@ export default function ServicoFiscalSections({ fiscal, onChange, defaultIssRate
           </p>
         </div>
 
-        {fiscal.iss_cities.length > 0 && (
+        {cities.length > 0 && (
           <div className="space-y-2">
-            {fiscal.iss_cities.map((row, idx) => {
+            {cities.map((row, idx) => {
               const upd = (patch: Partial<ServicoIssCidade>) => {
-                const next = fiscal.iss_cities.map((r, i) => (i === idx ? { ...r, ...patch } : r))
+                const next = cities.map((r, i) => (i === idx ? { ...r, ...patch } : r))
                 set({ iss_cities: next })
               }
               return (
@@ -73,7 +88,7 @@ export default function ServicoFiscalSections({ fiscal, onChange, defaultIssRate
                     </Label>
                     <Input
                       id={`iss-city-${idx}`}
-                      value={row.city}
+                      value={String(row?.city || '')}
                       onChange={(e) => upd({ city: e.target.value })}
                       placeholder="Cidade/UF"
                     />
@@ -87,17 +102,19 @@ export default function ServicoFiscalSections({ fiscal, onChange, defaultIssRate
                       type="number"
                       step="0.01"
                       min="0"
-                      value={row.rate || ''}
+                      value={Number(row?.rate) || ''}
                       onChange={(e) => upd({ rate: Number(e.target.value) || 0 })}
                     />
                   </div>
                   <div className="space-y-1">
                     <Label className="text-xs">ISS retido</Label>
                     <Select
-                      value={row.retained ? 'sim' : 'nao'}
+                      value={row?.retained ? 'sim' : 'nao'}
                       onValueChange={(v) => upd({ retained: v === 'sim' })}
                     >
-                      <SelectTrigger aria-label={`ISS retido em ${row.city || 'cidade'}`}>
+                      <SelectTrigger
+                        aria-label={`ISS retido em ${String(row?.city || '') || 'cidade'}`}
+                      >
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -109,12 +126,14 @@ export default function ServicoFiscalSections({ fiscal, onChange, defaultIssRate
                   <div className="space-y-1">
                     <Label className="text-xs">Responsável pelo recolhimento</Label>
                     <Select
-                      value={row.responsible || 'Prestador'}
+                      value={String(row?.responsible || '') === 'Tomador' ? 'Tomador' : 'Prestador'}
                       onValueChange={(v) =>
                         upd({ responsible: v === 'Tomador' ? 'Tomador' : 'Prestador' })
                       }
                     >
-                      <SelectTrigger aria-label={`Responsável pelo ISS em ${row.city || 'cidade'}`}>
+                      <SelectTrigger
+                        aria-label={`Responsável pelo ISS em ${String(row?.city || '') || 'cidade'}`}
+                      >
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -127,10 +146,8 @@ export default function ServicoFiscalSections({ fiscal, onChange, defaultIssRate
                     type="button"
                     variant="ghost"
                     size="icon"
-                    aria-label={`Remover cidade ${row.city || idx + 1}`}
-                    onClick={() =>
-                      set({ iss_cities: fiscal.iss_cities.filter((_, i) => i !== idx) })
-                    }
+                    aria-label={`Remover cidade ${String(row?.city || '') || idx + 1}`}
+                    onClick={() => set({ iss_cities: cities.filter((_, i) => i !== idx) })}
                   >
                     <Trash2 className="h-4 w-4 text-destructive" />
                   </Button>
@@ -140,7 +157,7 @@ export default function ServicoFiscalSections({ fiscal, onChange, defaultIssRate
           </div>
         )}
 
-        {fiscal.iss_cities.length === 0 && (
+        {cities.length === 0 && (
           <p className="text-xs text-muted-foreground flex items-center gap-1.5">
             <MapPin className="h-3.5 w-3.5" /> Nenhuma cidade informada — o ISS usará o padrão das
             configurações fiscais na emissão.
@@ -155,7 +172,7 @@ export default function ServicoFiscalSections({ fiscal, onChange, defaultIssRate
             onClick={() =>
               set({
                 iss_cities: [
-                  ...fiscal.iss_cities,
+                  ...cities,
                   { city: '', rate: 0, retained: false, responsible: 'Prestador' },
                 ],
               })
@@ -167,10 +184,10 @@ export default function ServicoFiscalSections({ fiscal, onChange, defaultIssRate
             type="button"
             variant="outline"
             size="sm"
-            disabled={fiscal.iss_cities.length === 0}
+            disabled={cities.length === 0}
             onClick={() =>
               set({
-                iss_cities: fiscal.iss_cities.map((r) => ({
+                iss_cities: cities.map((r) => ({
                   ...r,
                   rate: Number(defaultIssRate) || 0,
                 })),
@@ -183,12 +200,12 @@ export default function ServicoFiscalSections({ fiscal, onChange, defaultIssRate
             type="button"
             variant="outline"
             size="sm"
-            disabled={fiscal.iss_cities.length < 2}
+            disabled={cities.length < 2}
             onClick={() => {
-              const src = fiscal.iss_cities.find((r) => Number(r.rate) > 0)
+              const src = cities.find((r) => Number(r?.rate) > 0)
               if (!src) return
               set({
-                iss_cities: fiscal.iss_cities.map((r) => ({ ...r, rate: Number(src.rate) || 0 })),
+                iss_cities: cities.map((r) => ({ ...r, rate: Number(src?.rate) || 0 })),
               })
             }}
           >

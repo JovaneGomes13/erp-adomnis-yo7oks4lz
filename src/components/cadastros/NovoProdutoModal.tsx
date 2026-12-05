@@ -85,7 +85,14 @@ export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalP
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent className="sm:max-w-[600px] overflow-y-auto max-h-screen">
+      <DialogContent
+        className={
+          isServico
+            ? // Serviço tem 3 seções fiscais: modal largo para os campos respirarem.
+              'w-[calc(100vw-2rem)] sm:w-full sm:max-w-[860px] lg:max-w-[1100px] overflow-y-auto max-h-dvh'
+            : 'sm:max-w-[600px] overflow-y-auto max-h-screen'
+        }
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-xl">
             {isServico ? (
