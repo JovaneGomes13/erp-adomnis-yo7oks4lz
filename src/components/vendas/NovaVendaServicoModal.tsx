@@ -160,6 +160,9 @@ function NovaVendaFormContent({
   const [vendedorId, setVendedorId] = useState('')
   const [detalharItens, setDetalharItens] = useState(false)
   const [descServico, setDescServico] = useState('')
+  // Serviço escolhido no combo (sem "Detalhar itens"): fonte do product_id
+  // gravado no sale_items — mantém o vínculo com o catálogo.
+  const [servicoSelecionadoId, setServicoSelecionadoId] = useState('')
   const [valorVenda, setValorVenda] = useState('')
   const [itens, setItens] = useState<ItemLinha[]>([{ descricao: '', qtd: 1, valorUnit: 0 }])
   const [descontoTipo, setDescontoTipo] = useState<'R$' | '%'>('R$')
@@ -196,6 +199,7 @@ function NovaVendaFormContent({
     setVendedorId('')
     setDetalharItens(false)
     setDescServico('')
+    setServicoSelecionadoId('')
     setValorVenda('')
     setItens([{ descricao: '', qtd: 1, valorUnit: 0 }])
     setDescontoTipo('R$')
@@ -222,8 +226,14 @@ function NovaVendaFormContent({
           : x,
       ),
     )
-    // Sem "Detalhar itens", o total da venda vem de valorVenda: espelha o preço.
-    if (!detalharItens) setValorVenda(svc ? String(Number(svc.price) || 0) : '')
+    // Sem "Detalhar itens", o total da venda vem de valorVenda: espelha o preço
+    // e a descrição do campo recebe o nome do serviço (brl-safe: price pode
+    // vir null do PocketBase).
+    if (!detalharItens) {
+      setValorVenda(svc ? String(Number(svc.price) || 0) : '')
+      setDescServico(svc ? svc.name : '')
+      setServicoSelecionadoId(svc ? svc.id : '')
+    }
   }
 
   const handleServicoSalvo = async (record: unknown) => {
@@ -298,9 +308,22 @@ function NovaVendaFormContent({
         }),
       )
 
-      // 2) itens — venda de serviço não tem product_id (estoque é intocado)
-      if (detalharItens) {
-        for (const it of itens) {
+      // 2) itens — venda de serviço NUNCA baixa estoque (item_kind='servico';
+      //    hook on_sale_item_stock ignora estoque para serviço). O item
+      //    selecionado no combo (fora do modo detalhado) também é gravado, para
+      //    manter o vínculo com o catálogo (product_id) e o preço escolhido.
+      const linhasParaGravar: ItemLinha[] = detalharItens
+        ? itens
+        : [
+            {
+              descricao: descServico,
+              qtd: 1,
+              valorUnit: Number(valorVenda) || 0,
+              productId: servicoSelecionadoId || undefined,
+            },
+          ]
+      {
+        for (const it of linhasParaGravar) {
           if (!it.descricao && !it.valorUnit) continue
           await pb.collection('sale_items').create(
             withCompany({
