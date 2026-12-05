@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Plus, Box, Wrench } from 'lucide-react'
+import { SaveErrorPanel } from '@/components/cadastros/SaveErrorPanel'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -23,16 +24,19 @@ import ServicoFiscalSections from '@/components/cadastros/ServicoFiscalSections'
 import FiscalErrorBoundary from '@/components/cadastros/FiscalErrorBoundary'
 import { emptyServicoFiscal, fiscalFieldsOf, type ServicoFiscalData } from '@/services/catalog'
 import { getNfseEmitter } from '@/services/nfse'
-import { useServicoDraft } from '@/hooks/use-servico-draft'
+import { useServicoDraft, restoreDraftIntoDom } from '@/hooks/use-servico-draft'
 
 type NovoProdutoModalProps = {
-  onSave: (data: any) => void
+  /** Pode lançar: em caso de erro de validação o modal mostra o painel do servidor e mantém o rascunho. */
+  onSave: (data: any) => void | Promise<unknown>
   /** Fixa o tipo do item: 'produto' esconde estoque? não — esconde nada e envia produto; 'servico' omite campos de estoque/NCM e envia servico. */
   kind?: 'produto' | 'servico'
 }
 
 export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalProps) {
   const [open, setOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<unknown>(null)
   const isServico = kind === 'servico'
 
   // Dados fiscais do serviço (seções Dados fiscais + Impostos municipais).
@@ -57,6 +61,7 @@ export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalP
   // (nfse_emitters.iss_rate). Sem rascunho, campos ficam nos defaults.
   useEffect(() => {
     if (!open || !isServico) return
+    setSaveError(null)
     const saved = readDraftValues()
     if (saved && Object.keys(saved).length > 0) restoreDraftIntoDom(formRef.current, saved)
     setFiscal(emptyServicoFiscal())
@@ -65,29 +70,41 @@ export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalP
       .catch(() => setDefaultIssRate(undefined))
   }, [open, isServico])
 
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (saving) return
     const formData = new FormData(e.currentTarget)
-    clearDraft()
-    onSave({
-      nome: formData.get('nome'),
-      ean: formData.get('ean'),
-      sku: formData.get('sku'),
-      um: formData.get('um'),
-      status: formData.get('status'),
-      estoque: isServico ? 0 : parseInt(formData.get('estoque') as string) || 0,
-      minStock: isServico ? 0 : parseInt(formData.get('minStock') as string) || 5,
-      costPrice: parseFloat(formData.get('costPrice') as string) || 0,
-      preco: parseFloat(formData.get('preco') as string) || 0,
-      ncm: formData.get('ncm'),
-      cfop: formData.get('cfop'),
-      csosn: formData.get('csosn'),
-      pisCofins: formData.get('pisCofins'),
-      item_kind: kind,
-      // Serviço: payload pronto dos campos fiscais (0054) — o pai espalha.
-      ...(isServico ? { fiscal: fiscalFieldsOf(fiscal) } : {}),
-    })
-    setOpen(false)
+    setSaving(true)
+    setSaveError(null)
+    try {
+      await onSave({
+        nome: formData.get('nome'),
+        ean: formData.get('ean'),
+        sku: formData.get('sku'),
+        um: formData.get('um'),
+        status: formData.get('status'),
+        estoque: isServico ? 0 : parseInt(formData.get('estoque') as string) || 0,
+        minStock: isServico ? 0 : parseInt(formData.get('minStock') as string) || 5,
+        costPrice: parseFloat(formData.get('costPrice') as string) || 0,
+        preco: parseFloat(formData.get('preco') as string) || 0,
+        ncm: formData.get('ncm'),
+        cfop: formData.get('cfop'),
+        csosn: formData.get('csosn'),
+        pisCofins: formData.get('pisCofins'),
+        item_kind: kind,
+        // Serviço: payload pronto dos campos fiscais (0054) — o pai espalha.
+        ...(isServico ? { fiscal: fiscalFieldsOf(fiscal) } : {}),
+      })
+      // Rascunho só sai quando a gravação de fato persistiu.
+      clearDraft()
+      setOpen(false)
+    } catch (err) {
+      // Erro de validação do PocketBase: painel persistente com campos
+      // reprovados + resposta completa (copiável). Rascunho PRESERVADO.
+      setSaveError(err)
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -269,12 +286,23 @@ export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalP
             </FiscalErrorBoundary>
           )}
 
+          {saveError !== null && (
+            <SaveErrorPanel
+              error={saveError}
+              title={isServico ? 'Falha ao salvar serviço' : 'Falha ao salvar produto'}
+            />
+          )}
+
           <DialogFooter className="pt-4">
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               Cancelar
             </Button>
-            <Button type="submit" className="bg-accent text-white hover:bg-accent/90">
-              {isServico ? 'Salvar Serviço' : 'Salvar Produto'}
+            <Button
+              type="submit"
+              className="bg-accent text-white hover:bg-accent/90"
+              aria-disabled={saving}
+            >
+              {saving ? 'Salvando…' : isServico ? 'Salvar Serviço' : 'Salvar Produto'}
             </Button>
           </DialogFooter>
         </form>

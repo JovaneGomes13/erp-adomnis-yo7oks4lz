@@ -123,7 +123,10 @@ export default function Servicos() {
       setPage(1)
       await loadData()
     } catch (e) {
-      toast({ title: 'Erro', variant: 'destructive' })
+      // Sem engolir: relança para o modal exibir o painel persistente com a
+      // resposta completa do PocketBase (campo reprovado + motivo, copiável).
+      console.error('Falha ao salvar serviço', e)
+      throw e
     }
   }
 

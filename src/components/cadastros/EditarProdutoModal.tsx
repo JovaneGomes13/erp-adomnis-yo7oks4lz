@@ -18,6 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { SaveErrorPanel } from '@/components/cadastros/SaveErrorPanel'
 import pb from '@/lib/pocketbase/client'
 import { useToast } from '@/hooks/use-toast'
 import type { ProductRecord } from '@/services/catalog'
@@ -55,6 +56,7 @@ export function EditarProdutoModal({
 }) {
   const { toast } = useToast()
   const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<unknown>(null)
   const [itemKind, setItemKind] = useState<ItemKind>('produto')
   // Dados fiscais do serviço (Dados fiscais + Impostos municipais).
   const [fiscal, setFiscal] = useState<ServicoFiscalData>(emptyServicoFiscal)
@@ -83,6 +85,7 @@ export function EditarProdutoModal({
     if (saving) return
     const fd = new FormData(e.currentTarget)
     setSaving(true)
+    setSaveError(null)
     try {
       await pb.collection('products').update(produto.id, {
         name: String(fd.get('nome') || '').trim(),
@@ -106,14 +109,9 @@ export function EditarProdutoModal({
       console.error('Falha ao atualizar produto', err)
       // Vai para os logs do servidor (stream hooks): diagnóstico central.
       reportClientError(err, { context: 'EditarProdutoModal.handleSubmit' })
-      toast({
-        title: 'Erro ao atualizar',
-        description:
-          err instanceof Error && err.message
-            ? `Motivo: ${err.message}`
-            : 'Veja os detalhes no console ou tente novamente.',
-        variant: 'destructive',
-      })
+      // Painel persistente com a resposta completa do PocketBase (campos
+      // reprovados + motivo), substituindo o toast "Erro" que desaparecia.
+      setSaveError(err)
     } finally {
       setSaving(false)
     }
@@ -237,6 +235,13 @@ export function EditarProdutoModal({
             </FiscalErrorBoundary>
           )}
 
+          {saveError !== null && (
+            <SaveErrorPanel
+              error={saveError}
+              title={isServico ? 'Falha ao salvar serviço' : 'Falha ao salvar produto'}
+            />
+          )}
+
           <DialogFooter className="pt-4">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancelar
@@ -246,7 +251,7 @@ export function EditarProdutoModal({
               className="bg-accent text-white hover:bg-accent/90"
               aria-disabled={saving}
             >
-              Salvar Alterações
+              {saving ? 'Salvando…' : 'Salvar Alterações'}
             </Button>
           </DialogFooter>
         </form>
