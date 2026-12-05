@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-05T18:52:53.382Z",
+  "generatedAt": "2026-12-05T19:04:36.400Z",
   "collections": [
     {
       "name": "users",
@@ -221,7 +221,7 @@
         {
           "name": "stock",
           "type": "number",
-          "required": true,
+          "required": false,
           "system": false
         },
         {

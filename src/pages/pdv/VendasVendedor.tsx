@@ -83,7 +83,7 @@ export default function VendasVendedor() {
           try {
             const p = await pb.collection('products').getOne(item.productId)
             await pb.collection('products').update(item.productId, {
-              stock: p.stock - item.qty,
+              stock: (Number(p.stock) || 0) - item.qty,
             })
           } catch (e) {
             console.error(e)

@@ -647,7 +647,7 @@ export default function PDV() {
                 <p className="text-sm font-medium text-muted-foreground mt-3 bg-muted/50 px-3 py-1 rounded-full inline-block">
                   {isServiceItem(selectedProduct)
                     ? 'Serviço — sem controle de estoque'
-                    : `Estoque: ${selectedProduct.stock} ${selectedProduct.unit_of_measure || 'UN'}`}
+                    : `Estoque: ${Number(selectedProduct.stock) || 0} ${selectedProduct.unit_of_measure || 'UN'}`}
                 </p>
               </div>
             </div>
