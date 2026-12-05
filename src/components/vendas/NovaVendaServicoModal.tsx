@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Loader2, MoreVertical, RefreshCw, X, Search, Plus } from 'lucide-react'
 import {
   Dialog,
@@ -60,7 +60,10 @@ import { getSales } from '@/services/sales'
 import { brl, todayISO } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { SaveErrorPanel } from '@/components/cadastros/SaveErrorPanel'
+import { NovoProdutoModal } from '@/components/cadastros/NovoProdutoModal'
+import ServicoCatalogoCombo, { type ServicoOption } from './ServicoCatalogoCombo'
 import { ParcelasEditorDialog, type Parcela } from './ParcelasEditorDialog'
+import { fiscalFieldsOfService } from '@/services/catalog'
 
 export type NovaVendaTipo = 'servico' | 'produto'
 
@@ -73,7 +76,7 @@ type Props = {
 }
 
 type ItemLinha = { descricao: string; qtd: number; valorUnit: number; productId?: string }
-type ServicoOption = { id: string; name: string; price: number }
+export type { ServicoOption }
 
 const FORMAS_PAGTO = ['Dinheiro', 'PIX', 'Débito', 'Crédito']
 const SITUACOES = ['Aprovado', 'Em negociação', 'Cancelado']
@@ -118,6 +121,7 @@ function NovaVendaFormContent({
   costCenters,
   sellers,
   bankAccounts,
+  reloadServicos,
 }: {
   tipo: NovaVendaTipo
   open: boolean
@@ -133,6 +137,7 @@ function NovaVendaFormContent({
   sellers: SellerOption[]
   bankAccounts: BankAccountOption[]
   servicos: ServicoOption[]
+  reloadServicos: () => Promise<ServicoOption[]>
   modo?: 'venda' | 'orcamento'
 }) {
   const { toast } = useToast()
@@ -167,6 +172,11 @@ function NovaVendaFormContent({
     modo === 'orcamento' ? 'Orçamento' : 'Venda avulsa',
   )
   const [saveError, setSaveError] = useState<unknown>(null)
+  // Cadastro de serviço a partir da venda: Dialog sobreposto (navegação de rota
+  // perderia cliente/parcelas preenchidos). Ao salvar, o catálogo recarrega e o
+  // serviço criado é pré-selecionado no item atual.
+  const [cadastroOpen, setCadastroOpen] = useState(false)
+  const [pendingIdx, setPendingIdx] = useState<number | null>(null)
 
   // Reset ao reabrir
   useEffect(() => {
@@ -193,6 +203,46 @@ function NovaVendaFormContent({
     setObservacoes('')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, nextNumber])
+
+  const handleSelecionarServico = (idx: number, svc: ServicoOption | null) => {
+    setItens((prev) =>
+      prev.map((x, i) =>
+        i === idx
+          ? svc
+            ? {
+                ...x,
+                productId: svc.id,
+                descricao: svc.name,
+                valorUnit: Number(svc.price) || 0,
+              }
+            : { ...x, productId: '' }
+          : x,
+      ),
+    )
+    // Sem "Detalhar itens", o total da venda vem de valorVenda: espelha o preço.
+    if (!detalharItens) setValorVenda(svc ? String(Number(svc.price) || 0) : '')
+  }
+
+  const handleServicoSalvo = async (record: unknown) => {
+    const rec = (record ?? {}) as { id?: string; name?: string; price?: number }
+    const lista = await reloadServicos()
+    setCadastroOpen(false)
+    const idx = pendingIdx ?? 0
+    if (rec.id) {
+      const novo: ServicoOption = {
+        id: rec.id,
+        name: String(rec.name ?? ''),
+        price: Number(rec.price) || 0,
+      }
+      handleSelecionarServico(idx, lista.some((s) => s.id === novo.id) ? novo : (lista[0] ?? novo))
+    }
+    setPendingIdx(null)
+    toast({
+      title: 'Serviço cadastrado!',
+      description: 'Ele já está selecionado no item da venda.',
+      className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+    })
+  }
 
   // ------- cálculos -------
   const totalItens = useMemo(() => {
@@ -575,10 +625,27 @@ function NovaVendaFormContent({
               {!detalharItens ? (
                 <div className="flex flex-wrap gap-4">
                   <div className="space-y-1 flex-1 min-w-64">
+                    <NovoProdutoModal
+                      onSave={onSaveNovoServico}
+                      kind="servico"
+                      open={cadastroOpen}
+                      onOpenChange={setCadastroOpen}
+                      onSaved={handleServicoSalvo}
+                    />
                     <Label>
                       Descrição do Serviço <span className="text-rose-500">*</span>
                     </Label>
-                    <Input value={descServico} onChange={(e) => setDescServico(e.target.value)} />
+                    <ServicoCatalogoCombo
+                      id="desc-servico"
+                      value={descServico}
+                      onChange={setDescServico}
+                      servicos={servicos}
+                      onSelectServico={(svc) => handleSelecionarServico(0, svc)}
+                      onCadastrarNovo={() => {
+                        setPendingIdx(0)
+                        setCadastroOpen(true)
+                      }}
+                    />
                   </div>
                   <div className="space-y-1 w-44">
                     <Label>
@@ -614,23 +681,14 @@ function NovaVendaFormContent({
                             <TableCell>
                               <Select
                                 value={it.productId || '__outro__'}
-                                onValueChange={(v) => {
-                                  const svc = servicos.find((s) => s.id === v)
-                                  setItens((prev) =>
-                                    prev.map((x, i) =>
-                                      i === idx
-                                        ? svc
-                                          ? {
-                                              ...x,
-                                              productId: svc.id,
-                                              descricao: svc.name,
-                                              valorUnit: Number(svc.price) || 0,
-                                            }
-                                          : { ...x, productId: '' }
-                                        : x,
-                                    ),
+                                onValueChange={(v) =>
+                                  handleSelecionarServico(
+                                    idx,
+                                    v === '__outro__'
+                                      ? null
+                                      : (servicos.find((s) => s.id === v) ?? null),
                                   )
-                                }}
+                                }
                               >
                                 <SelectTrigger>
                                   <SelectValue placeholder="Selecione" />
@@ -1016,6 +1074,16 @@ function NovaVendaFormContent({
         </DialogContent>
       </Dialog>
 
+      {cadastroOpen && (
+        <NovoProdutoModal
+          onSave={onSaveNovoServico}
+          kind="servico"
+          open={cadastroOpen}
+          onOpenChange={setCadastroOpen}
+          onSaved={handleServicoSalvo}
+        />
+      )}
+
       <ParcelasEditorDialog
         open={parcelasDialog}
         onOpenChange={setParcelasDialog}
@@ -1068,6 +1136,52 @@ export function NovaVendaServicoModal({
   const [sellers, setSellers] = useState<SellerOption[]>([])
   const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([])
   const [servicos, setServicos] = useState<ServicoOption[]>([])
+  const { toast } = useToast()
+  const { user: userTop } = useAuth()
+
+  // Catálogo do combo Itens: somente item_kind='servico', escopo ESTRICTO da
+  // empresa do usuário logado (legado company="" nunca aparece).
+  const reloadServicos = useCallback(async (): Promise<ServicoOption[]> => {
+    try {
+      const res = await pb.collection('products').getList(1, 200, {
+        filter: strictCompanyFilter("item_kind = 'servico'"),
+        sort: 'name',
+      })
+      const lista = res.items.map((p: any) => ({
+        id: p.id,
+        name: String(p.name ?? ''),
+        price: Number(p.price) || 0,
+      }))
+      setServicos(lista)
+      return lista
+    } catch {
+      return []
+    }
+  }, [])
+
+  // Gravação do serviço criado a partir da venda (mesmo fluxo de /cadastros/servicos).
+  const onSaveNovoServico = useCallback(
+    async (data: any) => {
+      const fiscal = (data && typeof data === 'object' ? (data as any).fiscal : null) ?? {}
+      return await pb.collection('products').create(
+        withCompany({
+          user_id: userTop?.id,
+          sku: data.sku || `SRV-${Math.floor(Math.random() * 1000)}`,
+          name: data.nome,
+          stock: 0,
+          cost_price: data.costPrice || 0,
+          price: data.preco || 0,
+          ncm: '',
+          description: data.ean || '',
+          unit_of_measure: data.um || 'UN',
+          status: data.status || 'Ativo',
+          item_kind: 'servico',
+          ...(fiscalFieldsOfService(fiscal) || {}),
+        }),
+      )
+    },
+    [userTop?.id],
+  )
 
   const reloadNextNumber = async () => {
     setReloadingNumber(true)
@@ -1111,6 +1225,7 @@ export function NovaVendaServicoModal({
         ),
       )
       .catch(() => {})
+    reloadServicos()
     pb.collection('financial_categories')
       .getFullList({ sort: 'name', filter: strictCompanyFilter() })
       .then((cs) => {
@@ -1147,6 +1262,8 @@ export function NovaVendaServicoModal({
       sellers={sellers}
       bankAccounts={bankAccounts}
       servicos={servicos}
+      reloadServicos={reloadServicos}
+      onSaveNovoServico={onSaveNovoServico}
     />
   )
 }

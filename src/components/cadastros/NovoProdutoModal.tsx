@@ -27,14 +27,35 @@ import { getNfseEmitter } from '@/services/nfse'
 import { useServicoDraft, restoreDraftIntoDom } from '@/hooks/use-servico-draft'
 
 type NovoProdutoModalProps = {
-  /** Pode lançar: em caso de erro de validação o modal mostra o painel do servidor e mantém o rascunho. */
+  /** Pode lançar: em caso de erro de validação o modal mostra o painel do servidor e mantém o rascunho. Idealmente resolve com o registro criado (usado pelo onSaved). */
   onSave: (data: any) => void | Promise<unknown>
   /** Fixa o tipo do item: 'produto' esconde estoque? não — esconde nada e envia produto; 'servico' omite campos de estoque/NCM e envia servico. */
   kind?: 'produto' | 'servico'
+  /**
+   * Controlado: quando informado, o pai controla a abertura (Dialog sobreposto
+   * em outro modal, ex.: venda de serviços) e o DialogTrigger não é renderizado.
+   */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  /** Chamado após a gravação persistir, com o registro retornado por onSave. */
+  onSaved?: (record: unknown) => void
 }
 
-export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalProps) {
-  const [open, setOpen] = useState(false)
+export function NovoProdutoModal({
+  onSave,
+  kind = 'produto',
+  open: openProp,
+  onOpenChange: onOpenChangeProp,
+  onSaved,
+}: NovoProdutoModalProps) {
+  const [openState, setOpenState] = useState(false)
+  // Controlado quando o pai passa `open` (trigger interno só no modo autônomo).
+  const isControlled = openProp !== undefined
+  const open = isControlled ? openProp : openState
+  const setOpen = (o: boolean) => {
+    if (isControlled) onOpenChangeProp?.(o)
+    else setOpenState(o)
+  }
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<unknown>(null)
   const isServico = kind === 'servico'
@@ -77,7 +98,7 @@ export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalP
     setSaving(true)
     setSaveError(null)
     try {
-      await onSave({
+      const saved = await onSave({
         nome: formData.get('nome'),
         ean: formData.get('ean'),
         sku: formData.get('sku'),
@@ -97,6 +118,7 @@ export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalP
       })
       // Rascunho só sai quando a gravação de fato persistiu.
       clearDraft()
+      onSaved?.(saved)
       setOpen(false)
     } catch (err) {
       // Erro de validação do PocketBase: painel persistente com campos
@@ -109,17 +131,19 @@ export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalP
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        {isServico ? (
-          <Button className="bg-accent text-white hover:bg-accent/90 shadow-sm">
-            <Plus className="mr-2 h-4 w-4" /> Novo Serviço
-          </Button>
-        ) : (
-          <Button className="bg-accent text-white hover:bg-accent/90 shadow-sm">
-            <Plus className="mr-2 h-4 w-4" /> Novo Produto
-          </Button>
-        )}
-      </DialogTrigger>
+      {!isControlled && (
+        <DialogTrigger asChild>
+          {isServico ? (
+            <Button className="bg-accent text-white hover:bg-accent/90 shadow-sm">
+              <Plus className="mr-2 h-4 w-4" /> Novo Serviço
+            </Button>
+          ) : (
+            <Button className="bg-accent text-white hover:bg-accent/90 shadow-sm">
+              <Plus className="mr-2 h-4 w-4" /> Novo Produto
+            </Button>
+          )}
+        </DialogTrigger>
+      )}
       <DialogContent
         className={
           isServico
