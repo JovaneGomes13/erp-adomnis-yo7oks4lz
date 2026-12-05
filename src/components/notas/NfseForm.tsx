@@ -16,6 +16,8 @@ import { useToast } from '@/hooks/use-toast'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { LC116_SERVICES, EXIGIBILIDADE_ISS, NATUREZA_OPERACAO } from '@/lib/lc116'
 import { createNfseNote, type NfseEmitter } from '@/services/nfse'
+import type { ServicoFiscalData } from '@/services/catalog'
+import type { TomadorPrefill } from '@/lib/nfse-tomador'
 
 // ---------- validação de dígitos CPF/CNPJ ----------
 const onlyDigits = (v: string) => v.replace(/\D/g, '')
@@ -118,6 +120,10 @@ export type NfseFromReceivable = {
   dueDate?: string
   customerName?: string
   customerDoc?: string
+  // Dados do cliente da venda (customers) para pré-preencher o passo 1.
+  tomador?: TomadorPrefill
+  // Serviço vinculado à venda (sale_items.product_id): códigos fiscais do cadastro.
+  service?: { name: string; fiscal: Partial<ServicoFiscalData> }
 }
 
 export default function NfseForm({
@@ -139,10 +145,11 @@ export default function NfseForm({
       nome: fromReceivable.customerName || '',
       docTipo: doc.length === 11 ? 'cpf' : 'cnpj',
       doc,
+      ...(fromReceivable.tomador ?? {}),
     }
   })
   const [servico, setServico] = useState<Servico>(() => ({
-    code: '',
+    code: fromReceivable?.service?.fiscal?.lc116_code || '',
     descricao: fromReceivable?.description || '',
     valor: fromReceivable?.amount || 0,
     competencia: toISODate(fromReceivable?.competence || fromReceivable?.dueDate),
@@ -197,6 +204,7 @@ export default function NfseForm({
 
     setSaving(true)
     try {
+      const fiscalServico = fromReceivable?.service?.fiscal
       const dps = {
         dps: {
           servico: {
@@ -208,6 +216,12 @@ export default function NfseForm({
             issRetido: servico.issRetido,
             exigibilidadeISS: servico.exigibilidade,
             naturezaOperacao: servico.naturezaOperacao,
+            codigoMunicipal: fiscalServico?.service_code_municipal || undefined,
+            complementarMunicipal: fiscalServico?.complementary_municipal_code || undefined,
+            nbs: fiscalServico?.nbs_code || undefined,
+            cnae: fiscalServico?.cnae || undefined,
+            indicadorOperacao: fiscalServico?.operation_indicator || undefined,
+            beneficioMunicipal: fiscalServico?.municipal_benefit_id || undefined,
           },
           valores: {
             valorServicos: totals.bruto,
@@ -297,6 +311,12 @@ export default function NfseForm({
           <p className="font-medium text-[#024756]">
             Emitindo NFS-e para o título: {fromReceivable.description}
           </p>
+          {fromReceivable.service && (
+            <p className="mt-1 text-muted-foreground">
+              Serviço cadastrado: {fromReceivable.service.name} — códigos fiscais do cadastro do
+              serviço aplicados à nota.
+            </p>
+          )}
           <p className="text-muted-foreground">
             Valor do título: {brl(fromReceivable.amount)} — a nota será vinculada a este título e
             nenhum segundo Contas a Receber será criado.

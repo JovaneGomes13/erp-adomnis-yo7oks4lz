@@ -60,6 +60,8 @@ import NfseForm, { type NfseFromReceivable } from '@/components/notas/NfseForm'
 import type { NfseEmitter } from '@/services/nfse'
 import NfseTransmissaoDialog from '@/components/notas/NfseTransmissaoDialog'
 import { NovaVendaServicoModal } from '@/components/vendas/NovaVendaServicoModal'
+import { servicoFiscalOf } from '@/services/catalog'
+import { tomadorFromCustomer } from '@/lib/nfse-tomador'
 
 const brl = (v: number) =>
   (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -296,6 +298,11 @@ export default function VendasServicos() {
         )
         return
       }
+      // Serviço vinculado à venda (sale_items.product_id -> products): códigos fiscais
+      // do cadastro. Cliente da venda (título -> customers): tomador pré-preenchido.
+      const saleItems = await getSaleItems(row.id)
+      const serviceProduct: any = saleItems.find((it) => it.product_id)?.expand?.product_id
+      const customer: any = row.receivable?.expand?.customer_id
       setNfseEmitterState(emitterCfg)
       setNfseEmitterForTransmit(emitterCfg)
       setNfseFrom({
@@ -305,7 +312,11 @@ export default function VendasServicos() {
         competence: row.receivable?.competence_date,
         dueDate: row.receivable?.due_date,
         customerName: row.customerName || undefined,
-        customerDoc: row.receivable?.expand?.customer_id?.document,
+        customerDoc: customer?.document,
+        tomador: tomadorFromCustomer(customer),
+        service: serviceProduct
+          ? { name: serviceProduct.name || 'Serviço', fiscal: servicoFiscalOf(serviceProduct) }
+          : undefined,
       })
       setNfseOpen(true)
     } catch (err: any) {
