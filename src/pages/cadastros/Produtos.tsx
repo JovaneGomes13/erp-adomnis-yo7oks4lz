@@ -57,7 +57,7 @@ export default function Produtos() {
   const loadData = useCallback(async () => {
     try {
       const search = debouncedTerm.trim()
-      // Filtro ESTRICTO por empresa + só itens kind=produto (sem legado
+      // Filtro ESTRICTO por empresa + só itens item_kind=produto (sem legado
       // company=""; itens órfãos sem empresa nunca mais vazam para cá).
       const result = await pb.collection('products').getList(page, PER_PAGE, {
         sort: '-created',
