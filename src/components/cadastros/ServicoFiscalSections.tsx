@@ -1,9 +1,7 @@
-import { useEffect, useState } from 'react'
-import { Loader2, MapPin, Plus, Trash2, Copy, Wand2 } from 'lucide-react'
+import { MapPin, Plus, Trash2, Copy, Wand2 } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
-import { Switch } from '@/components/ui/switch'
 import {
   Select,
   SelectContent,
@@ -12,14 +10,17 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import type { ServicoFiscalData, ServicoIssCidade } from '@/services/catalog'
-import { getCompanyCnaePrincipal } from '@/services/catalog'
+import ServicoDadosFiscais from '@/components/cadastros/ServicoDadosFiscais'
 
 /**
  * Dados Fiscais + Impostos Municipais do cadastro de SERVIÇO (referência
  * Conta Azul 'Novo serviço'). Renderizado SOMENTE quando item_kind = 'servico'
  * (decisão do dono: produtos não têm dados fiscais nesta rodada).
+ *
+ * A seção 'Dados fiscais' (combo de CNAE com sugestões, natureza, indicador,
+ * códigos e Reforma Tributária) vive em ServicoDadosFiscais.tsx; aqui fica a
+ * grade de 'Impostos municipais' (ISS por cidade).
  */
-
 const introText =
   'Consulte os dados abaixo com seu contador, ou valide em uma nota fiscal emitida com este serviço na sua prefeitura.'
 
@@ -33,29 +34,6 @@ type Props = {
 export default function ServicoFiscalSections({ fiscal, onChange, defaultIssRate }: Props) {
   const set = (patch: Partial<ServicoFiscalData>) => onChange({ ...fiscal, ...patch })
 
-  /** CNAE principal da empresa (buscado uma vez; falha é silenciosa). */
-  const [companyCnae, setCompanyCnae] = useState('')
-  const [cnaeLoading, setCnaeLoading] = useState(false)
-
-  useEffect(() => {
-    if (fiscal.use_company_cnae && !companyCnae) {
-      setCnaeLoading(true)
-      getCompanyCnaePrincipal()
-        .then((r) => {
-          setCompanyCnae(r.cnae)
-          // Persiste o CNAE buscado no estado do formulário: se salvo com o
-          // toggle ligado, o CNAE da empresa vai junto (e volta na edição).
-          if (r.cnae) onChange({ ...fiscal, cnae: r.cnae })
-        })
-        .finally(() => setCnaeLoading(false))
-    }
-    // Roda só quando o toggle muda — companyCnae é cache da sessão do modal.
-  }, [fiscal.use_company_cnae]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Enquanto busca o CNAE da empresa, o campo fica desabilitado (readOnly +
-  // disabled para não ficar 'editável' nem disparar onChange).
-  const cnaeDisabled = fiscal.use_company_cnae || cnaeLoading
-
   return (
     <div className="space-y-6">
       {/* ------------------------- DADOS FISCAIS ------------------------- */}
@@ -64,142 +42,7 @@ export default function ServicoFiscalSections({ fiscal, onChange, defaultIssRate
           <h3 className="text-sm font-semibold">Dados fiscais</h3>
           <p className="text-xs text-muted-foreground mt-0.5">{introText}</p>
         </div>
-
-        {/* CNAE principal + natureza */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="space-y-2">
-            <Label htmlFor="fiscal-cnae">CNAE principal</Label>
-            <div className="flex flex-col gap-2">
-              <Input
-                id="fiscal-cnae"
-                value={fiscal.use_company_cnae ? companyCnae || fiscal.cnae : fiscal.cnae}
-                onChange={(e) => set({ cnae: e.target.value })}
-                readOnly={fiscal.use_company_cnae}
-                disabled={cnaeDisabled}
-                placeholder={cnaeLoading ? 'Buscando CNAE da empresa…' : 'Ex.: 6201-5/01'}
-                aria-describedby="fiscal-cnae-desc"
-              />
-              <div className="flex items-center gap-2">
-                <Switch
-                  id="fiscal-use-company-cnae"
-                  checked={fiscal.use_company_cnae}
-                  onCheckedChange={(v) => {
-                    if (v && !companyCnae) setCnaeLoading(true)
-                    set({ use_company_cnae: v })
-                  }}
-                  aria-label="Utilizar o CNAE principal — Dados Empresa"
-                />
-                <Label
-                  htmlFor="fiscal-use-company-cnae"
-                  className="text-xs font-normal cursor-pointer"
-                >
-                  Utilizar o CNAE principal — Dados Empresa
-                </Label>
-              </div>
-              <p id="fiscal-cnae-desc" className="text-xs text-muted-foreground">
-                Este CNAE determina os códigos seguintes.
-              </p>
-            </div>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="fiscal-op-nature">Natureza de operação</Label>
-            <Input
-              id="fiscal-op-nature"
-              value={fiscal.operation_nature}
-              onChange={(e) => set({ operation_nature: e.target.value })}
-              placeholder="Ex.: Prestação de serviço"
-            />
-          </div>
-        </div>
-
-        {/* Códigos: municipal, NBS, complementar, benefício, LC 116 */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="space-y-2">
-            <Label htmlFor="fiscal-cod-municipal">Código de serviço municipal</Label>
-            <Input
-              id="fiscal-cod-municipal"
-              value={fiscal.service_code_municipal}
-              onChange={(e) => set({ service_code_municipal: e.target.value })}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="fiscal-nbs">Código NBS (Nomenclatura Brasileira de Serviços)</Label>
-            <Input
-              id="fiscal-nbs"
-              value={fiscal.nbs_code}
-              onChange={(e) => set({ nbs_code: e.target.value })}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="fiscal-cod-compl">Código complementar municipal</Label>
-            <Input
-              id="fiscal-cod-compl"
-              value={fiscal.complementary_municipal_code}
-              onChange={(e) => set({ complementary_municipal_code: e.target.value })}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="fiscal-beneficio">Identificador do benefício municipal</Label>
-            <Input
-              id="fiscal-beneficio"
-              value={fiscal.municipal_benefit_id}
-              onChange={(e) => set({ municipal_benefit_id: e.target.value })}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="fiscal-lc116">Código de Lei Complementar 116</Label>
-            <Input
-              id="fiscal-lc116"
-              value={fiscal.lc116_code}
-              onChange={(e) => set({ lc116_code: e.target.value })}
-            />
-          </div>
-        </div>
-
-        {/* Reforma Tributária — IBS/CBS */}
-        <div className="space-y-3 border-t border-border/60 pt-4">
-          <h4 className="text-sm font-medium">Reforma Tributária – IBS/CBS</h4>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="fiscal-ibscbs-op" className="text-xs">
-                Código indicador de operação IBS/CBS — Simples Nacional
-              </Label>
-              <Select
-                value={fiscal.ibs_cbs_operation_code || 'none'}
-                onValueChange={(v) => set({ ibs_cbs_operation_code: v === 'none' ? '' : v })}
-              >
-                <SelectTrigger id="fiscal-ibscbs-op">
-                  <SelectValue placeholder="Selecione" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Não se aplica</SelectItem>
-                  <SelectItem value="Prestado">Prestado</SelectItem>
-                  <SelectItem value="Retido">Retido</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="fiscal-simples-ativ" className="text-xs">
-                Código da atividade do Simples Nacional
-              </Label>
-              <Input
-                id="fiscal-simples-ativ"
-                value={fiscal.simples_activity_code}
-                onChange={(e) => set({ simples_activity_code: e.target.value })}
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="fiscal-classtrib" className="text-xs">
-                Código de Classificação Tributária
-              </Label>
-              <Input
-                id="fiscal-classtrib"
-                value={fiscal.tax_classification}
-                onChange={(e) => set({ tax_classification: e.target.value })}
-              />
-            </div>
-          </div>
-        </div>
+        <ServicoDadosFiscais fiscal={fiscal} set={set} />
       </section>
 
       {/* --------------------- IMPOSTOS MUNICIPAIS ---------------------- */}

@@ -20,6 +20,7 @@ export type ServicoFiscalData = {
   nbs_code: string
   complementary_municipal_code: string
   municipal_benefit_id: string
+  operation_indicator: string
   lc116_code: string
   ibs_cbs_operation_code: string
   simples_activity_code: string
@@ -35,6 +36,7 @@ export const emptyServicoFiscal = (): ServicoFiscalData => ({
   nbs_code: '',
   complementary_municipal_code: '',
   municipal_benefit_id: '',
+  operation_indicator: '',
   lc116_code: '',
   ibs_cbs_operation_code: '',
   simples_activity_code: '',
@@ -74,6 +76,7 @@ export const servicoFiscalOf = (record: any): ServicoFiscalData => ({
   nbs_code: String(record?.fiscal_nbs_code || ''),
   complementary_municipal_code: String(record?.fiscal_complementary_municipal_code || ''),
   municipal_benefit_id: String(record?.fiscal_municipal_benefit_id || ''),
+  operation_indicator: String(record?.fiscal_operation_indicator || ''),
   lc116_code: String(record?.fiscal_lc116_code || ''),
   ibs_cbs_operation_code: String(record?.fiscal_ibs_cbs_operation_code || ''),
   simples_activity_code: String(record?.fiscal_simples_activity_code || ''),
@@ -113,6 +116,7 @@ export const fiscalFieldsOf = (f: ServicoFiscalData) => ({
   fiscal_nbs_code: f.nbs_code.trim(),
   fiscal_complementary_municipal_code: f.complementary_municipal_code.trim(),
   fiscal_municipal_benefit_id: f.municipal_benefit_id.trim(),
+  fiscal_operation_indicator: f.operation_indicator.trim(),
   fiscal_lc116_code: f.lc116_code.trim(),
   fiscal_ibs_cbs_operation_code: f.ibs_cbs_operation_code.trim(),
   fiscal_simples_activity_code: f.simples_activity_code.trim(),

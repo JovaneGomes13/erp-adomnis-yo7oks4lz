@@ -38,6 +38,7 @@ import { useToast } from '@/hooks/use-toast'
 import { NovoProdutoModal } from '@/components/cadastros/NovoProdutoModal'
 import { EditarProdutoModal } from '@/components/cadastros/EditarProdutoModal'
 import type { ProductRecord } from '@/services/catalog'
+import { fiscalFieldsOfService } from '@/services/catalog'
 import { brl } from '@/lib/format'
 
 const PER_PAGE = 50
@@ -114,6 +115,8 @@ export default function Servicos() {
           unit_of_measure: data.um || 'UN',
           status: data.status || 'Ativo',
           item_kind: 'servico',
+          // Campos fiscais do serviço (Dados fiscais + Impostos municipais).
+          ...(fiscalFieldsOfService(data) || {}),
         }),
       )
       toast({ title: 'Serviço Cadastrado', className: 'bg-emerald-50 border-emerald-200' })
@@ -160,6 +163,8 @@ export default function Servicos() {
           unit_of_measure: srv.unit_of_measure,
           status: 'Ativo',
           item_kind: 'servico',
+          // Clonagem leva os dados fiscais junto (mesma coleção products).
+          ...(fiscalFieldsOfService(srv) || {}),
         }),
       )
       toast({ title: 'Serviço Clonado' })
