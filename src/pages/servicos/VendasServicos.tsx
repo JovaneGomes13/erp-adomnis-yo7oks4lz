@@ -12,7 +12,6 @@ import {
   X,
   MoreHorizontal,
   Eye,
-  FileSignature,
   Copy,
   Trash2,
   Loader2,
@@ -666,11 +665,6 @@ export default function VendasServicos() {
                       {row.nfse && !isNfseAutorizadaStatus(row.nfse.status) && (
                         <DropdownMenuItem onClick={() => openTransmission(row)}>
                           <Send className="w-4 h-4 mr-2" /> Transmitir
-                        </DropdownMenuItem>
-                      )}
-                      {!row.nfse && (
-                        <DropdownMenuItem onClick={() => openNfseFlow(row)}>
-                          <FileSignature className="w-4 h-4 mr-2" /> Emitir NFS-e
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuItem onClick={() => window.print()}>
