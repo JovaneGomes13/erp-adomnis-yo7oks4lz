@@ -121,6 +121,8 @@ function NovaVendaFormContent({
   costCenters,
   sellers,
   bankAccounts,
+  servicos,
+  onSaveNovoServico,
   reloadServicos,
 }: {
   tipo: NovaVendaTipo
@@ -137,6 +139,7 @@ function NovaVendaFormContent({
   sellers: SellerOption[]
   bankAccounts: BankAccountOption[]
   servicos: ServicoOption[]
+  onSaveNovoServico: (data: any) => Promise<unknown>
   reloadServicos: () => Promise<ServicoOption[]>
   modo?: 'venda' | 'orcamento'
 }) {
@@ -625,13 +628,6 @@ function NovaVendaFormContent({
               {!detalharItens ? (
                 <div className="flex flex-wrap gap-4">
                   <div className="space-y-1 flex-1 min-w-64">
-                    <NovoProdutoModal
-                      onSave={onSaveNovoServico}
-                      kind="servico"
-                      open={cadastroOpen}
-                      onOpenChange={setCadastroOpen}
-                      onSaved={handleServicoSalvo}
-                    />
                     <Label>
                       Descrição do Serviço <span className="text-rose-500">*</span>
                     </Label>
