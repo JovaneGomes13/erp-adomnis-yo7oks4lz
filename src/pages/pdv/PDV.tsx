@@ -30,7 +30,7 @@ import { pb } from '@/lib/pocketbase/client'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Wrench, ArrowDownToLine, ArrowUpFromLine, ReceiptText } from 'lucide-react'
 import { getBankAccounts } from '@/services/financial'
-import { withCompanyFilter, withCompany, strictCompanyFilter } from '@/lib/company'
+import { withCompany, strictCompanyFilter } from '@/lib/company'
 import { useRealtime } from '@/hooks/use-realtime'
 import { useAuth } from '@/hooks/use-auth'
 import {
@@ -92,7 +92,7 @@ export default function PDV() {
     try {
       const data = await pb.collection('products').getFullList({
         sort: '-created',
-        filter: withCompanyFilter(),
+        filter: strictCompanyFilter(),
       })
       setProducts(data)
     } catch (e) {

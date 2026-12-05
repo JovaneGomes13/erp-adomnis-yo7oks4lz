@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Box } from 'lucide-react'
+import { Box, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -27,17 +27,21 @@ type ItemKind = 'produto' | 'servico'
 /**
  * Edição de produto/serviço da coleção `products` (catálogo do PDV).
  * Controlado pelo pai: abre quando `produto` está preenchido.
+ * `fixedKind` fixa o tipo (telas separadas Produto×Serviço): o tipo não é
+ * editável e os campos de estoque/NCM ficam ocultos para serviço.
  */
 export function EditarProdutoModal({
   produto,
   open,
   onOpenChange,
   onSaved,
+  fixedKind,
 }: {
   produto: ProductRecord | null
   open: boolean
   onOpenChange: (open: boolean) => void
   onSaved: () => void
+  fixedKind?: ItemKind
 }) {
   const { toast } = useToast()
   const [saving, setSaving] = useState(false)
@@ -48,6 +52,8 @@ export function EditarProdutoModal({
   }, [produto])
 
   if (!produto) return null
+
+  const isServico = (fixedKind ?? itemKind) === 'servico'
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -61,12 +67,12 @@ export function EditarProdutoModal({
         description: String(fd.get('ean') || ''),
         cost_price: Number(fd.get('costPrice')) || 0,
         price: Number(fd.get('preco')) || 0,
-        stock: Number(fd.get('estoque')) || 0,
+        stock: isServico ? 0 : Number(fd.get('estoque')) || 0,
         ncm: String(fd.get('ncm') || ''),
-        item_kind: itemKind,
+        item_kind: fixedKind ?? itemKind,
       })
       toast({
-        title: 'Produto Atualizado',
+        title: isServico ? 'Serviço Atualizado' : 'Produto Atualizado',
         description: 'As alterações foram salvas com sucesso.',
         className: 'bg-emerald-50 border-emerald-200',
       })
@@ -85,11 +91,20 @@ export function EditarProdutoModal({
       <DialogContent className="sm:max-w-[600px] overflow-y-auto max-h-dvh">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-xl">
-            <Box className="w-5 h-5" aria-hidden="true" /> Editar{' '}
-            {itemKind === 'servico' ? 'Serviço' : 'Produto'}
+            {isServico ? (
+              <>
+                <Wrench className="w-5 h-5" aria-hidden="true" /> Editar Serviço
+              </>
+            ) : (
+              <>
+                <Box className="w-5 h-5" aria-hidden="true" /> Editar Produto
+              </>
+            )}
           </DialogTitle>
           <DialogDescription>
-            Atualize os dados do item. Serviços não movimentam estoque no PDV.
+            {isServico
+              ? 'Atualize os dados do serviço. Serviços nunca movimentam estoque.'
+              : 'Atualize os dados do item. Serviços não movimentam estoque no PDV.'}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4 mt-2">
@@ -98,24 +113,31 @@ export function EditarProdutoModal({
             <Input id="edit-nome" name="nome" required defaultValue={produto.name} />
           </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="edit-item-kind">Tipo</Label>
-            <Select value={itemKind} onValueChange={(v) => setItemKind(v as ItemKind)}>
-              <SelectTrigger id="edit-item-kind">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="produto">Produto (controla estoque)</SelectItem>
-                <SelectItem value="servico">Serviço (sem estoque)</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+          {fixedKind ? (
+            // Tipo fixado pela tela (Produto × Serviço separadas): não editável.
+            <input type="hidden" name="item_kind" value={fixedKind} />
+          ) : (
+            <div className="space-y-2">
+              <Label htmlFor="edit-item-kind">Tipo</Label>
+              <Select value={itemKind} onValueChange={(v) => setItemKind(v as ItemKind)}>
+                <SelectTrigger id="edit-item-kind">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="produto">Produto (controla estoque)</SelectItem>
+                  <SelectItem value="servico">Serviço (sem estoque)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="edit-ean">Código de Barras (EAN/GTIN)</Label>
-              <Input id="edit-ean" name="ean" defaultValue={produto.description || ''} />
-            </div>
+            {isServico ? null : (
+              <div className="space-y-2">
+                <Label htmlFor="edit-ean">Código de Barras (EAN/GTIN)</Label>
+                <Input id="edit-ean" name="ean" defaultValue={produto.description || ''} />
+              </div>
+            )}
             <div className="space-y-2">
               <Label htmlFor="edit-sku">SKU / Referência Interna</Label>
               <Input id="edit-sku" name="sku" required defaultValue={produto.sku} />
@@ -130,7 +152,6 @@ export function EditarProdutoModal({
                 name="costPrice"
                 type="number"
                 step="0.01"
-                required
                 defaultValue={produto.cost_price || 0}
               />
             </div>
@@ -147,22 +168,24 @@ export function EditarProdutoModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="edit-estoque">Quantidade em Estoque</Label>
-              <Input
-                id="edit-estoque"
-                name="estoque"
-                type="number"
-                required
-                defaultValue={produto.stock || 0}
-              />
+          {isServico ? null : (
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="edit-estoque">Quantidade em Estoque</Label>
+                <Input
+                  id="edit-estoque"
+                  name="estoque"
+                  type="number"
+                  required
+                  defaultValue={produto.stock || 0}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="edit-ncm">Código NCM</Label>
+                <Input id="edit-ncm" name="ncm" defaultValue={produto.ncm || ''} />
+              </div>
             </div>
-            <div className="space-y-2">
-              <Label htmlFor="edit-ncm">Código NCM</Label>
-              <Input id="edit-ncm" name="ncm" defaultValue={produto.ncm || ''} />
-            </div>
-          </div>
+          )}
 
           <DialogFooter className="pt-4">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

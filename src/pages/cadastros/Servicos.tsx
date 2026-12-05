@@ -1,0 +1,328 @@
+import { useCallback, useEffect, useState } from 'react'
+import {
+  Search,
+  Wrench,
+  MoreHorizontal,
+  Edit,
+  Copy,
+  Trash,
+  Ban,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react'
+import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent } from '@/components/ui/card'
+import pb from '@/lib/pocketbase/client'
+import { useRealtime } from '@/hooks/use-realtime'
+import { withCompany, strictCompanyFilter } from '@/lib/company'
+import { useAuth } from '@/hooks/use-auth'
+import { useToast } from '@/hooks/use-toast'
+import { NovoProdutoModal } from '@/components/cadastros/NovoProdutoModal'
+import { EditarProdutoModal } from '@/components/cadastros/EditarProdutoModal'
+import type { ProductRecord } from '@/services/catalog'
+import { brl } from '@/lib/format'
+
+const PER_PAGE = 50
+
+/**
+ * Cadastro de SERVIÇOS: mesma coleção `products`, com item_kind fixado em
+ * 'servico'. Serviços têm preço e categoria de receita, mas NUNCA movimentam
+ * estoque (baixa é decisão do servidor, hook on_sale_item_stock).
+ */
+export default function Servicos() {
+  const { user } = useAuth()
+  const { toast } = useToast()
+  const [searchTerm, setSearchTerm] = useState('')
+  const [debouncedTerm, setDebouncedTerm] = useState('')
+  const [services, setServices] = useState<any[]>([])
+  const [page, setPage] = useState(1)
+  const [totalPages, setTotalPages] = useState(1)
+  const [totalItems, setTotalItems] = useState(0)
+  const [editing, setEditing] = useState<ProductRecord | null>(null)
+
+  // Filtro ESTRICTO por empresa + item_kind = servico (sem legado company="" ).
+  const loadData = useCallback(async () => {
+    try {
+      const search = debouncedTerm.trim()
+      const result = await pb.collection('products').getList(page, PER_PAGE, {
+        sort: '-created',
+        filter: strictCompanyFilter(
+          'item_kind = "servico"',
+          search && `(name ~ "${search}" || sku ~ "${search}")`,
+        ),
+      })
+      setServices(result.items)
+      setTotalPages(result.totalPages)
+      setTotalItems(result.totalItems)
+      // A busca pode reduzir a lista e deixar a página atual além do fim.
+      if (result.items.length === 0 && page > 1 && result.totalPages > 0) {
+        setPage(1)
+      }
+    } catch (e) {
+      console.error(e)
+    }
+  }, [page, debouncedTerm])
+
+  // Debounce da busca: digitação filtra no servidor sem disparar a cada tecla.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedTerm(searchTerm)
+      setPage(1)
+    }, 300)
+    return () => clearTimeout(t)
+  }, [searchTerm])
+
+  useEffect(() => {
+    loadData()
+  }, [loadData])
+  useRealtime('products', loadData)
+
+  useEffect(() => {
+    document.title = 'Serviços | ERP Adomnis'
+  }, [])
+
+  const handleSaveServico = async (data: any) => {
+    try {
+      await pb.collection('products').create(
+        withCompany({
+          user_id: user?.id,
+          sku: data.sku || `SRV-${Math.floor(Math.random() * 1000)}`,
+          name: data.nome,
+          stock: 0,
+          cost_price: data.costPrice || 0,
+          price: data.preco || 0,
+          ncm: '',
+          description: data.ean || '',
+          unit_of_measure: data.um || 'UN',
+          status: data.status || 'Ativo',
+          item_kind: 'servico',
+        }),
+      )
+      toast({ title: 'Serviço Cadastrado', className: 'bg-emerald-50 border-emerald-200' })
+      setPage(1)
+      await loadData()
+    } catch (e) {
+      toast({ title: 'Erro', variant: 'destructive' })
+    }
+  }
+
+  const handleDelete = async (id: string) => {
+    if (!confirm('Deseja excluir este serviço?')) return
+    try {
+      await pb.collection('products').delete(id)
+      toast({ title: 'Serviço Excluído' })
+    } catch (e) {
+      toast({ title: 'Erro ao excluir', variant: 'destructive' })
+    }
+  }
+
+  const handleInactivate = async (id: string, currentStatus: string) => {
+    try {
+      await pb
+        .collection('products')
+        .update(id, { status: currentStatus === 'Ativo' ? 'Inativo' : 'Ativo' })
+      toast({ title: 'Status Atualizado' })
+    } catch (e) {
+      toast({ title: 'Erro ao atualizar', variant: 'destructive' })
+    }
+  }
+
+  const handleClone = async (srv: any) => {
+    try {
+      await pb.collection('products').create(
+        withCompany({
+          user_id: user?.id,
+          name: `${srv.name} (Cópia)`,
+          sku: `${srv.sku}-COPY`,
+          stock: 0,
+          cost_price: srv.cost_price,
+          price: srv.price,
+          ncm: '',
+          description: srv.description,
+          unit_of_measure: srv.unit_of_measure,
+          status: 'Ativo',
+          item_kind: 'servico',
+        }),
+      )
+      toast({ title: 'Serviço Clonado' })
+      setPage(1)
+      await loadData()
+    } catch (e) {
+      toast({ title: 'Erro ao clonar', variant: 'destructive' })
+    }
+  }
+
+  const goToPage = (p: number) => setPage(Math.min(Math.max(1, p), totalPages))
+
+  return (
+    <div className="space-y-6 animate-fade-in-up">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Serviços</h1>
+          <p className="text-muted-foreground">
+            Catálogo de serviços para faturamento NFS-e e vendas no PDV (sem estoque).
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <NovoProdutoModal onSave={handleSaveServico} kind="servico" />
+        </div>
+      </div>
+
+      <Card className="border-[#e6e6e6]">
+        <CardContent className="p-0">
+          <div className="p-4 border-b border-[#e6e6e6] bg-[#fdfdfd]">
+            <div className="relative max-w-md">
+              <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+              <Input
+                className="pl-9 border-[#e6e6e6]"
+                placeholder="Buscar serviço por nome ou código..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                aria-label="Buscar serviço por nome ou código"
+              />
+            </div>
+          </div>
+          <Table>
+            <TableHeader className="bg-muted/30">
+              <TableRow>
+                <TableHead>Código</TableHead>
+                <TableHead>Descrição</TableHead>
+                <TableHead>UM</TableHead>
+                <TableHead className="text-right">Preço Base</TableHead>
+                <TableHead className="text-center">Situação</TableHead>
+                <TableHead className="w-[60px] text-center"></TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {services.map((srv) => (
+                <TableRow key={srv.id} className={srv.status === 'Inativo' ? 'opacity-50' : ''}>
+                  <TableCell className="font-mono text-muted-foreground text-xs">
+                    {srv.sku}
+                  </TableCell>
+                  <TableCell className="font-medium">
+                    <span className="flex items-center gap-2">
+                      <Wrench className="h-4 w-4 text-accent shrink-0" aria-hidden="true" />{' '}
+                      {srv.name}
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    {srv.unit_of_measure || 'UN'}
+                  </TableCell>
+                  <TableCell className="text-right font-semibold text-[#024756]">
+                    {brl(Number(srv.price || 0))}
+                  </TableCell>
+                  <TableCell className="text-center">
+                    <Badge
+                      variant={srv.status === 'Inativo' ? 'secondary' : 'default'}
+                      className={
+                        srv.status === 'Inativo' ? '' : 'bg-emerald-500 hover:bg-emerald-600'
+                      }
+                    >
+                      {srv.status || 'Ativo'}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-center">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          className="h-8 w-8 p-0"
+                          aria-label={`Ações para ${srv.name}`}
+                        >
+                          <MoreHorizontal className="h-4 w-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuLabel>Ações</DropdownMenuLabel>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem onSelect={() => setEditing(srv)}>
+                          <Edit className="mr-2 h-4 w-4" /> Editar
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => handleClone(srv)}>
+                          <Copy className="mr-2 h-4 w-4" /> Clonar
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => handleInactivate(srv.id, srv.status)}>
+                          <Ban className="mr-2 h-4 w-4" />{' '}
+                          {srv.status === 'Ativo' ? 'Inativar' : 'Ativar'}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          className="text-rose-600"
+                          onClick={() => handleDelete(srv.id)}
+                        >
+                          <Trash className="mr-2 h-4 w-4" /> Excluir
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </TableCell>
+                </TableRow>
+              ))}
+              {services.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                    Nenhum serviço encontrado.
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+          <div className="flex items-center justify-between gap-2 border-t border-[#e6e6e6] px-4 py-3 text-sm">
+            <span className="text-muted-foreground">
+              {totalItems} {totalItems === 1 ? 'serviço' : 'serviços'}
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page <= 1}
+                onClick={() => goToPage(page - 1)}
+                aria-label="Página anterior"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+              <span className="text-muted-foreground">
+                Página {Math.min(page, Math.max(totalPages, 1))} de {Math.max(totalPages, 1)}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page >= totalPages}
+                onClick={() => goToPage(page + 1)}
+                aria-label="Próxima página"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+      <EditarProdutoModal
+        produto={editing}
+        open={editing !== null}
+        fixedKind="servico"
+        onOpenChange={(o) => {
+          if (!o) setEditing(null)
+        }}
+        onSaved={loadData}
+      />
+    </div>
+  )
+}

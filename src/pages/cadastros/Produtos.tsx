@@ -33,7 +33,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent } from '@/components/ui/card'
 import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
-import { withCompanyFilter, withCompany } from '@/lib/company'
+import { withCompany, strictCompanyFilter } from '@/lib/company'
 import { useAuth } from '@/hooks/use-auth'
 import { useToast } from '@/hooks/use-toast'
 import { NovoProdutoModal } from '@/components/cadastros/NovoProdutoModal'
@@ -56,9 +56,14 @@ export default function Produtos() {
   const loadData = useCallback(async () => {
     try {
       const search = debouncedTerm.trim()
+      // Filtro ESTRICTO por empresa + só itens kind=produto (sem legado
+      // company=""; itens órfãos sem empresa nunca mais vazam para cá).
       const result = await pb.collection('products').getList(page, PER_PAGE, {
         sort: '-created',
-        filter: withCompanyFilter(search && `(name ~ "${search}" || sku ~ "${search}")`),
+        filter: strictCompanyFilter(
+          'item_kind = "produto"',
+          search && `(name ~ "${search}" || sku ~ "${search}")`,
+        ),
       })
       setProducts(result.items)
       setTotalPages(result.totalPages)
@@ -100,7 +105,7 @@ export default function Produtos() {
           description: data.ean || '',
           unit_of_measure: data.um || 'UN',
           status: data.status || 'Ativo',
-          item_kind: data.item_kind === 'servico' ? 'servico' : 'produto',
+          item_kind: 'produto',
         }),
       )
       toast({ title: 'Produto Cadastrado', className: 'bg-emerald-50 border-emerald-200' })
@@ -146,7 +151,7 @@ export default function Produtos() {
           description: prod.description,
           unit_of_measure: prod.unit_of_measure,
           status: 'Ativo',
-          item_kind: prod.item_kind === 'servico' ? 'servico' : 'produto',
+          item_kind: 'produto',
         }),
       )
       toast({ title: 'Produto Clonado' })
@@ -165,13 +170,13 @@ export default function Produtos() {
     <div className="space-y-6 animate-fade-in-up">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Catálogo de Produtos</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-[#024756]">Produtos</h1>
           <p className="text-muted-foreground">
-            Gestão de itens para faturamento NFe e Vendas no PDV.
+            Itens com controle de estoque para faturamento NFe e vendas no PDV.
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <NovoProdutoModal onSave={handleSaveProduto} />
+          <NovoProdutoModal onSave={handleSaveProduto} kind="produto" />
         </div>
       </div>
 
@@ -193,7 +198,6 @@ export default function Produtos() {
               <TableRow>
                 <TableHead>SKU</TableHead>
                 <TableHead>Descrição</TableHead>
-                <TableHead>Tipo</TableHead>
                 <TableHead>UM</TableHead>
                 <TableHead>NCM</TableHead>
                 <TableHead className="text-right">Estoque</TableHead>
@@ -208,13 +212,11 @@ export default function Produtos() {
                   <TableCell className="font-mono text-muted-foreground text-xs">
                     {prod.sku}
                   </TableCell>
-                  <TableCell className="font-medium flex items-center gap-2">
-                    <Box className="h-4 w-4 text-accent shrink-0" /> {prod.name}
-                  </TableCell>
-                  <TableCell className="text-xs">
-                    <Badge variant="outline">
-                      {prod.item_kind === 'servico' ? 'Serviço' : 'Produto'}
-                    </Badge>
+                  <TableCell className="font-medium">
+                    <span className="flex items-center gap-2">
+                      <Box className="h-4 w-4 text-accent shrink-0" aria-hidden="true" />{' '}
+                      {prod.name}
+                    </span>
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
                     {prod.unit_of_measure || 'UN'}
@@ -278,7 +280,7 @@ export default function Produtos() {
               ))}
               {filteredProducts.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
+                  <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
                     Nenhum produto encontrado.
                   </TableCell>
                 </TableRow>
@@ -318,6 +320,7 @@ export default function Produtos() {
       <EditarProdutoModal
         produto={editing}
         open={editing !== null}
+        fixedKind="produto"
         onOpenChange={(o) => {
           if (!o) setEditing(null)
         }}

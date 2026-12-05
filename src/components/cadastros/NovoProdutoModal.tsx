@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Plus, Box } from 'lucide-react'
+import { Plus, Box, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -20,8 +20,15 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-export function NovoProdutoModal({ onSave }: { onSave: (data: any) => void }) {
+type NovoProdutoModalProps = {
+  onSave: (data: any) => void
+  /** Fixa o tipo do item: 'produto' esconde estoque? não — esconde nada e envia produto; 'servico' omite campos de estoque/NCM e envia servico. */
+  kind?: 'produto' | 'servico'
+}
+
+export function NovoProdutoModal({ onSave, kind = 'produto' }: NovoProdutoModalProps) {
   const [open, setOpen] = useState(false)
+  const isServico = kind === 'servico'
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -32,15 +39,15 @@ export function NovoProdutoModal({ onSave }: { onSave: (data: any) => void }) {
       sku: formData.get('sku'),
       um: formData.get('um'),
       status: formData.get('status'),
-      estoque: parseInt(formData.get('estoque') as string) || 0,
-      minStock: parseInt(formData.get('minStock') as string) || 5,
+      estoque: isServico ? 0 : parseInt(formData.get('estoque') as string) || 0,
+      minStock: isServico ? 0 : parseInt(formData.get('minStock') as string) || 5,
       costPrice: parseFloat(formData.get('costPrice') as string) || 0,
       preco: parseFloat(formData.get('preco') as string) || 0,
       ncm: formData.get('ncm'),
       cfop: formData.get('cfop'),
       csosn: formData.get('csosn'),
       pisCofins: formData.get('pisCofins'),
-      item_kind: formData.get('item_kind'),
+      item_kind: kind,
     })
     setOpen(false)
   }
@@ -48,46 +55,75 @@ export function NovoProdutoModal({ onSave }: { onSave: (data: any) => void }) {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button className="bg-accent text-white hover:bg-accent/90 shadow-sm">
-          <Plus className="mr-2 h-4 w-4" /> Novo Produto
-        </Button>
+        {isServico ? (
+          <Button className="bg-accent text-white hover:bg-accent/90 shadow-sm">
+            <Plus className="mr-2 h-4 w-4" /> Novo Serviço
+          </Button>
+        ) : (
+          <Button className="bg-accent text-white hover:bg-accent/90 shadow-sm">
+            <Plus className="mr-2 h-4 w-4" /> Novo Produto
+          </Button>
+        )}
       </DialogTrigger>
       <DialogContent className="sm:max-w-[600px] overflow-y-auto max-h-screen">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-xl">
-            <Box className="w-5 h-5" /> Cadastro de Produto
+            {isServico ? (
+              <>
+                <Wrench className="w-5 h-5" /> Cadastro de Serviço
+              </>
+            ) : (
+              <>
+                <Box className="w-5 h-5" /> Cadastro de Produto
+              </>
+            )}
           </DialogTitle>
           <DialogDescription>
-            Preencha os dados técnicos para emissão de NFe e controle de estoque.
+            {isServico
+              ? 'Serviços têm preço e categoria de receita, mas nunca movimentam estoque.'
+              : 'Preencha os dados técnicos para emissão de NFe e controle de estoque.'}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4 mt-2">
           <div className="space-y-2">
-            <Label>Descrição / Nome do Produto</Label>
-            <Input name="nome" required placeholder="Ex: Servidor Rack 1U" />
+            <Label>
+              {isServico ? 'Descrição / Nome do Serviço' : 'Descrição / Nome do Produto'}
+            </Label>
+            <Input
+              name="nome"
+              required
+              placeholder={isServico ? 'Ex: Instalação de equipamento' : 'Ex: Servidor Rack 1U'}
+            />
           </div>
 
-          <div className="space-y-2">
-            <Label>Tipo</Label>
-            <Select name="item_kind" defaultValue="produto">
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="produto">Produto (controla estoque)</SelectItem>
-                <SelectItem value="servico">Serviço (sem estoque)</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+          {isServico ? (
+            // Tipo fixo em 'servico': sem seletor, sem estoque, sem NCM/CFOP.
+            <input type="hidden" name="item_kind" value="servico" />
+          ) : (
+            <div className="space-y-2">
+              <Label>Tipo</Label>
+              <Select name="item_kind" defaultValue="produto">
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="produto">Produto (controla estoque)</SelectItem>
+                  <SelectItem value="servico">Serviço (sem estoque)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label>Código de Barras (EAN/GTIN)</Label>
-              <Input name="ean" placeholder="789..." />
-            </div>
+            {!isServico && (
+              <div className="space-y-2">
+                <Label>Código de Barras (EAN/GTIN)</Label>
+                <Input name="ean" placeholder="789..." />
+              </div>
+            )}
             <div className="space-y-2">
               <Label>SKU / Referência Interna</Label>
-              <Input name="sku" required placeholder="PRD-000" />
+              <Input name="sku" placeholder={isServico ? 'SRV-000' : 'PRD-000'} />
             </div>
           </div>
 
@@ -124,7 +160,7 @@ export function NovoProdutoModal({ onSave }: { onSave: (data: any) => void }) {
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label>Preço de Custo (R$)</Label>
-              <Input name="costPrice" type="number" step="0.01" required placeholder="0,00" />
+              <Input name="costPrice" type="number" step="0.01" placeholder="0,00" />
             </div>
             <div className="space-y-2">
               <Label>Preço Base de Venda (R$)</Label>
@@ -132,49 +168,53 @@ export function NovoProdutoModal({ onSave }: { onSave: (data: any) => void }) {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label>Quantidade em Estoque</Label>
-              <Input name="estoque" type="number" required defaultValue="0" />
-            </div>
-            <div className="space-y-2">
-              <Label>Estoque Mínimo (Alerta)</Label>
-              <Input name="minStock" type="number" required defaultValue="5" />
-            </div>
-          </div>
+          {!isServico && (
+            <>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label>Quantidade em Estoque</Label>
+                  <Input name="estoque" type="number" required defaultValue="0" />
+                </div>
+                <div className="space-y-2">
+                  <Label>Estoque Mínimo (Alerta)</Label>
+                  <Input name="minStock" type="number" required defaultValue="5" />
+                </div>
+              </div>
 
-          <div className="space-y-3 bg-muted/30 p-4 rounded-lg border border-border mt-4">
-            <h4 className="text-sm font-semibold text-[#024756]">
-              Configuração Tributária (NFe/PDV)
-            </h4>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Código NCM</Label>
-                <Input name="ncm" placeholder="0000.00.00" required />
+              <div className="space-y-3 bg-muted/30 p-4 rounded-lg border border-border mt-4">
+                <h4 className="text-sm font-semibold text-[#024756]">
+                  Configuração Tributária (NFe/PDV)
+                </h4>
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label>Código NCM</Label>
+                    <Input name="ncm" placeholder="0000.00.00" required />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>CFOP Padrão (Venda)</Label>
+                    <Input name="cfop" placeholder="Ex: 5102" defaultValue="5102" />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label>CSOSN / CST (ICMS)</Label>
+                    <Input name="csosn" placeholder="Ex: 102 (Simples)" defaultValue="102" />
+                  </div>
+                  <div className="space-y-2">
+                    <Label>PIS/COFINS</Label>
+                    <Input name="pisCofins" placeholder="Ex: 99" defaultValue="99" />
+                  </div>
+                </div>
               </div>
-              <div className="space-y-2">
-                <Label>CFOP Padrão (Venda)</Label>
-                <Input name="cfop" placeholder="Ex: 5102" defaultValue="5102" />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>CSOSN / CST (ICMS)</Label>
-                <Input name="csosn" placeholder="Ex: 102 (Simples)" defaultValue="102" />
-              </div>
-              <div className="space-y-2">
-                <Label>PIS/COFINS</Label>
-                <Input name="pisCofins" placeholder="Ex: 99" defaultValue="99" />
-              </div>
-            </div>
-          </div>
+            </>
+          )}
 
           <DialogFooter className="pt-4">
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>
               Cancelar
             </Button>
             <Button type="submit" className="bg-accent text-white hover:bg-accent/90">
-              Salvar Produto
+              {isServico ? 'Salvar Serviço' : 'Salvar Produto'}
             </Button>
           </DialogFooter>
         </form>

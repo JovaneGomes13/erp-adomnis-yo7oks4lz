@@ -23,7 +23,7 @@ import {
   ChevronDown,
   Users,
   Truck,
-  Box,
+  Wrench,
   Package,
   ReceiptText,
   FolderTree,
@@ -59,90 +59,39 @@ type NavGroup = {
 
 const dashboardItem: NavItem = { label: 'Dashboard', to: '/', icon: LayoutDashboard }
 
-const frenteDeCaixaItems: NavItem[] = [
-  { label: 'Terminal PDV', to: '/pdv', icon: Terminal },
-  { label: 'Notas fiscais (PDV/NFC-e)', to: '/pdv/notas-fiscais', icon: ReceiptText },
-  { label: 'Movimentação de caixa', to: '/pdv/movimentacao', icon: ArrowLeftRight },
-  { label: 'Vendas por vendedor', to: '/pdv/vendas-vendedor', icon: UserCheck },
-  { label: 'Vendedores', to: '/pdv/vendedores', icon: Users },
-]
+// PDV fora dos grupos: uso diário + vitrine do sistema para prospects.
+const pdvItem: NavItem = { label: 'PDV', to: '/pdv', icon: Terminal }
 
-const produtosItems: NavItem[] = [
-  { label: 'Produtos e Serviços', to: '/cadastros/produtos', icon: Box },
-  { label: 'Importar XML (produtos)', to: '/compras/importar-xml', icon: ShoppingCart },
-]
-
-const servicosItems: NavItem[] = [
-  { label: 'Vendas de serviços', to: '/servicos/vendas', icon: Store },
-  { label: 'Parcelas a receber', to: '/financeiro/receber', icon: ArrowUpToLine },
-  { label: 'Notas fiscais de serviço (NFS-e)', to: '/notas/nfse', icon: Receipt },
+const cadastrosItems: NavItem[] = [
   { label: 'Clientes', to: '/cadastros/clientes', icon: Users },
-  { label: 'Orçamentos', to: '/servicos/orcamentos', icon: FileText },
-  { label: 'Contratos', to: '/servicos/contratos', icon: FileSignature },
-  { label: 'Ordens de serviço', to: '/servicos/ordens-de-servico', icon: ClipboardList },
-  { label: 'Consulta Serasa', to: '/servicos/consulta-serasa', icon: Search },
-]
-
-const comprasItems: NavItem[] = [
-  { label: 'Importar XML de compras', to: '/compras/importar-xml', icon: ShoppingCart },
   { label: 'Fornecedores', to: '/cadastros/fornecedores', icon: Truck },
+  { label: 'Produtos', to: '/cadastros/produtos', icon: Package },
+  { label: 'Serviços', to: '/cadastros/servicos', icon: Wrench },
+  { label: 'Transportadoras', to: '/cadastros/transportadoras', icon: ArrowLeftRight },
 ]
 
-const financeiroItems: NavItem[] = [
-  { label: 'Contas a Pagar', to: '/financeiro/pagar', icon: ArrowDownToLine },
-  { label: 'Contas a Receber', to: '/financeiro/receber', icon: ArrowUpToLine },
-  { label: 'Contas Financeiras', to: '/financeiro/contas', icon: Landmark },
-  { label: 'Conciliação Bancária', to: '/financeiro/conciliacao', icon: ArrowLeftRight },
-  { label: 'Extrato de movimentações', to: '/financeiro/extrato', icon: FileText },
-  { label: 'Fluxo de Caixa', to: '/financeiro/fluxo', icon: LineChart },
-  { label: 'Comissões', to: '/financeiro/comissoes', icon: Percent },
-  { label: 'Plano de Contas', to: '/financeiro/categorias', icon: FolderTree },
-]
-
-const estoqueItems: NavItem[] = [{ label: 'Estoque e Kardex', to: '/estoque', icon: Package }]
-
-const fiscalItems: NavItem[] = [
-  { label: 'Emitir NFe (Produtos)', to: '/notas/nfe', icon: FileCheck2 },
-  { label: 'Gestão de Notas', to: '/notas/historico', icon: History },
-  { label: 'Configurações Fiscais', to: '/notas/configuracoes', icon: FileCheck2 },
-]
-
-const relatoriosItems: NavItem[] = [
-  { label: 'Curva ABC', to: '/relatorios/curva-abc', icon: BarChart3 },
-  { label: 'DRE', to: '/financeiro/dre', icon: FileBarChart },
+const operacaoItems: NavItem[] = [
+  // Sem o PDV: ele é item exclusivo no topo do menu (uso diário + vitrine
+  // para prospects). Subpáginas do PDV (notas, movimentação de caixa,
+  // vendas por vendedor) continuam acessíveis pelas próprias telas.
+  { label: 'Vendas', to: '/servicos/vendas', icon: Store },
+  { label: 'Financeiro', to: '/financeiro/receber', icon: ArrowUpToLine },
+  { label: 'Bancos', to: '/financeiro/contas', icon: Landmark },
 ]
 
 const configuracoesItems: NavItem[] = [
   { label: 'Minha empresa', to: '/configuracoes/minha-empresa', icon: Building2 },
+  { label: 'Plano de Contas', to: '/financeiro/categorias', icon: FolderTree },
   { label: 'Emissor NFS-e (prestador)', to: '/notas/nfse', icon: Receipt },
-  { label: 'Contas Financeiras', to: '/financeiro/contas', icon: Landmark },
   { label: 'Configurações Fiscais', to: '/notas/configuracoes', icon: FileCheck2 },
 ]
 
 const collapsibleGroups: NavGroup[] = [
-  { title: 'Frente de Caixa', items: frenteDeCaixaItems },
-  { title: 'Produtos e Serviços', items: produtosItems },
-  { title: 'Serviços', items: servicosItems, defaultOpen: true },
-  { title: 'Compras', items: comprasItems },
-  { title: 'Financeiro', items: financeiroItems, defaultOpen: true },
-  { title: 'Estoque', items: estoqueItems },
-  { title: 'Fiscal', items: fiscalItems },
-  { title: 'Relatórios', items: relatoriosItems },
+  { title: 'Cadastros', items: cadastrosItems, defaultOpen: true },
+  { title: 'Operação', items: operacaoItems, defaultOpen: true },
   { title: 'Configurações', items: configuracoesItems },
 ]
-// Grupos de rota para o breadcrumb do AppHeader (AppHeader tem seu próprio mapa).
-// Checagem de rotas órfãs (fonte: src/App.tsx):
-//  /                        Dashboard (item direto)
-//  /pdv, /pdv/*             Frente de Caixa
-//  /cadastros/produtos      Produtos
-//  /cadastros/clientes      Serviços
-//  /cadastros/fornecedores  Compras
-//  /compras/importar-xml    Produtos + Compras
-//  /financeiro/*            Financeiro (+ DRE em Relatórios, /receber também em Serviços)
-//  /estoque                 Estoque
-//  /notas/*                 Fiscal + NFS-e também em Serviços/Configurações
-//  /relatorios/curva-abc    Relatórios
-//  /servicos/*              Serviços
+
 export const sidebarGroups = collapsibleGroups
 
 function NavItemLink({ item, pathname }: { item: NavItem; pathname: string }) {
@@ -242,6 +191,12 @@ export function AppSidebar() {
       <SidebarContent>
         <SidebarMenu className="p-2">
           <NavItemLink item={dashboardItem} pathname={location.pathname} />
+        </SidebarMenu>
+
+        <div className="mx-2 my-1 border-t border-sidebar-border" />
+
+        <SidebarMenu className="p-2 pt-0">
+          <NavItemLink item={pdvItem} pathname={location.pathname} />
         </SidebarMenu>
 
         <div className="mx-2 my-1 border-t border-sidebar-border" />

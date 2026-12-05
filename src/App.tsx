@@ -25,6 +25,7 @@ import ConfiguracoesFiscais from './pages/notas/ConfiguracoesFiscais'
 import Clientes from './pages/cadastros/Clientes'
 import Fornecedores from './pages/cadastros/Fornecedores'
 import Produtos from './pages/cadastros/Produtos'
+import Servicos from './pages/cadastros/Servicos'
 import Estoque from './pages/estoque/Estoque'
 import PDV from './pages/pdv/PDV'
 import Movimentacao from './pages/pdv/Movimentacao'
@@ -41,6 +42,7 @@ import {
   ContratosPage,
   OrdensServicoPage,
   ConsultaSerasaPage,
+  TransportadorasPage,
 } from './pages/coming-soon'
 
 /**
@@ -252,6 +254,22 @@ const App = () => (
                 element={
                   <ErrorBoundary>
                     <Produtos />
+                  </ErrorBoundary>
+                }
+              />
+              <Route
+                path="/cadastros/servicos"
+                element={
+                  <ErrorBoundary>
+                    <Servicos />
+                  </ErrorBoundary>
+                }
+              />
+              <Route
+                path="/cadastros/transportadoras"
+                element={
+                  <ErrorBoundary>
+                    <TransportadorasPage />
                   </ErrorBoundary>
                 }
               />

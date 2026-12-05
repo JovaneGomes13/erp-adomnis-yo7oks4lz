@@ -81,7 +81,9 @@ const routeGroups: { prefix: string; group: string; names: Record<string, string
     group: 'Cadastros',
     names: {
       '/cadastros/clientes': 'Clientes',
-      '/cadastros/produtos': 'Cadastro de produtos',
+      '/cadastros/produtos': 'Produtos',
+      '/cadastros/servicos': 'Serviços',
+      '/cadastros/transportadoras': 'Transportadoras',
       '/cadastros/fornecedores': 'Fornecedores',
     },
   },
