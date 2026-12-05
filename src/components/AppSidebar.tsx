@@ -49,6 +49,7 @@ type NavItem = {
   label: string
   to?: string
   icon: LucideIcon
+  children?: NavItem[]
 }
 
 type NavGroup = {
@@ -59,8 +60,19 @@ type NavGroup = {
 
 const dashboardItem: NavItem = { label: 'Dashboard', to: '/', icon: LayoutDashboard }
 
-// PDV fora dos grupos: uso diário + vitrine do sistema para prospects.
-const pdvItem: NavItem = { label: 'PDV', to: '/pdv', icon: Terminal }
+// PDV fora dos grupos: uso diário + vitrine do sistema para prospects —
+// com os SUBGRUPOS originais de volta (notas, caixa, vendedores, vendas).
+const pdvItem: NavItem = {
+  label: 'PDV',
+  to: '/pdv',
+  icon: Terminal,
+  children: [
+    { label: 'Notas Fiscais (PDV)', to: '/pdv/notas-fiscais', icon: ReceiptText },
+    { label: 'Movimentação de Caixa', to: '/pdv/movimentacao', icon: ArrowDownToLine },
+    { label: 'Vendedores', to: '/pdv/vendedores', icon: UserCheck },
+    { label: 'Vendas por Vendedor', to: '/pdv/vendas-vendedor', icon: ShoppingCart },
+  ],
+}
 
 const cadastrosItems: NavItem[] = [
   { label: 'Clientes', to: '/cadastros/clientes', icon: Users },
@@ -71,12 +83,54 @@ const cadastrosItems: NavItem[] = [
 ]
 
 const operacaoItems: NavItem[] = [
-  // Sem o PDV: ele é item exclusivo no topo do menu (uso diário + vitrine
-  // para prospects). Subpáginas do PDV (notas, movimentação de caixa,
-  // vendas por vendedor) continuam acessíveis pelas próprias telas.
-  { label: 'Vendas', to: '/servicos/vendas', icon: Store },
-  { label: 'Financeiro', to: '/financeiro/receber', icon: ArrowUpToLine },
-  { label: 'Bancos', to: '/financeiro/contas', icon: Landmark },
+  // Reposicionamento pedido pelo usuário: vendas por tipo com seus subgrupos.
+  // PDV continua FORA daqui (item exclusivo no topo do menu).
+  {
+    label: 'Vendas de Produtos',
+    to: '/pdv',
+    icon: Store,
+    children: [
+      { label: 'PDV (Frente de Caixa)', to: '/pdv', icon: Terminal },
+      { label: 'Estoque', to: '/estoque', icon: Package },
+      { label: 'Importar XML (Compras)', to: '/compras/importar-xml', icon: FileText },
+      { label: 'Curva ABC', to: '/relatorios/curva-abc', icon: BarChart3 },
+    ],
+  },
+  {
+    label: 'Vendas de Serviços',
+    to: '/servicos/vendas',
+    icon: Wrench,
+    children: [
+      { label: 'Vendas de Serviços', to: '/servicos/vendas', icon: Store },
+      { label: 'Orçamentos', to: '/servicos/orcamentos', icon: ClipboardList },
+      { label: 'Contratos', to: '/servicos/contratos', icon: FileSignature },
+      { label: 'Ordens de Serviço', to: '/servicos/ordens-de-servico', icon: ClipboardList },
+    ],
+  },
+  // Estrutura original de Financeiro e Bancos restaurada (submenus).
+  {
+    label: 'Financeiro',
+    to: '/financeiro/receber',
+    icon: ArrowUpToLine,
+    children: [
+      { label: 'Contas a Receber', to: '/financeiro/receber', icon: ArrowUpToLine },
+      { label: 'Contas a Pagar', to: '/financeiro/pagar', icon: Receipt },
+      { label: 'Fluxo de Caixa', to: '/financeiro/fluxo', icon: LineChart },
+      { label: 'DRE', to: '/financeiro/dre', icon: FileBarChart },
+      { label: 'Comissões', to: '/financeiro/comissoes', icon: Percent },
+      { label: 'Extrato de Movimentações', to: '/financeiro/extrato', icon: History },
+      { label: 'Plano de Contas', to: '/financeiro/categorias', icon: FolderTree },
+    ],
+  },
+  {
+    label: 'Bancos',
+    to: '/financeiro/contas',
+    icon: Landmark,
+    children: [
+      { label: 'Contas Financeiras', to: '/financeiro/contas', icon: Landmark },
+      { label: 'Conciliação Bancária', to: '/financeiro/conciliacao', icon: ArrowLeftRight },
+    ],
+  },
 ]
 
 const configuracoesItems: NavItem[] = [
@@ -109,6 +163,46 @@ function NavItemLink({ item, pathname }: { item: NavItem; pathname: string }) {
   )
 }
 
+function hasActiveNav(item: NavItem, pathname: string): boolean {
+  if (item.to !== undefined && pathname === item.to) return true
+  return (item.children ?? []).some((c) => c.to !== undefined && pathname === c.to)
+}
+
+/** Item com subgrupos: o rótulo navega (rota própria) e o clique abre o submenu. */
+function CollapsibleNavItem({ item, pathname }: { item: NavItem; pathname: string }) {
+  const active = hasActiveNav(item, pathname)
+  const [open, setOpen] = useState(active)
+
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} className="list-none">
+      <SidebarMenuItem>
+        <CollapsibleTrigger asChild>
+          <SidebarMenuButton asChild isActive={active}>
+            <Link to={item.to ?? '#'}>
+              <item.icon />
+              <span>{item.label}</span>
+              <ChevronDown
+                className={cn('ml-auto size-4 shrink-0 transition-transform', open && 'rotate-180')}
+              />
+            </Link>
+          </SidebarMenuButton>
+        </CollapsibleTrigger>
+      </SidebarMenuItem>
+      <CollapsibleContent>
+        <SidebarMenu className="gap-0.5 pl-4">
+          {(item.children ?? []).map((child) =>
+            child.children?.length ? (
+              <CollapsibleNavItem key={child.label} item={child} pathname={pathname} />
+            ) : (
+              <NavItemLink key={child.label} item={child} pathname={pathname} />
+            ),
+          )}
+        </SidebarMenu>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
 function CollapsibleNavGroup({
   group,
   pathname,
@@ -120,7 +214,7 @@ function CollapsibleNavGroup({
   open: boolean
   onToggle: () => void
 }) {
-  const hasActive = group.items.some((i) => i.to !== undefined && pathname === i.to)
+  const hasActive = group.items.some((i) => hasActiveNav(i, pathname))
 
   return (
     <Collapsible open={open} onOpenChange={onToggle}>
@@ -142,9 +236,13 @@ function CollapsibleNavGroup({
       </SidebarMenuItem>
       <CollapsibleContent>
         <SidebarMenu className="gap-0.5 pl-3">
-          {group.items.map((item) => (
-            <NavItemLink key={item.label} item={item} pathname={pathname} />
-          ))}
+          {group.items.map((item) =>
+            item.children?.length ? (
+              <CollapsibleNavItem key={item.label} item={item} pathname={pathname} />
+            ) : (
+              <NavItemLink key={item.label} item={item} pathname={pathname} />
+            ),
+          )}
         </SidebarMenu>
       </CollapsibleContent>
     </Collapsible>
@@ -196,7 +294,7 @@ export function AppSidebar() {
         <div className="mx-2 my-1 border-t border-sidebar-border" />
 
         <SidebarMenu className="p-2 pt-0">
-          <NavItemLink item={pdvItem} pathname={location.pathname} />
+          <CollapsibleNavItem item={pdvItem} pathname={location.pathname} />
         </SidebarMenu>
 
         <div className="mx-2 my-1 border-t border-sidebar-border" />

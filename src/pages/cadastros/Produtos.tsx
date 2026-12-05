@@ -39,6 +39,7 @@ import { useToast } from '@/hooks/use-toast'
 import { NovoProdutoModal } from '@/components/cadastros/NovoProdutoModal'
 import { EditarProdutoModal } from '@/components/cadastros/EditarProdutoModal'
 import type { ProductRecord } from '@/services/catalog'
+import { brl } from '@/lib/format'
 
 const PER_PAGE = 50
 
@@ -224,7 +225,7 @@ export default function Produtos() {
                   <TableCell className="text-xs text-muted-foreground">{prod.ncm}</TableCell>
                   <TableCell className="text-right font-medium">{prod.stock || 0}</TableCell>
                   <TableCell className="text-right font-semibold text-[#024756]">
-                    R$ {prod.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    {brl(Number(prod.price || 0))}
                   </TableCell>
                   <TableCell className="text-center">
                     <Badge
@@ -239,7 +240,11 @@ export default function Produtos() {
                   <TableCell className="text-center">
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" className="h-8 w-8 p-0">
+                        <Button
+                          variant="ghost"
+                          className="h-8 w-8 p-0"
+                          aria-label={`Ações para ${prod.name}`}
+                        >
                           <MoreHorizontal className="h-4 w-4" />
                         </Button>
                       </DropdownMenuTrigger>
