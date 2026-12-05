@@ -58,6 +58,8 @@ import { withCompanyFilter, withCompany, strictCompanyFilter } from '@/lib/compa
 import { getBankAccounts } from '@/services/financial'
 import { getSales } from '@/services/sales'
 import { brl, todayISO } from '@/lib/format'
+import { cn } from '@/lib/utils'
+import { SaveErrorPanel } from '@/components/cadastros/SaveErrorPanel'
 import { ParcelasEditorDialog, type Parcela } from './ParcelasEditorDialog'
 
 export type NovaVendaTipo = 'servico' | 'produto'
@@ -66,10 +68,12 @@ type Props = {
   open: boolean
   onOpenChange: (open: boolean) => void
   tipo?: NovaVendaTipo
+  modo?: 'venda' | 'orcamento'
   onSaved?: () => void
 }
 
-type ItemLinha = { descricao: string; qtd: number; valorUnit: number }
+type ItemLinha = { descricao: string; qtd: number; valorUnit: number; productId?: string }
+type ServicoOption = { id: string; name: string; price: number }
 
 const FORMAS_PAGTO = ['Dinheiro', 'PIX', 'Débito', 'Crédito']
 const SITUACOES = ['Aprovado', 'Em negociação', 'Cancelado']
@@ -101,6 +105,7 @@ function emptyPayment(vencimento: string): PaymentLine {
 
 function NovaVendaFormContent({
   tipo,
+  modo = 'venda',
   open,
   onOpenChange,
   onSaved,
@@ -127,6 +132,8 @@ function NovaVendaFormContent({
   costCenters: CategoryOption[]
   sellers: SellerOption[]
   bankAccounts: BankAccountOption[]
+  servicos: ServicoOption[]
+  modo?: 'venda' | 'orcamento'
 }) {
   const { toast } = useToast()
   const { user } = useAuth()
@@ -156,12 +163,18 @@ function NovaVendaFormContent({
   const [saving, setSaving] = useState(false)
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [parcelasDialog, setParcelasDialog] = useState(false)
+  const [tipoVenda, setTipoVenda] = useState<'Orçamento' | 'Venda avulsa' | 'Venda recorrente'>(
+    modo === 'orcamento' ? 'Orçamento' : 'Venda avulsa',
+  )
+  const [saveError, setSaveError] = useState<unknown>(null)
 
   // Reset ao reabrir
   useEffect(() => {
     if (!open) return
     setNumeroVenda(String(nextNumber))
     setSituacao('Aprovado')
+    setTipoVenda(modo === 'orcamento' ? 'Orçamento' : 'Venda avulsa')
+    setSaveError(null)
     setClienteId('')
     setNovoClienteNome('')
     setDataVenda(todayISO())
@@ -200,6 +213,7 @@ function NovaVendaFormContent({
   // ------- salvamento -------
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setSaveError(null)
     setSaving(true)
     try {
       // "Salvar e criar nova venda" envia um submitter com name=createNew;
@@ -217,12 +231,14 @@ function NovaVendaFormContent({
         observacoes_fiscais: observacoes || undefined,
       }
 
+      // Orçamento é gravado com status 'Orçamento' e NÃO gera título a receber.
+      const statusFinal = tipoVenda === 'Orçamento' ? 'Orçamento' : situacao
       // 1) venda (numeração automática vem do hook on_sale_create_number)
       const sale = await pb.collection('sales').create(
         withCompany({
           total: totalLiquido,
           payment_method: parcelaUnica.forma || 'Dinheiro',
-          status: situacao,
+          status: statusFinal,
           user_id: user?.id,
           seller_id: vendedorId || undefined,
           ...fiscalExtras,
@@ -237,6 +253,8 @@ function NovaVendaFormContent({
             withCompany({
               sale_id: sale.id,
               user_id: user?.id,
+              item_kind: tipo === 'produto' ? 'produto' : 'servico',
+              product_id: it.productId || undefined,
               quantity: Number(it.qtd) || 1,
               unit_price: Number(it.valorUnit) || 0,
               total_price:
@@ -251,7 +269,7 @@ function NovaVendaFormContent({
         parcelado && parcelaUnica.parcelas.length > 0
           ? parcelaUnica.parcelas
           : [{ numero: 1, vencimento: parcelaUnica.vencimento, valor: totalLiquido }]
-      if (situacao !== 'Cancelado') {
+      if (statusFinal !== 'Orçamento' && situacao !== 'Cancelado') {
         if (!parcelado) {
           // À vista: título nasce "Recebido" (o hook on_title_settlement cria a
           // bank_transaction e o saldo sobe — nunca mexemos no saldo aqui).
@@ -292,8 +310,12 @@ function NovaVendaFormContent({
         }
       }
 
+      setSaveError(null)
       toast({
-        title: 'Venda salva!',
+        title:
+          statusFinal === 'Orçamento'
+            ? 'Orçamento salvo! (não gera título a receber)'
+            : 'Venda salva!',
         className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
       })
       onOpenChange(false)
@@ -304,11 +326,9 @@ function NovaVendaFormContent({
         setTimeout(() => onOpenChange(true), 100)
       }
     } catch (err: any) {
-      toast({
-        title: 'Erro ao salvar venda',
-        description: err?.message || 'Tente novamente.',
-        variant: 'destructive',
-      })
+      // Erro do servidor (400) vira painel persistente SaveErrorPanel — o
+      // modal permanece aberto com os dados preenchidos (padrão do ERP).
+      setSaveError(err ?? new Error('Falha ao salvar a venda.'))
     } finally {
       setSaving(false)
     }
@@ -331,6 +351,8 @@ function NovaVendaFormContent({
             </DialogTitle>
           </DialogHeader>
 
+          {saveError && <SaveErrorPanel error={saveError} title="Falha ao salvar a venda" />}
+
           <form id="nova-venda-form" onSubmit={handleSubmit} className="space-y-4">
             {/* ------- Informações ------- */}
             <fieldset className="border rounded-lg p-4 space-y-3">
@@ -339,30 +361,34 @@ function NovaVendaFormContent({
                 <div className="space-y-1">
                   <Label>Tipo da venda</Label>
                   <div className="flex rounded-md border overflow-hidden w-fit">
-                    <span
-                      className="px-3 py-2 text-sm text-muted-foreground bg-muted/40 cursor-not-allowed"
-                      title="Módulo em breve"
-                    >
-                      Orçamento
-                    </span>
-                    <span className="px-3 py-2 text-sm bg-emerald-600 text-white">
-                      Venda avulsa
-                    </span>
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span
-                            className="px-3 py-2 text-sm text-muted-foreground bg-muted/40 cursor-not-allowed"
-                            title=""
-                          >
-                            Venda recorrente (contrato)
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent>Em breve</TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                    <span className="hidden">Produto</span>
+                    {(['Orçamento', 'Venda avulsa', 'Venda recorrente'] as const).map((t, i) => {
+                      const disabled = t === 'Venda recorrente'
+                      const active = tipoVenda === t
+                      return (
+                        <button
+                          key={t}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => !disabled && setTipoVenda(t)}
+                          title={disabled ? 'Em breve' : undefined}
+                          className={cn(
+                            'px-3 py-2 text-sm whitespace-nowrap transition-colors',
+                            i > 0 && 'border-l',
+                            disabled
+                              ? 'cursor-not-allowed bg-muted/40 text-muted-foreground'
+                              : active
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-white hover:bg-muted',
+                          )}
+                        >
+                          {t === 'Venda recorrente' ? 'Venda recorrente (contrato)' : t}
+                        </button>
+                      )
+                    })}
                   </div>
+                  <p className="text-xs text-muted-foreground">
+                    Orçamento não gera título a receber nem movimentação bancária.
+                  </p>
                 </div>
                 <div className="space-y-1 min-w-48">
                   <Label>
@@ -574,7 +600,8 @@ function NovaVendaFormContent({
                     <Table>
                       <TableHeader>
                         <TableRow>
-                          <TableHead className="w-1/2">Descrição</TableHead>
+                          <TableHead className="w-60">Item do catálogo</TableHead>
+                          <TableHead>Descrição</TableHead>
                           <TableHead className="w-24">Qtd</TableHead>
                           <TableHead className="w-36">Valor unitário</TableHead>
                           <TableHead className="w-36 text-right">Subtotal</TableHead>
@@ -584,6 +611,40 @@ function NovaVendaFormContent({
                       <TableBody>
                         {itens.map((it, idx) => (
                           <TableRow key={idx}>
+                            <TableCell>
+                              <Select
+                                value={it.productId || '__outro__'}
+                                onValueChange={(v) => {
+                                  const svc = servicos.find((s) => s.id === v)
+                                  setItens((prev) =>
+                                    prev.map((x, i) =>
+                                      i === idx
+                                        ? svc
+                                          ? {
+                                              ...x,
+                                              productId: svc.id,
+                                              descricao: svc.name,
+                                              valorUnit: Number(svc.price) || 0,
+                                            }
+                                          : { ...x, productId: '' }
+                                        : x,
+                                    ),
+                                  )
+                                }}
+                              >
+                                <SelectTrigger>
+                                  <SelectValue placeholder="Selecione" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="__outro__">＋ Criar novo item</SelectItem>
+                                  {servicos.map((s) => (
+                                    <SelectItem key={s.id} value={s.id}>
+                                      {s.name}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </TableCell>
                             <TableCell>
                               <Input
                                 value={it.descricao}
@@ -991,7 +1052,13 @@ function NovaVendaFormContent({
   )
 }
 
-export function NovaVendaServicoModal({ open, onOpenChange, tipo = 'servico', onSaved }: Props) {
+export function NovaVendaServicoModal({
+  open,
+  onOpenChange,
+  tipo = 'servico',
+  modo = 'venda',
+  onSaved,
+}: Props) {
   const { user } = useAuth()
   const [nextNumber, setNextNumber] = useState(1)
   const [reloadingNumber, setReloadingNumber] = useState(false)
@@ -1000,6 +1067,7 @@ export function NovaVendaServicoModal({ open, onOpenChange, tipo = 'servico', on
   const [costCenters, setCostCenters] = useState<CategoryOption[]>([])
   const [sellers, setSellers] = useState<SellerOption[]>([])
   const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([])
+  const [servicos, setServicos] = useState<ServicoOption[]>([])
 
   const reloadNextNumber = async () => {
     setReloadingNumber(true)
@@ -1024,6 +1092,25 @@ export function NovaVendaServicoModal({ open, onOpenChange, tipo = 'servico', on
     getBankAccounts()
       .then((bs) => setBankAccounts(bs.map((b) => ({ id: b.id, name: b.name }))))
       .catch(() => {})
+    // Catálogo para "Detalhar itens": somente itens do tipo pedido (serviço
+    // para vendas de serviço, produto para vendas de produto) — nunca kind=.
+    pb.collection('products')
+      .getList(1, 200, {
+        filter: withCompanyFilter(
+          tipo === 'produto' ? "item_kind='produto'" : "item_kind='servico'",
+        ),
+        sort: 'name',
+      })
+      .then((res) =>
+        setServicos(
+          res.items.map((p: any) => ({
+            id: p.id,
+            name: p.name,
+            price: Number(p.price) || 0,
+          })),
+        ),
+      )
+      .catch(() => {})
     pb.collection('financial_categories')
       .getFullList({ sort: 'name', filter: strictCompanyFilter() })
       .then((cs) => {
@@ -1047,6 +1134,7 @@ export function NovaVendaServicoModal({ open, onOpenChange, tipo = 'servico', on
   return (
     <NovaVendaFormContent
       tipo={tipo}
+      modo={modo}
       open={open}
       onOpenChange={onOpenChange}
       onSaved={onSaved}
@@ -1058,6 +1146,7 @@ export function NovaVendaServicoModal({ open, onOpenChange, tipo = 'servico', on
       costCenters={costCenters}
       sellers={sellers}
       bankAccounts={bankAccounts}
+      servicos={servicos}
     />
   )
 }
