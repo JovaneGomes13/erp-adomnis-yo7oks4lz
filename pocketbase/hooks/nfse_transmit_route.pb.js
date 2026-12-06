@@ -225,15 +225,35 @@ routerAdd(
       }
 
       // ---- Decifra a senha ------------------------------------------------------
-      let secretKey = ''
+      // DERIVAÇÃO (0.0.182): idêntica à do hook on_nfse_certificate_write.js —
+      // sha256(segredo + ':nfse-cert-a1').slice(0, 32). $security.decrypt
+      // exige chave AES de EXATOS 32 caracteres; o segredo bruto (20 chars)
+      // causava "crypto/aes: invalid key size 20" e a senha nunca chegava ao
+      // banco (NO_PASSWORD). Qualquer divergência entre os dois lados vira
+      // DECRYPT_FAIL — por isso o sufixo ':nfse-cert-a1' é literal nos dois.
+      let secretRaw = 'adomnis-nfse-cert-v1'
       try {
         if ($secrets.has('NFS_E_CERT_SECRET')) {
-          secretKey = $secrets.get('NFS_E_CERT_SECRET')
+          secretRaw = $secrets.get('NFS_E_CERT_SECRET')
         }
       } catch (err) {
         console.log('nfse/transmit: NFS_E_CERT_SECRET indisponível — ' + err)
       }
-      if (!secretKey) secretKey = 'adomnis-nfse-cert-v1'
+      let secretKey = ''
+      try {
+        secretKey = String($security.sha256(secretRaw + ':nfse-cert-a1') || '').slice(0, 32)
+      } catch (err) {
+        return fail(
+          500,
+          'DERIVACAO_FALHOU',
+          'Erro interno ao decifrar a senha (derivação da chave falhou) — contate o suporte.',
+        )
+      }
+      console.log(
+        'nfse/transmit: chave de decriptação derivada com ' +
+          secretKey.length +
+          ' chars (esperado 32)',
+      )
       let password = ''
       try {
         password = $security.decrypt(passwordEnc, secretKey)
@@ -241,7 +261,7 @@ routerAdd(
         return fail(
           500,
           'DECRYPT_FAIL',
-          'Não foi possível decifrar a senha do certificado — re-salve a senha em Empresa → Certificado Digital A1.',
+          'Erro interno ao decifrar a senha do certificado — re-salve a senha em Empresa → Certificado Digital A1; se persistir, contate o suporte (não é problema na senha do .pfx).',
         )
       }
       if (!password) {

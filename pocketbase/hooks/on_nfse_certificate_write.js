@@ -14,12 +14,23 @@
 //    SEMPRE devolve vazio (o PocketBase descarta campos fora do schema antes do
 //    hook) — por isso a senha nunca era gravada. Correção 0.0.179: ler de
 //    e.requestInfo().body.password_plain. O hook cifra com
-//    $security.encrypt(senha, chave) e grava em `password_enc`. A chave vem do
-//    segredo NFS_E_CERT_SECRET via $secrets.get; sem o segredo, usa o fallback
-//    estável 'adomnis-nfse-cert-v1' (NÃO trocar: senhas existentes usam ele —
-//    a rota de transmissão decifra com o mesmo par segredo/fallback). Limpar a
-//    senha no request (password_plain = "") apaga password_enc (fluxo "trocar
-//    senha"). password_plain é descartado e nunca persiste no registro.
+//    $security.encrypt(senha, chave) e grava em `password_enc`.
+//
+//    CHAVE (fix 0.0.182): $security.encrypt/decrypt exigem chave AES de EXATOS
+//    32 caracteres (AES-256-GCM). O segredo NFS_E_CERT_SECRET tinha 20 chars →
+//    "crypto/aes: invalid key size 20" e a senha NUNCA era gravada (a rota
+//    caía sempre em NO_PASSWORD). A chave usada agora é SEMPRE
+//    $security.sha256(segredo + ':nfse-cert-a1').slice(0, 32) — derivação
+//    determinística de 32 chars, IDÊNTICA à da rota nfse_transmit_route.pb.js
+//    (os dois lados PRECISAM derivar igual). O segredo continua vindo de
+//    $secrets.get (NFS_E_CERT_SECRET); sem o segredo, deriva do fallback
+//    estável 'adomnis-nfse-cert-v1' (NÃO trocar o fallback nem o segredo: a
+//    rota de transmissão usa o MESMO par segredo/fallback para decifrar).
+//    Limpar a senha no request (password_plain = "") apaga password_enc (fluxo
+//    "trocar senha"). password_plain é descartado e nunca persiste no registro.
+//
+//    LOG DE DIAGNÓSTICO: em cada cifra, loga "nfse/certificates: chave derivada
+//    com N chars (esperado 32)" — evidência direta do tamanho da chave usada.
 //
 // 3) Metadados do .pfx (validade/titular/CNPJ): o JSVM (goja) NÃO tem parser
 //    PKCS#12. Uma tentativa best-effort com regex em ASN.1 DER confunde
@@ -66,19 +77,44 @@ onRecordCreateRequest((e) => {
   )
 
   if (plain !== '') {
-    let key = FALLBACK_KEY
+    let secret = FALLBACK_KEY
     try {
       if ($secrets.has('NFS_E_CERT_SECRET')) {
-        key = $secrets.get('NFS_E_CERT_SECRET')
+        secret = $secrets.get('NFS_E_CERT_SECRET')
       }
     } catch (err) {
       console.log('nfse_certificates: NFS_E_CERT_SECRET indisponível, usando fallback:', err)
     }
+    // DERIVAÇÃO (0.0.182): sha256 do segredo com sufixo fixo → 64 hex → 32
+    // chars. AES-256 exige exatamente 32; o segredo bruto (20 chars) causava
+    // "crypto/aes: invalid key size 20". A rota de transmissão deriva IGUAL.
+    let key = ''
+    let keyErr = ''
+    try {
+      key = String($security.sha256(secret + ':nfse-cert-a1') || '').slice(0, 32)
+    } catch (err) {
+      keyErr = String(err)
+      key = ''
+    }
+    console.log(
+      'nfse/certificates: chave derivada com ' +
+        key.length +
+        ' chars (esperado 32)' +
+        (keyErr ? ' — DERIVACAO_FALHOU: ' + keyErr : ''),
+    )
+    if (key.length !== 32) {
+      throw new BadRequestError(
+        'Erro interno ao cifrar a senha — derivação da chave falhou. Contate o suporte (não é problema na senha do .pfx).',
+      )
+    }
     try {
       rec.set('password_enc', $security.encrypt(plain, key))
+      console.log('nfse/certificates: senha cifrada com sucesso')
     } catch (err) {
-      console.log('nfse_certificates: falha ao cifrar a senha:', err)
-      throw new BadRequestError('Não foi possível cifrar a senha do certificado.')
+      console.log('nfse/certificates: falha ao cifrar a senha:', err)
+      throw new BadRequestError(
+        'Erro interno ao cifrar a senha — contate o suporte (não é problema na senha do .pfx).',
+      )
     }
   }
 
@@ -117,19 +153,45 @@ onRecordUpdateRequest((e) => {
   )
 
   if (plain !== '') {
-    let key = FALLBACK_KEY
+    let secret = FALLBACK_KEY
     try {
       if ($secrets.has('NFS_E_CERT_SECRET')) {
-        key = $secrets.get('NFS_E_CERT_SECRET')
+        secret = $secrets.get('NFS_E_CERT_SECRET')
       }
     } catch (err) {
-      console.log('nfse_certificates: NFS_E_CERT_SECRET indisponível, usando fallback:', err)
+      console.log(
+        'nfse_certificates: NFS_E_CERT_SECRET indisponível (update), usando fallback:',
+        err,
+      )
+    }
+    // Mesma derivação do create E da rota nfse_transmit_route.pb.js.
+    let key = ''
+    let keyErr = ''
+    try {
+      key = String($security.sha256(secret + ':nfse-cert-a1') || '').slice(0, 32)
+    } catch (err) {
+      keyErr = String(err)
+      key = ''
+    }
+    console.log(
+      'nfse/certificates: chave derivada com ' +
+        key.length +
+        ' chars (esperado 32) (update)' +
+        (keyErr ? ' — DERIVACAO_FALHOU: ' + keyErr : ''),
+    )
+    if (key.length !== 32) {
+      throw new BadRequestError(
+        'Erro interno ao cifrar a senha — derivação da chave falhou. Contate o suporte (não é problema na senha do .pfx).',
+      )
     }
     try {
       rec.set('password_enc', $security.encrypt(plain, key))
+      console.log('nfse/certificates: senha cifrada com sucesso (update)')
     } catch (err) {
       console.log('nfse_certificates: falha ao cifrar a senha (update):', err)
-      throw new BadRequestError('Não foi possível cifrar a senha do certificado.')
+      throw new BadRequestError(
+        'Erro interno ao cifrar a senha — contate o suporte (não é problema na senha do .pfx).',
+      )
     }
   }
 

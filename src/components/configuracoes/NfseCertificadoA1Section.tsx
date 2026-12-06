@@ -96,16 +96,31 @@ export default function NfseCertificadoA1Section({ companyId }: { companyId?: st
       toast({ title: 'Digite a nova senha', variant: 'destructive' })
       return
     }
+    // Null-safe (fix 0.0.182): um update que falhou no backend pode deixar o
+    // registro sem cert_file — montar a URL com undefined quebrava o render
+    // da tela inteira (ErrorBoundary). Aqui o caso é tratado como erro de UI,
+    // nunca como crash.
+    const certId = cert?.id
+    const certFile = cert?.cert_file || ''
+    if (!certId || !certFile) {
+      toast({
+        title: 'Certificado sem arquivo gravado',
+        description:
+          'Reenvie o arquivo .pfx em "Substituir certificado" junto com a senha para completar o cadastro.',
+        variant: 'destructive',
+      })
+      return
+    }
     setSaving(true)
     try {
       // Reenvia o MESMO arquivo que o PocketBase já guarda (o file field é
       // obrigatório em update no schema 0058) — nada é reprocessado.
-      const url = `${import.meta.env.VITE_POCKETBASE_URL}/api/files/nfse_certificates/${cert.id}/${cert.cert_file}?token=${pb.authStore.token}`
+      const url = `${import.meta.env.VITE_POCKETBASE_URL}/api/files/nfse_certificates/${certId}/${certFile}?token=${pb.authStore.token}`
       const blob = await fetch(url).then((r) => {
         if (!r.ok) throw new Error('Não foi possível ler o arquivo atual do certificado')
         return r.blob()
       })
-      const sameFile = new File([blob], cert.cert_filename || cert.cert_file, {
+      const sameFile = new File([blob], cert.cert_filename || certFile, {
         type: 'application/x-pkcs12',
       })
       const saved = await saveNfseCertificate(companyId, {
@@ -150,7 +165,8 @@ export default function NfseCertificadoA1Section({ companyId }: { companyId?: st
         ) : (
           <div className="space-y-2 rounded-md border bg-muted/40 p-3 text-sm">
             <p>
-              <span className="font-medium">Arquivo:</span> {cert.cert_filename || cert.cert_file}
+              <span className="font-medium">Arquivo:</span>{' '}
+              {cert.cert_filename || cert.cert_file || '(arquivo pendente de reenvio)'}
             </p>
             {cert.cert_expires_at && (
               <p>
@@ -187,6 +203,13 @@ export default function NfseCertificadoA1Section({ companyId }: { companyId?: st
               <p className="flex items-start gap-1 text-xs text-muted-foreground">
                 <TriangleAlert className="mt-0.5 h-3 w-3 shrink-0" />
                 {cert.parse_error}
+              </p>
+            )}
+            {!cert.cert_file && (
+              <p className="flex items-start gap-1 text-xs text-muted-foreground">
+                <TriangleAlert className="mt-0.5 h-3 w-3 shrink-0" />O arquivo do certificado não
+                ficou gravado no servidor (falha de salvamento anterior) — reenvie o .pfx e a senha
+                para completar o cadastro.
               </p>
             )}
           </div>
