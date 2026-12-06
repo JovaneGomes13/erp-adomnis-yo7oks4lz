@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/hooks/use-toast'
+import NfseCertificadoA1Section from '@/components/configuracoes/NfseCertificadoA1Section'
 import { Building2, AlertTriangle } from 'lucide-react'
 
 const fmtCnpj = (v: string) => {
@@ -225,6 +226,16 @@ export default function MinhaEmpresa() {
           )}
         </CardContent>
       </Card>
+
+      {/* NFS-e — Certificado Digital A1 (Parte 1: cadastro/upload por empresa).
+          Isolado: nada aqui toca saldos, conciliação, títulos, estoque, PDV ou
+          vendas — só a coleção nova nfse_certificates (migration 0058). */}
+      {form && companyId && (
+        <section id="nfse-certificado-a1" aria-label="NFS-e — Certificado Digital A1">
+          <h2 className="mb-2 text-lg font-semibold">NFS-e</h2>
+          <NfseCertificadoA1Section companyId={companyId} />
+        </section>
+      )}
     </div>
   )
 }
