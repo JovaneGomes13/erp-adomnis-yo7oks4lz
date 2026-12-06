@@ -33,6 +33,15 @@ routerAdd(
       const body = (info && info.body) || {}
       const noteId = String(body.noteId || '')
 
+      // Diagnóstico: o que EXATAMENTE chegou no corpo da requisição.
+      let bodyLog = ''
+      try {
+        bodyLog = JSON.stringify(body)
+      } catch (err) {
+        bodyLog = '(body não serializável)'
+      }
+      log('BODY_RECEBIDO', bodyLog.slice(0, 300))
+
       if (!noteId) {
         return fail(
           400,
@@ -91,15 +100,51 @@ routerAdd(
         )
       }
 
+      // CAMPO JSON (dps_payload): no JSVM, record.get() devolve os BYTES CRUS
+      // (array de números), não o objeto — era a causa do NO_DPS_PAYLOAD com a
+      // nota preenchida no banco. Ler com getString() + JSON.parse (mesma
+      // convenção de tomador_data no on_nfse_note_create.js) e tolerar dupla
+      // codificação (string dentro de string).
       const dpsRaw = note.get('dps_payload')
-      let dpsPayload = null
-      if (dpsRaw) {
+      const dpsRawStr = String(note.getString('dps_payload') || '')
+      const tryParse = (v) => {
         try {
-          dpsPayload = typeof dpsRaw === 'string' ? JSON.parse(dpsRaw) : dpsRaw
+          return JSON.parse(v)
         } catch (err) {
-          dpsPayload = null
+          return null
         }
       }
+      let dpsPayload = dpsRawStr ? tryParse(dpsRawStr) : null
+      if (!dpsPayload && dpsRaw && typeof dpsRaw === 'object' && dpsRaw.dps) {
+        // runtime já entregou o objeto parseado — usa direto
+        dpsPayload = dpsRaw
+      } else if (!dpsPayload && dpsRaw && typeof dpsRaw === 'string') {
+        dpsPayload = tryParse(dpsRaw)
+      }
+      if (typeof dpsPayload === 'string') {
+        // dupla codificação: valor armazenado como string JSON de string JSON
+        dpsPayload = tryParse(dpsPayload)
+      }
+      if (!dpsPayload || typeof dpsPayload !== 'object' || Array.isArray(dpsPayload)) {
+        dpsPayload = null
+      }
+
+      // Diagnóstico: qual registro foi lido e COMO o valor chegou (typeof +
+      // slice do bruto) — diferencia id errado de campo json mal lido.
+      log(
+        'DPS_LIDO',
+        'noteId_body=' +
+          noteId +
+          ' note_id_registro=' +
+          String(note.get('id') || '') +
+          ' status=' +
+          String(note.get('status') || '') +
+          ' typeof_dpsRaw=' +
+          typeof dpsRaw +
+          ' dpsRaw=' +
+          String(dpsRaw == null ? '' : dpsRaw).slice(0, 300),
+      )
+
       if (!dpsPayload || !dpsPayload.dps) {
         return fail(
           400,
