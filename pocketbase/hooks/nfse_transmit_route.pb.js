@@ -389,7 +389,65 @@ routerAdd(
       const pemCertPath = certBasePath + '.crt'
       const pemKeyPath = certBasePath + '.key'
       const passPath = certBasePath + '.pass'
-      const resolvedPfxPath = 'storage/' + certFile
+
+      // LAYOUT REAL DE ARQUIVOS NO POCKETBASE (fix CERT_FILE_READ): o campo
+      // file não fica em "storage/<filename>" — fica em
+      // pb_data/storage/<collectionId>/<recordId>/<filename>. O caminho antigo
+      // ("storage/" + certFile) nunca existia e o .pfx NUNCA seria lido.
+      // Montamos a partir do próprio registro carregado (collectionId + id) e
+      // testamos candidatos em ordem — o primeiro que existir é usado e logado.
+      let certCollectionId = ''
+      try {
+        certCollectionId = String(cert.collectionId || '')
+      } catch (errCol1) {}
+      if (!certCollectionId) {
+        try {
+          certCollectionId = String(cert.collection().id || '')
+        } catch (errCol2) {}
+      }
+      if (!certCollectionId) {
+        try {
+          certCollectionId = String($app.findCollectionByNameOrId('nfse_certificates').id || '')
+        } catch (errCol3) {}
+      }
+      let certBaseFilesPath = ''
+      try {
+        // BaseFilesPath() do modelo = "storage/<collectionId>/<recordId>"
+        certBaseFilesPath = String(cert.baseFilesPath() || '')
+      } catch (errBfp) {}
+
+      const pfxCandidates = []
+      const pushCandidate = (p) => {
+        if (p && pfxCandidates.indexOf(p) === -1) pfxCandidates.push(p)
+      }
+      pushCandidate('pb_data/storage/' + certCollectionId + '/' + cert.id + '/' + certFile)
+      if (certBaseFilesPath) {
+        pushCandidate('pb_data/' + certBaseFilesPath + '/' + certFile)
+        pushCandidate(certBaseFilesPath + '/' + certFile)
+      }
+      pushCandidate('storage/' + certFile) // legado — só funciona se o deploy customizar o layout
+
+      // Procura o primeiro candidato que EXISTE no disco (a raiz relativa do
+      // processo pode ser pb_data/ ou a raiz do executável — por isso os dois
+      // prefixos). Loga TODOS os testados, com o erro real do último.
+      let resolvedPfxPath = pfxCandidates[0] || 'pb_data/storage/' + certFile
+      const triedPaths = []
+      for (let ci = 0; ci < pfxCandidates.length; ci++) {
+        const cand = pfxCandidates[ci]
+        let bytes = null
+        try {
+          bytes = $os.readFile(cand)
+        } catch (errCand) {
+          triedPaths.push(cand + ' -> ' + String(errCand).slice(0, 120))
+          continue
+        }
+        if (bytes && (typeof bytes.length !== 'number' || bytes.length > 0)) {
+          resolvedPfxPath = cand
+          triedPaths.push(cand + ' -> OK (' + bytes.length + ' bytes)')
+          break
+        }
+        triedPaths.push(cand + ' -> vazio/0 bytes')
+      }
       const cleanupCertArtifacts = () => {
         try {
           $os.remove(passPath)
@@ -406,13 +464,18 @@ routerAdd(
       }
 
       console.log(
-        'nfse/transmit: cert-prep caminho=' +
+        'nfse/transmit: cert-prep caminho resolvido=' +
           resolvedPfxPath +
           ' (cert_file=' +
           certFile +
+          ' collectionId=' +
+          certCollectionId +
+          ' recordId=' +
+          cert.id +
           ') workdir=' +
           certBasePath,
       )
+      console.log('nfse/transmit: cert-prep candidatos testados — ' + triedPaths.join(' | '))
 
       try {
         $os.mkdir('nfse_cert')
@@ -423,6 +486,20 @@ routerAdd(
       cleanupCertArtifacts()
 
       // 1) Lê o .pfx do storage — falha AQUI é problema de ARQUIVO, não de senha
+      if (triedPaths.length > 0 && triedPaths.join(' | ').indexOf('-> OK') === -1) {
+        // Nenhum candidato existiu: problema de ARQUIVO, não de senha — erro
+        // com o caminho completo para diagnóstico direto no bloco vermelho.
+        const detalhe = triedPaths.join(' | ')
+        log('cert-prep-fail CERT_FILE_READ', detalhe)
+        cleanupCertArtifacts()
+        return fail(
+          400,
+          'CERT_FILE_READ',
+          'Não foi possível ler o arquivo do certificado no servidor (testados: ' +
+            detalhe.slice(0, 300) +
+            ') — reenvie o .pfx em Empresa → Certificado Digital A1.',
+        )
+      }
       let p12Bytes = null
       try {
         p12Bytes = $os.readFile(resolvedPfxPath)
@@ -432,7 +509,9 @@ routerAdd(
         return fail(
           400,
           'CERT_FILE_READ',
-          'Não foi possível ler o arquivo do certificado no servidor — reenvie o .pfx em Empresa → Certificado Digital A1.',
+          'Não foi possível ler o arquivo do certificado no servidor (' +
+            resolvedPfxPath +
+            ') — reenvie o .pfx em Empresa → Certificado Digital A1.',
         )
       }
       if (!p12Bytes || (typeof p12Bytes.length === 'number' && p12Bytes.length === 0)) {
