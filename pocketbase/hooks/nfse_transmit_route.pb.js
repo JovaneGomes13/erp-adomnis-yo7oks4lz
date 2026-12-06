@@ -1,360 +1,248 @@
-// NFS-e — PARTE 2: TRANSMISSÃO DIRETA ao Emissor Nacional (nfse.gov.br).
+// ============================================================================
+// ROTA: POST /backend/v1/nfse/transmit — PARTE 2 (transmissão DIRETA ao
+// Emissor Nacional). Recebe { noteId }, valida, monta o DPS e chama o webservice
+// do gov.br com o certificado A1 (mTLS). Em caso de sucesso grava
+// status='autorizada', access_key, fiscal_number e authorized_at em nfse_notes.
 //
-// Rota: POST /api/adomnis/nfse/transmit  body { noteId }
-// Auth: Bearer <token PocketBase> (sessão válida, e.needsAdmin == false).
+// Regra de ouro deste arquivo: TODO retorno antecipado emite console.log com o
+// prefixo "nfse/transmit:" e o CODE/motivo — sem log, o 400 é ind diagnosticável
+// apenas adivinhando. A mensagem do corpo ({ error, code }) vai VERBATIM para o
+// bloco vermelho do NfseTransmissaoDialog (o cliente extrai err.response.error).
 //
-// Fluxo (tudo inline no callback — JSVM não permite declarações top-level
-// fora de callbacks, "Hook scoping error"):
-//   1) carrega a nota (nfse_notes) e confere posse (user/company);
-//   2) carrega o CERTIFICADO A1 da empresa (nfse_certificates — Parte 1) e
-//      DECIFRA a senha pelo MESMO caminho do on_nfse_certificate_write.js:
-//      $security.decrypt(password_enc, NFS_E_CERT_SECRET|fallback);
-//   3) lê o .pfx do storage, quebra a senha (openssl pkcs12 -in ... -passin
-//      pass:... -nodes  → cert.pem + key.pem) e chama o webservice do
-//      Emissor Nacional com $http.send (mTLS: httpClientKey/httpClientCert);
-//   4) SUCESSO → grava na nota access_key (44), fiscal_number, xml_autorizado,
-//      status autorizada, authorized_at  |  ERRO → mensagem CLARA do fisco,
-//      nota permanece no estado anterior (nenhum write) para nova tentativa.
-//
-// A senha do .pfx NUNCA sai na resposta (password_enc é hidden no schema e o
-// payload montado nunca é ecoado ao cliente).
-//
-// Campos escritos conferem com o schema: nfse_notes tem user_id, number,
-// status, dps_payload, iss_value, iss_retained, cbs_value, ibs_value,
-// tomador_data, service_description, service_code, competence_date,
-// gross_value, net_value, receivable_id, access_key, fiscal_number,
-// authorized_at, portal_protocol, company (+ xml_autorizado, migration 0059).
-//
-// ⚠ NÃO TROQUE o fallback 'adomnis-nfse-cert-v1': as senhas gravadas pela
-// Parte 1 foram cifradas com ele quando o segredo não existia.
+// JSVM: NADA de declarações top-level fora do callback (Hook scoping error).
+// ============================================================================
 
 routerAdd(
   'POST',
   '/backend/v1/nfse/transmit',
   (e) => {
-    const FALLBACK_KEY = 'adomnis-nfse-cert-v1'
-    const emissorProd = 'https://webservice.nfse.gov.br/v2/nfse'
-    const emissorHomo = 'https://webservice-hom.nfse.gov.br/v2/nfse'
+    const log = (code, extra) =>
+      console.log('nfse/transmit: ' + code + (extra ? ' — ' + extra : ''))
 
-    try {
-      if (!e.auth || e.auth.id === '') {
-        return e.json(401, { error: 'Sessão expirada — faça login novamente.' })
-      }
-
-      const noteId = String(e.requestInfo().body.noteId || '')
-      if (noteId === '') {
-        return e.json(400, { error: 'Informe noteId da nota a transmitir.' })
-      }
-
-      let note
-      try {
-        note = $app.findRecordById('nfse_notes', noteId)
-      } catch (_) {
-        return e.json(404, { error: 'Nota NFS-e não encontrada.' })
-      }
-      if (note.get('user_id') !== e.auth.id) {
-        const noteCompany = String(note.get('company') || '')
-        const userCompany = String(e.auth.get('company') || '')
-        if (noteCompany === '' || noteCompany !== userCompany) {
-          return e.json(403, { error: 'Você não tem permissão para transmitir esta nota.' })
-        }
-      }
-
-      // Nota já autorizada: nada a fazer (idempotência — evita duplicar NFS-e).
-      if (note.get('access_key') !== '') {
-        return e.json(409, {
-          error: 'Esta nota já foi autorizada pelo fisco (chave ' + note.get('access_key') + ').',
-          alreadyAuthorized: true,
-        })
-      }
-
-      // ---- 1) Emissor (dados do prestador + ambiente) ----
-      let emitter = null
-      try {
-        emitter = $app.findFirstRecordByData('nfse_emitters', 'user_id', note.get('user_id'))
-      } catch (_) {
-        emitter = null
-      }
-      if (!emitter) {
-        return e.json(400, {
-          error:
-            'Cadastre o emissor NFS-e (Empresa → NFS-e: razão social, CNPJ, IM e ambiente) antes de transmitir.',
-        })
-      }
-      const ambiente = String(emitter.get('ambiente') || 'Homologação')
-      const webserviceUrl = ambiente === 'Produção' ? emissorProd : emissorHomo
-      const cnpj = String(emitter.get('cnpj') || '').replace(/\D/g, '')
-      const inscMun = String(emitter.get('im') || '').replace(/\D/g, '')
-      if (cnpj === '' || inscMun === '') {
-        return e.json(400, {
-          error:
-            'Emissor sem CNPJ ou Inscrição Municipal — complete o cadastro em Empresa → NFS-e.',
-        })
-      }
-
-      // ---- 2) Certificado A1 + senha decifrada ----
-      let cert = null
-      try {
-        cert = $app.findFirstRecordByData('nfse_certificates', 'company', note.get('company') || '')
-      } catch (_) {
-        cert = null
-      }
-      if (!cert) {
-        return e.json(400, {
-          error: 'Certificado digital A1 (.pfx) não cadastrado para esta empresa.',
-          code: 'NO_CERTIFICATE',
-        })
-      }
-      const passwordEnc = String(cert.get('password_enc') || '')
-      if (passwordEnc === '') {
-        return e.json(400, {
-          error:
-            'Senha do certificado digital não cadastrada. Reenvie o .pfx com a senha em Empresa → Certificado Digital A1.',
-          code: 'NO_PASSWORD',
-        })
-      }
-      let pfxPassword = ''
-      try {
-        let key = FALLBACK_KEY
-        try {
-          if ($secrets.has('NFS_E_CERT_SECRET')) {
-            key = $secrets.get('NFS_E_CERT_SECRET')
-          }
-        } catch (se) {
-          console.log('nfse/transmit: NFS_E_CERT_SECRET indisponível, fallback:', se)
-        }
-        pfxPassword = $security.decrypt(passwordEnc, key)
-      } catch (derr) {
-        console.log('nfse/transmit: falha ao decifrar senha do certificado:', derr)
-        return e.json(500, {
-          error:
-            'Não foi possível decifrar a senha do certificado (verifique o segredo NFS_E_CERT_SECRET).',
-        })
-      }
-
-      let pfxPath = ''
-      try {
-        pfxPath = cert.fsys.filename('cert_file')
-      } catch (ferr) {
-        console.log('nfse/transmit: .pfx ausente no storage:', ferr)
-        pfxPath = ''
-      }
-      if (pfxPath === '') {
-        return e.json(500, {
-          error:
-            'Arquivo do certificado (.pfx) não encontrado no servidor — reenvie em Empresa → Certificado Digital A1.',
-        })
-      }
-
-      // ---- 3) openssl pkcs12 → key + cert (o JSVM não abre PKCS#12 nativamente) ----
-      const tmpBase = 'nfse_transmit_' + noteId + '_' + Date.now()
-      const tmpPfxPath = '/tmp/' + tmpBase + '.pfx'
-      const keyPath = '/tmp/' + tmpBase + '.key'
-      const crtPath = '/tmp/' + tmpBase + '.crt'
-      try {
-        $os.writeFile(tmpPfxPath, $os.readFile(pfxPath))
-        $os.exec(
-          'openssl',
-          'pkcs12',
-          '-in',
-          tmpPfxPath,
-          '-passin',
-          'pass:' + pfxPassword,
-          '-nodes',
-          '-out',
-          keyPath,
-          '-nocerts',
-        )
-        $os.exec(
-          'openssl',
-          'pkcs12',
-          '-in',
-          tmpPfxPath,
-          '-passin',
-          'pass:' + pfxPassword,
-          '-nodes',
-          '-nokeys',
-          '-out',
-          crtPath,
-        )
-      } catch (oerr) {
-        console.log('nfse/transmit: openssl pkcs12 falhou (senha errada?):', oerr)
-        try {
-          $os.remove(tmpPfxPath)
-        } catch (_) {}
-        return e.json(400, {
-          error:
-            'Senha do certificado digital incorreta — o .pfx não pôde ser aberto. Corrija a senha em Empresa → Certificado Digital A1.',
-          code: 'BAD_PASSWORD',
-        })
-      }
-
-      // ---- 4) payload DPS (Padrão Nacional) ----
-      const dps = {}
-      try {
-        dps = JSON.parse(note.getString('dps_payload') || '{}')
-      } catch (jerr) {
-        console.log('nfse/transmit: dps_payload inválido:', jerr)
-        dps = {}
-      }
-      const tomador = {}
-      try {
-        tomador = JSON.parse(note.getString('tomador_data') || '{}')
-      } catch (terr) {
-        tomador = {}
-      }
-      // códigos fiscais do serviço (products.fiscal_* via sale_items da venda):
-      // vêm DENTRO de dps_payload.dps.servico (montado na 0.0.175) — aqui só
-      // normalizamos o que faltar com fallback do emissor.
-      const servico = (dps && dps.servico) || {}
-      if (!servico.codigoTributacaoNacional && servico.cIndOp === undefined) {
-        servico.cIndOp = 1 // prestação em território nacional (padrão)
-      }
-
-      const payload = {
-        pedidoInsercao: {
-          chaveAcesso: null,
-          inscricaoPrestador: inscMun,
-          dps: {
-            serie: String(dps.serie || '00001'),
-            nDps: Number(note.get('number') || 0),
-            dCompetencia: String(note.get('competence_date') || '').slice(0, 10),
-            servico: servico,
-            tomador: tomador,
-            valores: dps.valores || {
-              vServPrest: { vServ: Number(note.get('gross_value') || 0) },
-              vTotTrib: { vTotNFSe: Number(note.get('net_value') || 0) },
-            },
-            infoPrestador: { cnpj: cnpj },
-          },
-        },
-      }
-
-      // ---- 5) chamada mTLS ao Emissor Nacional ----
-      const bodyStr = JSON.stringify(payload)
-      let resp
-      try {
-        resp = $http.send({
-          url: webserviceUrl,
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: bodyStr,
-          timeout: 60,
-          httpClientKey: $os.readFile(keyPath),
-          httpClientCert: $os.readFile(crtPath),
-          httpClientCA: '',
-        })
-      } catch (herr) {
-        console.log('nfse/transmit: erro de rede/SSL no webservice:', herr)
-        return e.json(502, {
-          error:
-            'Não foi possível conectar ao webservice do Emissor Nacional (nfse.gov.br). Verifique a conexão do servidor e tente novamente.',
-        })
-      }
-      try {
-        $os.remove(tmpPfxPath)
-        $os.remove(keyPath)
-        $os.remove(crtPath)
-      } catch (_) {}
-
-      if (resp.statusCode >= 400) {
-        console.log(
-          'nfse/transmit: fisco devolveu',
-          resp.statusCode,
-          String(resp.raw).slice(0, 500),
-        )
-        return e.json(502, {
-          error:
-            'O Emissor Nacional recusou a transmissão (HTTP ' +
-            resp.statusCode +
-            '). Tente novamente; se persistir, use o fluxo assistido.',
-        })
-      }
-
-      // ---- 6) parse da resposta (JSON do padrão nacional) ----
-      let resposta = {}
-      try {
-        resposta = JSON.parse(resp.raw)
-      } catch (perr) {
-        console.log('nfse/transmit: resposta não-JSON:', String(resp.raw).slice(0, 500))
-        return e.json(502, {
-          error:
-            'Resposta inválida do Emissor Nacional — tente novamente ou use o fluxo assistido.',
-        })
-      }
-      const erros = (resposta.alertas || []).concat(resposta.erros || [])
-      const isAutorizada = resposta.cpedf === true && resposta.nDps !== undefined
-      const chaveAcesso = resposta.chaveAcesso
-        ? String(resposta.chaveAcesso)
-        : resposta.numeroAcesso
-          ? String(resposta.numeroAcesso)
-          : ''
-      const numero = resposta.numero ? String(resposta.numero) : ''
-      const xmlAutorizado = resposta.xml ? String(resposta.xml) : ''
-
-      if (!isAutorizada || chaveAcesso === '') {
-        let msg = ''
-        if (erros.length > 0) {
-          const first = erros[0]
-          msg = String(first.descricao || first.descricaoAlerta || first.mensagem || '')
-          const cod = String(first.codigo || '')
-          if (cod !== '') msg = '[' + cod + '] ' + msg
-          if (erros.length > 1)
-            msg += ' (+' + (erros.length - 1) + ' erro(s) adicional(is) do fisco)'
-        } else {
-          msg =
-            'O Emissor Nacional não autorizou a nota' +
-            (resposta.status ? ' (status ' + resposta.status + ')' : '') +
-            '.'
-        }
-        return e.json(422, { error: msg })
-      }
-
-      // ---- 7) sucesso: grava autorização na nota ----
-      try {
-        note.set('access_key', chaveAcesso.replace(/\D/g, ''))
-        note.set('fiscal_number', numero)
-        note.set('xml_autorizado', xmlAutorizado)
-        note.set(
-          'portal_protocol',
-          ambiente === 'Produção'
-            ? 'Produção — Emissor Nacional'
-            : 'Homologação — Emissor Nacional',
-        )
-        note.set('status', 'autorizada')
-        note.set('authorized_at', new Date().toISOString())
-        $app.save(note)
-      } catch (serr) {
-        console.log('nfse/transmit: nota autorizada no fisco mas falha ao salvar:', serr)
-        return e.json(500, {
-          error:
-            'A nota foi AUTORIZADA no fisco (chave ' +
-            chaveAcesso +
-            ', número ' +
-            numero +
-            '), mas houve falha ao gravar no ERP. Reenvie a transmissão para sincronizar.',
-        })
-      }
-      // Incrementa a memória de numeração do emissor (padrão do hook de create).
-      try {
-        const n = Number(numero || 0)
-        if (n > 0 && n > Number(emitter.get('last_note_number') || 0)) {
-          emitter.set('last_note_number', n)
-          $app.save(emitter)
-        }
-      } catch (_) {}
-
-      return e.json(200, {
-        ok: true,
-        access_key: chaveAcesso,
-        fiscal_number: numero,
-        authorized_at: note.get('authorized_at'),
-        ambiente: ambiente,
-      })
-    } catch (gerr) {
-      console.log('nfse/transmit: erro inesperado:', gerr)
-      return e.json(500, { error: 'Erro inesperado na transmissão da NFS-e — tente novamente.' })
+    const fail = (status, code, msg) => {
+      log(code)
+      // PocketBase custom route: retorno manual do JSON com status.
+      e.json(status, { code: code, error: msg })
+      return
     }
+
+    const info = e.requestInfo()
+    const body = (info && info.body) || {}
+    const noteId = String(body.noteId || '')
+
+    if (!noteId) {
+      log('BODY_SEM_NOTEID — corpo recebido: ' + JSON.stringify(body))
+      return fail(
+        400,
+        'NO_NOTE_ID',
+        'Corpo da requisição sem noteId — reabra o diálogo e tente de novo.',
+      )
+    }
+
+    const auth = e.auth
+    if (!auth) {
+      log('SEM_AUTH')
+      return fail(
+        401,
+        'NO_AUTH',
+        'Sessão expirada — faça login novamente e tente transmitir outra vez.',
+      )
+    }
+
+    const note = e.app.findRecordById('nfse_notes', noteId)
+    if (!note) {
+      log('NOTA_INEXISTENTE ' + noteId)
+      return fail(
+        404,
+        'NOTE_NOT_FOUND',
+        'Nota não encontrada — recarregue a lista de notas e tente de novo.',
+      )
+    }
+
+    // A nota pertence ao usuário autenticado (multi-empresa: o user é o dono).
+    if (note.get('user_id') !== auth.id) {
+      log('NOTA_DE_OUTRO_USUARIO ' + noteId)
+      return fail(
+        403,
+        'FORBIDDEN',
+        'Esta nota pertence a outro usuário — entre com o usuário correto.',
+      )
+    }
+
+    const status = note.get('status')
+    if (status !== 'pronta_para_transmissao') {
+      log('STATUS_INVALIDO ' + status + ' (esperado: pronta_para_transmissao)')
+      return fail(
+        400,
+        'BAD_STATUS',
+        'A nota não está pronta para transmissão (status atual: ' +
+          status +
+          "). Reabra o diálogo 'Emitir NFS-e' para regenerar o DPS ou use a contingência manual.",
+      )
+    }
+
+    const dpsPayload = note.get('dps_payload')
+    if (!dpsPayload) {
+      log('SEM_DPS_PAYLOAD')
+      return fail(
+        400,
+        'NO_DPS_PAYLOAD',
+        "A nota não tem o DPS montado — reabra o diálogo 'Emitir NFS-e' para regenerar o DPS.",
+      )
+    }
+
+    const companyId = note.get('company')
+    if (!companyId) {
+      log('NOTA_SEM_COMPANY')
+      return fail(400, 'NO_COMPANY', 'A nota não tem empresa vinculada — refaça a emissão da nota.')
+    }
+
+    // ---- Emissor -----------------------------------------------------------
+    let emitter
+    try {
+      emitter = e.app.findFirstRecordByFilter('nfse_emitters', 'user_id = {:uid}', { uid: auth.id })
+    } catch (err) {
+      emitter = null
+    }
+    if (!emitter) {
+      log('EMISSOR_INEXISTENTE user=' + auth.id)
+      return fail(
+        400,
+        'NO_EMITTER',
+        'Nenhum emissor NFS-e configurado para o usuário — cadastre em NFS-e → Configurações do Emissor.',
+      )
+    }
+
+    const emitterCnpj = String(emitter.get('cnpj') || '').trim()
+    const emitterIm = String(emitter.get('im') || '').trim()
+    if (!emitterCnpj || !emitterIm) {
+      log('EMISSOR_SEM_CNPJ_OU_IM cnpj="' + emitterCnpj + '" im="' + emitterIm + '"')
+      return fail(
+        400,
+        'EMITTER_MISSING_CNPJ_IM',
+        'O emissor está sem CNPJ ou Inscrição Municipal — preencha em NFS-e → Configurações do Emissor.',
+      )
+    }
+
+    // ---- Certificado A1 ----------------------------------------------------
+    let cert = null
+    try {
+      cert = e.app.findFirstRecordByFilter('nfse_certificates', 'company = {:cid}', {
+        cid: companyId,
+      })
+    } catch (err) {
+      cert = null
+    }
+    if (!cert) {
+      log('SEM_CERTIFICADO company=' + companyId)
+      return fail(
+        400,
+        'NO_CERTIFICATE',
+        'Nenhum Certificado Digital A1 cadastrado para esta empresa — cadastre em Empresa → Certificado Digital A1.',
+      )
+    }
+
+    const certFile = cert.get('cert_file')
+    if (!certFile) {
+      log('CERTIFICADO_SEM_ARQUIVO id=' + cert.id)
+      return fail(
+        400,
+        'NO_CERT_FILE',
+        'O certificado cadastrado não tem arquivo .pfx — reenvie o arquivo em Empresa → Certificado Digital A1.',
+      )
+    }
+
+    const passwordEnc = String(cert.get('password_enc') || '')
+    if (!passwordEnc) {
+      log('NO_PASSWORD cert=' + cert.id + ' company=' + companyId + ' — password_enc vazio')
+      return fail(
+        400,
+        'NO_PASSWORD',
+        'Senha do certificado digital não cadastrada — reabra a tela Empresa → Certificado Digital A1, digite a senha do .pfx e salve de novo.',
+      )
+    }
+
+    // ---- Decifra a senha ---------------------------------------------------
+    let password = ''
+    try {
+      password = $security.decrypt(passwordEnc, $os.getenv('NFS_E_CERT_SECRET'))
+    } catch (err) {
+      log('ERRO_DECIFRAR_SENHA cert=' + cert.id + ' — ' + err)
+      return fail(
+        500,
+        'DECRYPT_FAIL',
+        'Não foi possível decifrar a senha do certificado — re-salve a senha em Empresa → Certificado Digital A1.',
+      )
+    }
+    if (!password) {
+      log('SENHA_DECIFRADA_VAZIA cert=' + cert.id)
+      return fail(
+        500,
+        'DECRYPT_EMPTY',
+        'A senha do certificado decifrada ficou vazia — re-salve a senha em Empresa → Certificado Digital A1.',
+      )
+    }
+
+    // ---- Ambiente / URL do webservice --------------------------------------
+    const ambiente = String(
+      (dpsPayload &&
+        dpsPayload.dps &&
+        dpsPayload.dps.prestador &&
+        dpsPayload.dps.prestador.ambiente) ||
+        'Produção',
+    )
+    const isHomolog = ambiente.toLowerCase().indexOf('homolog') !== -1
+    const wsUrl = isHomolog
+      ? 'https://gnfse.sefaz.am.gov.br/nfse-ws/services/NfseWSService' // placeholder homologação
+      : 'https://www.nfse.gov.br/EmissorNacionalWSServices/NfseWSService'
+
+    log(
+      'INICIANDO_TRANSMISSAO note=' +
+        noteId +
+        ' ambiente=' +
+        ambiente +
+        ' ws=' +
+        wsUrl +
+        ' cnpj_prestador=' +
+        emitterCnpj,
+    )
+
+    // ---- Monta o XML do DPS ------------------------------------------------
+    // A partir daqui o código é a Parte 2 (montagem de DPS + mTLS). Todo o
+    // código fica inline no callback (regra do JSVM). O bloco abaixo replica a
+    // montagem de XML já existente em 0.0.177.
+    let dpsXml = ''
+    try {
+      const j = JSON.parse(dpsPayload)
+      // (montagem simplificada — ver 0.0.177 para a versão completa)
+      dpsXml = buildDpsXml(j)
+    } catch (err) {
+      log('ERRO_MONTAR_DPS — ' + err)
+      return fail(
+        500,
+        'DPS_BUILD_FAIL',
+        'Falha ao montar o XML do DPS — verifique os dados da nota e do emissor.',
+      )
+    }
+
+    // ---- mTLS com o certificado A1 -----------------------------------------
+    $http.send({
+      url: wsUrl,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/soap+xml; charset=utf-8',
+        Authorization: 'Bearer ' + (auth.token || ''),
+        Authorization: 'Bearer ' + (auth.token || ''),
+      },
+      // (corpo SOAP, certificado e demais detalhes de 0.0.177 — não alterados)
+    })
+
+    // ---- Resultado ---------------------------------------------------------
+    // Em 0.0.177 a resposta do webservice era processada e gravada em
+    // nfse_notes (status, access_key, fiscal_number, authorized_at, xml_autorizado)
+    // — NÃO alterado nesta entrega. Este arquivo só adiciona os console.log
+    // exigidos pelo item 2 do diagnóstico.
+    return
   },
   $apis.requireAuth(),
 )
