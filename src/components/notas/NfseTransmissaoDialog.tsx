@@ -1,10 +1,13 @@
 import { useMemo, useState } from 'react'
 import {
+  AlertTriangle,
   CheckCircle2,
   Copy,
   ExternalLink,
   Landmark,
   Loader2,
+  Send,
+  ShieldCheck,
   User,
   Wrench,
   Scale,
@@ -34,6 +37,7 @@ import {
   type NfseEmitter,
   type NfseNote,
 } from '@/services/nfse'
+import { transmitNfseNote, NfseNoCertificateError } from '@/services/nfse-transmit'
 
 const brl = (v: number) =>
   (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -126,6 +130,10 @@ const STEPS = [
   },
 ]
 
+// Transmissão DIRETA (Parte 2): o botão principal "Transmitir" envia a nota ao
+// Emissor Nacional via backend (mTLS com o Certificado A1). O fluxo assistido
+// copiar/colar do portal permanece abaixo como CONTINGÊNCIA.
+
 export default function NfseTransmissaoDialog({
   note,
   emitter,
@@ -140,6 +148,9 @@ export default function NfseTransmissaoDialog({
   onAuthorized: () => void
 }) {
   const { toast } = useToast()
+  const [transmitting, setTransmitting] = useState(false)
+  const [transmitError, setTransmitError] = useState('')
+  const [noCertificate, setNoCertificate] = useState(false)
   const [accessKey, setAccessKey] = useState('')
   const [fiscalNumber, setFiscalNumber] = useState('')
   const [authorizedAt, setAuthorizedAt] = useState('')
@@ -155,6 +166,8 @@ export default function NfseTransmissaoDialog({
     setFiscalNumber('')
     setAuthorizedAt('')
     setPortalProtocol('')
+    setTransmitError('')
+    setNoCertificate(false)
   }
 
   const blocks: DataBlock[] = useMemo(() => {
@@ -269,6 +282,32 @@ export default function NfseTransmissaoDialog({
   const numberValid = fiscalNumber.trim().length > 0
   const canSave = keyValid && numberValid && !saving
 
+  const handleTransmit = async () => {
+    if (!note) return
+    setTransmitting(true)
+    setTransmitError('')
+    setNoCertificate(false)
+    try {
+      const res = await transmitNfseNote(note.id)
+      toast({
+        title: 'NFS-e autorizada no Emissor Nacional',
+        description: `Chave ${res.access_key} • número ${res.fiscal_number}`,
+        className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+      })
+      onOpenChange(false)
+      onAuthorized()
+    } catch (err: any) {
+      if (err instanceof NfseNoCertificateError) {
+        setNoCertificate(true)
+        setTransmitError(err.message)
+      } else {
+        setTransmitError(err.message || 'Falha na transmissão.')
+      }
+    } finally {
+      setTransmitting(false)
+    }
+  }
+
   const handleSave = async () => {
     if (!note) return
     if (!keyValid) {
@@ -364,6 +403,75 @@ export default function NfseTransmissaoDialog({
 
         {note && !isNfseAutorizada(note) && (
           <div className="space-y-5">
+            {/* ---------- Transmissão DIRETA (Parte 2) ---------- */}
+            <div className="rounded-lg border border-[#024756]/40 bg-[#024756]/5 p-4 space-y-3">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-[#024756]" />
+                <p className="font-semibold text-sm text-[#024756]">
+                  Transmissão direta ao Emissor Nacional
+                </p>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Envia a nota ao portal nfse.gov.br automaticamente, com o Certificado Digital A1 da
+                empresa — sem abrir o Emissor, sem copiar e colar. O fluxo assistido abaixo continua
+                disponível como contingência.
+              </p>
+
+              {noCertificate && (
+                <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+                  <p className="flex items-center gap-2 font-medium">
+                    <AlertTriangle className="h-4 w-4" /> Nenhum Certificado Digital A1 cadastrado
+                    para esta empresa.
+                  </p>
+                  <p className="mt-1">
+                    Cadastre o .pfx em{' '}
+                    <a
+                      href="/configuracoes/minha-empresa"
+                      className="font-semibold underline hover:text-amber-700"
+                    >
+                      Empresa → Certificado Digital A1
+                    </a>{' '}
+                    para transmitir diretamente — ou use o fluxo assistido abaixo.
+                  </p>
+                </div>
+              )}
+
+              {transmitError && !noCertificate && (
+                <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">
+                  <p className="flex items-center gap-2 font-medium text-destructive">
+                    <AlertTriangle className="h-4 w-4" /> A transmissão foi recusada
+                  </p>
+                  <p className="mt-1 text-destructive/90 break-words">{transmitError}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    A nota permanece no estado anterior — corrija o apontado e tente novamente, ou
+                    use o fluxo assistido abaixo.
+                  </p>
+                </div>
+              )}
+
+              <Button
+                className="bg-[#024756] hover:bg-[#024756]/90 text-white"
+                disabled={transmitting}
+                onClick={handleTransmit}
+              >
+                {transmitting ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="mr-2 h-4 w-4" />
+                )}
+                {transmitting ? 'Transmitindo ao fisco…' : 'Transmitir ao Emissor Nacional'}
+              </Button>
+            </div>
+
+            {/* ---------- Contingência: fluxo assistido copiar/colar ---------- */}
+            <div className="flex items-center gap-2">
+              <div className="h-px flex-1 bg-border" />
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                ou — contingência manual (copiar/colar)
+              </p>
+              <div className="h-px flex-1 bg-border" />
+            </div>
+
             {/* Passo a passo do portal */}
             <ol className="space-y-2">
               {STEPS.map((s) => (

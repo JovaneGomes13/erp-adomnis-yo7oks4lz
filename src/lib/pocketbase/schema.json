@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-06T00:16:09.315Z",
+  "generatedAt": "2026-12-06T00:31:06.810Z",
   "collections": [
     {
       "name": "users",
@@ -1443,6 +1443,12 @@
           "required": false,
           "system": false,
           "collectionRef": "companies"
+        },
+        {
+          "name": "xml_autorizado",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": []
