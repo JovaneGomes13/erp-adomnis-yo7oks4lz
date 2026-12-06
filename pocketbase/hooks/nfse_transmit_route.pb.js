@@ -373,50 +373,220 @@ routerAdd(
       }
 
       // ---- Prepara o certificado A1 (pkcs12 -> PEM via openssl) ------------------
+      // Diagnóstico 0.0.184: o catch antigo engolia QUALQUER erro deste bloco
+      // (readFile do .pfx, writeFile, $os.exec) e devolvia sempre BAD_PASSWORD
+      // "senha incorreta" — provado pelos logs (nenhuma linha "openssl pkcs12"
+      // aparecia, ou seja, o throw era ANTES da primeira execução). Agora cada
+      // fase tem código e mensagem próprios:
+      //   CERT_FILE_READ   — o .pfx não foi lido no servidor (problema de
+      //                      ARQUIVO, não de senha)
+      //   CERT_PREP_WRITE  — falha ao gravar o .pfx/senha no diretório de trabalho
+      //   BAD_PASSWORD     — openssl não conseguiu abrir o .pfx (senha/pkcs12),
+      //                      com a saída real do openssl no log e resumida na
+      //                      mensagem
       const certBasePath = 'nfse_cert/' + companyId
       const p12Path = certBasePath + '.p12'
       const pemCertPath = certBasePath + '.crt'
       const pemKeyPath = certBasePath + '.key'
+      const passPath = certBasePath + '.pass'
+      const resolvedPfxPath = 'storage/' + certFile
+      const cleanupCertArtifacts = () => {
+        try {
+          $os.remove(passPath)
+        } catch (errC1) {}
+        try {
+          $os.remove(pemCertPath)
+        } catch (errC2) {}
+        try {
+          $os.remove(pemKeyPath)
+        } catch (errC3) {}
+        try {
+          $os.remove(p12Path)
+        } catch (errC4) {}
+      }
+
+      console.log(
+        'nfse/transmit: cert-prep caminho=' +
+          resolvedPfxPath +
+          ' (cert_file=' +
+          certFile +
+          ') workdir=' +
+          certBasePath,
+      )
+
       try {
         $os.mkdir('nfse_cert')
       } catch (err) {
         // já existe — ignora
       }
+      // remove artefatos de transmissões anteriores antes de começar
+      cleanupCertArtifacts()
+
+      // 1) Lê o .pfx do storage — falha AQUI é problema de ARQUIVO, não de senha
+      let p12Bytes = null
       try {
-        const p12Bytes = $os.readFile('storage/' + certFile)
+        p12Bytes = $os.readFile(resolvedPfxPath)
+      } catch (errRead) {
+        log('cert-prep-fail CERT_FILE_READ', 'caminho=' + resolvedPfxPath + ' — ' + String(errRead))
+        cleanupCertArtifacts()
+        return fail(
+          400,
+          'CERT_FILE_READ',
+          'Não foi possível ler o arquivo do certificado no servidor — reenvie o .pfx em Empresa → Certificado Digital A1.',
+        )
+      }
+      if (!p12Bytes || (typeof p12Bytes.length === 'number' && p12Bytes.length === 0)) {
+        log(
+          'cert-prep-fail CERT_FILE_READ',
+          'caminho=' + resolvedPfxPath + ' — arquivo vazio (0 bytes)',
+        )
+        cleanupCertArtifacts()
+        return fail(
+          400,
+          'CERT_FILE_READ',
+          'O arquivo do certificado no servidor está vazio — reenvie o .pfx em Empresa → Certificado Digital A1.',
+        )
+      }
+
+      // 2) Copia o .pfx para o diretório de trabalho e grava a senha num arquivo
+      //    temporário: o openssl recebe a senha por -passin file:<caminho> em vez
+      //    de pass:<senha> direto no shell — senhas com !, $, aspas ou espaços
+      //    quebravam o comando e eram reportadas como "senha incorreta".
+      try {
         $os.writeFile(p12Path, p12Bytes)
-        // remove PEM anteriores para não reutilizar material velho
+        $os.writeFile(passPath, password)
+        log(
+          'cert-prep',
+          '.pfx copiado e senha em arquivo temporário (-passin file: — blindagem contra caracteres especiais)',
+        )
+      } catch (errWrite) {
+        log('cert-prep-fail CERT_PREP_WRITE', String(errWrite))
+        cleanupCertArtifacts()
+        return fail(
+          500,
+          'CERT_PREP_WRITE',
+          'Falha ao preparar o certificado no servidor — contate o suporte. (' +
+            String(errWrite) +
+            ')',
+        )
+      }
+
+      // 3) openssl pkcs12 → PEM. Tentativa 1 padrão; se falhar, tentativa 2 com
+      //    -legacy (openssl 3.x não abre .pfx ICP-Brasil antigos com RC2/3DES
+      //    sem essa flag). Loga qual tentativa funcionou. Se o binário não
+      //    suportar -legacy, o erro da 2ª tentativa vai ao log e prevalece a
+      //    mensagem da 1ª.
+      const runOpenssl = (cmd) => {
+        let out = ''
         try {
-          $os.remove(pemCertPath)
-          $os.remove(pemKeyPath)
-        } catch (err2) {
-          // não existem ainda — ok
+          out = String($os.exec(cmd) || '')
+        } catch (errExec) {
+          return { ok: false, out: String(errExec) }
         }
-        const openSslOut = $os.exec(
-          'openssl pkcs12 -in ' +
-            p12Path +
-            ' -out ' +
-            pemCertPath +
-            ' -clcerts -nokeys -passin pass:' +
-            password,
+        return { ok: !/error|invalid|fail|unable/i.test(out), out: out }
+      }
+      const cmdCert1 =
+        'openssl pkcs12 -in ' +
+        p12Path +
+        ' -out ' +
+        pemCertPath +
+        ' -clcerts -nokeys -passin file:' +
+        passPath
+      const cmdKey1 =
+        'openssl pkcs12 -in ' +
+        p12Path +
+        ' -out ' +
+        pemKeyPath +
+        ' -nocerts -nodes -passin file:' +
+        passPath
+      const cmdCert2 = cmdCert1.replace('-passin', '-legacy -passin')
+      const cmdKey2 = cmdKey1.replace('-passin', '-legacy -passin')
+
+      let certRun = runOpenssl(cmdCert1)
+      console.log(
+        'nfse/transmit: openssl pkcs12 cert (tentativa 1, sem -legacy) — ' +
+          (certRun.out || '(sem saída)'),
+      )
+      if (!certRun.ok) {
+        const certRunLegacy = runOpenssl(cmdCert2)
+        console.log(
+          'nfse/transmit: openssl pkcs12 cert (tentativa 2, com -legacy) — ' +
+            (certRunLegacy.out || '(sem saída)'),
         )
-        console.log('nfse/transmit: openssl pkcs12 cert — ' + openSslOut)
-        const openSslKeyOut = $os.exec(
-          'openssl pkcs12 -in ' +
-            p12Path +
-            ' -out ' +
-            pemKeyPath +
-            ' -nocerts -nodes -passin pass:' +
-            password,
+        if (certRunLegacy.ok) {
+          certRun = certRunLegacy
+        }
+      }
+      let keyRun = runOpenssl(cmdKey1)
+      console.log(
+        'nfse/transmit: openssl pkcs12 key (tentativa 1, sem -legacy) — ' +
+          (keyRun.out || '(sem saída)'),
+      )
+      if (!keyRun.ok) {
+        const keyRunLegacy = runOpenssl(cmdKey2)
+        console.log(
+          'nfse/transmit: openssl pkcs12 key (tentativa 2, com -legacy) — ' +
+            (keyRunLegacy.out || '(sem saída)'),
         )
-        console.log('nfse/transmit: openssl pkcs12 key — ' + openSslKeyOut)
-      } catch (err) {
+        if (keyRunLegacy.ok) {
+          keyRun = keyRunLegacy
+        }
+      }
+      console.log(
+        'nfse/transmit: cert-prep resultado — legacy=' +
+          (certRun !== null && keyRun !== null ? '(ver tentativas acima)' : '?') +
+          ' cert_ok=' +
+          certRun.ok +
+          ' key_ok=' +
+          keyRun.ok,
+      )
+
+      if (!certRun.ok || !keyRun.ok) {
+        const failOut = (!certRun.ok ? certRun.out : keyRun.out) || '(openssl sem saída)'
+        log('cert-prep-fail BAD_PASSWORD', 'openssl não abriu o .pfx — ' + failOut.slice(0, 400))
+        cleanupCertArtifacts()
+        return fail(
+          400,
+          'BAD_PASSWORD',
+          'Senha do certificado digital incorreta ou arquivo .pfx inválido — confira a senha em Empresa → Certificado Digital A1. (openssl: ' +
+            failOut.slice(0, 160) +
+            ')',
+        )
+      }
+
+      // 4) Confirma que os PEMs foram realmente gerados (rede de segurança para
+      //    o caso de o $os.exec não sinalizar a falha na saída)
+      let certPemOk = false
+      let keyPemOk = false
+      try {
+        const certPem = $os.readFile(pemCertPath)
+        certPemOk = !!certPem && (typeof certPem.length !== 'number' || certPem.length > 0)
+      } catch (errC) {
+        certPemOk = false
+      }
+      try {
+        const keyPem = $os.readFile(pemKeyPath)
+        keyPemOk = !!keyPem && (typeof keyPem.length !== 'number' || keyPem.length > 0)
+      } catch (errK) {
+        keyPemOk = false
+      }
+      if (!certPemOk || !keyPemOk) {
+        log(
+          'cert-prep-fail BAD_PASSWORD',
+          'openssl rodou mas os PEMs não foram gerados (cert=' +
+            certPemOk +
+            ' key=' +
+            keyPemOk +
+            ')',
+        )
+        cleanupCertArtifacts()
         return fail(
           400,
           'BAD_PASSWORD',
           'Senha do certificado digital incorreta ou arquivo .pfx inválido — confira a senha em Empresa → Certificado Digital A1.',
         )
       }
+      log('cert-prep', 'PEMs gerados com sucesso (mTLS pronto)')
 
       // ---- mTLS via $http.send ----------------------------------------------------
       const soapBody =
@@ -433,6 +603,9 @@ routerAdd(
         '</soap:Body>' +
         '</soap:Envelope>'
 
+      // O cert-prep já removeu o .pass (com a senha em claro); .p12/.crt/.key
+      // são removidos no finally da chamada HTTP (abaixo) — mTLS lê os PEMs
+      // do disco no momento da chamada.
       let resp = null
       try {
         resp = $http.send({
@@ -454,6 +627,11 @@ routerAdd(
             err +
             ')',
         )
+      } finally {
+        // Limpeza 0.0.184: nenhum artefato de certificado sobra no servidor
+        // depois da chamada (try/finally inline — convenção JSVM).
+        cleanupCertArtifacts()
+        log('cert-prep', 'artefatos do certificado removidos (.pass/.p12/.crt/.key)')
       }
 
       const respStatus = resp.statusCode || resp.status || 0
