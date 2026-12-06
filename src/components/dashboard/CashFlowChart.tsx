@@ -10,13 +10,14 @@ import { LineChart } from 'lucide-react'
 import type { CashFlowPoint } from '@/services/dashboard-charts'
 
 const chartConfig = {
+  // Identidade Adomnis: entradas laranja (#D96B27), saídas verde-petróleo (#024756).
   inflow: {
     label: 'Entradas',
-    color: 'hsl(var(--success))',
+    color: '#D96B27',
   },
   outflow: {
     label: 'Saídas',
-    color: 'hsl(var(--destructive))',
+    color: '#024756',
   },
 } satisfies ChartConfig
 

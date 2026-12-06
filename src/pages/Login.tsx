@@ -94,6 +94,9 @@ export default function Login() {
             Gestão financeira, estoque e emissão de notas em um só lugar.
           </p>
         </div>
+        {/* Painel de identidade segue o verde-petróleo #024756; o acento
+          laranja aparece na linha decorativa abaixo do título. */}
+        <div className="h-1 w-16 rounded-full bg-[#D96B27]" aria-hidden="true" />
         <div className="text-sm text-white/60">
           © {new Date().getFullYear()} Adomnis. Todos os direitos reservados.
         </div>
@@ -173,10 +176,11 @@ export default function Login() {
                 </p>
               )}
 
+              {/* CTA de ação principal: laranja queimado (identidade Adomnis). */}
               <Button
                 type="submit"
                 aria-disabled={isSubmitting}
-                className="w-full bg-[#024756] hover:bg-[#023846]"
+                className="w-full bg-[#C4510A] text-white hover:bg-[#A84507]"
               >
                 {isSubmitting && <Loader2 className="animate-spin" aria-hidden="true" />}
                 {isSubmitting ? 'Entrando…' : 'Entrar'}

@@ -10,9 +10,10 @@ import { TrendingUp } from 'lucide-react'
 import type { SalesPoint } from '@/services/dashboard-charts'
 
 const chartConfig = {
+  // Identidade Adomnis: KPI/destaque do dashboard em laranja #D96B27.
   sales: {
     label: 'Vendas',
-    color: 'hsl(var(--primary))',
+    color: '#D96B27',
   },
 } satisfies ChartConfig
 

@@ -153,7 +153,11 @@ function NavItemLink({ item, pathname }: { item: NavItem; pathname: string }) {
 
   return (
     <SidebarMenuItem className="list-none">
-      <SidebarMenuButton asChild isActive={isActive}>
+      <SidebarMenuButton
+        asChild
+        isActive={isActive}
+        className="data-[active=true]:bg-[#D96B27] data-[active=true]:text-white"
+      >
         <Link to={item.to ?? '#'}>
           <item.icon />
           <span>{item.label}</span>
@@ -177,7 +181,11 @@ function CollapsibleNavItem({ item, pathname }: { item: NavItem; pathname: strin
     <Collapsible open={open} onOpenChange={setOpen} className="list-none">
       <SidebarMenuItem>
         <CollapsibleTrigger asChild>
-          <SidebarMenuButton asChild isActive={active}>
+          <SidebarMenuButton
+            asChild
+            isActive={active}
+            className="data-[active=true]:bg-[#D96B27] data-[active=true]:text-white"
+          >
             <Link to={item.to ?? '#'}>
               <item.icon />
               <span>{item.label}</span>
@@ -278,11 +286,11 @@ export function AppSidebar() {
   return (
     <Sidebar variant="sidebar" className="border-r-0">
       <SidebarHeader className="p-4 flex flex-row items-center gap-3">
-        <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-white/10 text-white">
+        <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-[#D96B27] text-white">
           <Wallet className="size-4" />
         </div>
         <div className="grid flex-1 text-left text-sm leading-tight">
-          <span className="truncate font-semibold text-sidebar-foreground">ERP Financeiro</span>
+          <span className="truncate font-semibold text-sidebar-foreground">ERP Adomnis</span>
           <span className="truncate text-xs text-sidebar-foreground/70">Pro Edition</span>
         </div>
       </SidebarHeader>

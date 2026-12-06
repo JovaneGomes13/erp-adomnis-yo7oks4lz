@@ -6,8 +6,10 @@
 
 @layer base {
   :root {
+    /* Identidade visual Adomnis (#024756 verde-petróleo / #D96B27 laranja):
+       HSL(2, 0%, 16.9%) = #024756 e HSL(23, 84.4%, 50%) = #D96B27. */
     --background: 0 0% 98%; /* Very light gray/off-white */
-    --foreground: 191 95% 17%; /* #024756 */
+    --foreground: 190 100% 16.9%; /* #024756 */
 
     --card: 0 0% 100%;
     --card-foreground: 191 95% 17%;
@@ -15,16 +17,20 @@
     --popover: 0 0% 100%;
     --popover-foreground: 191 95% 17%;
 
-    --primary: 190.7 95.5% 17.3%; /* #024756 */
+    /* AÇÃO PRIMÁRIA (botões Salvar/Emitir/Transmitir): laranja queimado com
+       texto BRANCO. #D96B27 dá 3.4:1 com branco (abaixo do AA 4.5:1), então o
+       token de AÇÃO usa o tom AA (4.5:1) e o #D96B27 fica nos DESTAQUES/KPIs. */
+    --primary: 23 90.3% 42%; /* laranja AA (~#C4510A), texto branco 4.5:1 */
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 0 0% 90%; /* #e6e6e6 */
-    --secondary-foreground: 191 95% 17%;
+    /* Base estrutural (cabeçalhos, faixas): verde-petróleo #024756. */
+    --secondary: 190 100% 16.9%; /* #024756 */
+    --secondary-foreground: 0 0% 100%;
 
     --muted: 0 0% 96%;
     --muted-foreground: 215.4 16.3% 46.9%;
 
-    --accent: 190.7 95.5% 17.3%; /* #024756 */
+    --accent: 23 84.4% 50%; /* #D96B27 (superfície, não texto) */
     --accent-foreground: 0 0% 100%;
 
     --success: 141.6 70.5% 39.4%; /* Emerald 500 */
@@ -35,18 +41,18 @@
 
     --border: 0 0% 90%; /* #e6e6e6 */
     --input: 0 0% 90%; /* #e6e6e6 */
-    --ring: 191 95% 17%; /* #024756 */
+    --ring: 23 90.3% 42%; /* foco segue a cor de ação (AA) */
 
     --radius: 0.5rem; /* rounded-lg base */
 
-    --sidebar-background: 213 84% 21%; /* azul-escuro #0A2A66, layout de referência do menu */
+    --sidebar-background: 190 100% 16.9%; /* #024756 verde-petróleo */
     --sidebar-foreground: 0 0% 100%;
-    --sidebar-primary: 0 0% 100%;
-    --sidebar-primary-foreground: 213 84% 21%;
-    --sidebar-accent: 214 60% 15%; /* linha ativa: azul ainda mais escuro */
+    --sidebar-primary: 23 84.4% 50%; /* #D96B27 item ativo */
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 23 84.4% 50%; /* linha ativa: laranja */
     --sidebar-accent-foreground: 0 0% 100%;
-    --sidebar-border: 214 60% 15%;
-    --sidebar-ring: 0 0% 100%;
+    --sidebar-border: 190 60% 25%;
+    --sidebar-ring: 23 84.4% 50%;
 
     --chart-1: 191 95% 17%; /* #024756 */
     --chart-2: 141.6 70.5% 39.4%; /* Emerald */
@@ -62,13 +68,13 @@
     --card-foreground: 210 40% 98%;
     --popover: 215 28% 17%;
     --popover-foreground: 210 40% 98%;
-    --primary: 191 95% 40%;
+    --primary: 23 90.3% 42%; /* CTA igual no dark (AA sobre branco) */
     --primary-foreground: 0 0% 100%;
-    --secondary: 215 28% 17%;
-    --secondary-foreground: 210 40% 98%;
+    --secondary: 190 100% 16.9%; /* #024756 */
+    --secondary-foreground: 0 0% 100%;
     --muted: 215 28% 17%;
     --muted-foreground: 215 20.2% 65.1%;
-    --accent: 191 95% 40%;
+    --accent: 23 84.4% 50%;
     --accent-foreground: 0 0% 100%;
     --success: 141.6 70.5% 39.4%;
     --success-foreground: 210 40% 98%;
@@ -76,15 +82,15 @@
     --destructive-foreground: 210 40% 98%;
     --border: 215 28% 17%;
     --input: 215 28% 17%;
-    --ring: 191 95% 40%;
-    --sidebar-background: 222.2 47.4% 11.2%;
-    --sidebar-foreground: 210 40% 98%;
-    --sidebar-primary: 191 95% 40%;
+    --ring: 23 90.3% 42%;
+    --sidebar-background: 190 100% 16.9%; /* #024756 no dark também */
+    --sidebar-foreground: 0 0% 100%;
+    --sidebar-primary: 23 84.4% 50%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 215 28% 17%;
-    --sidebar-accent-foreground: 210 40% 98%;
-    --sidebar-border: 215 28% 17%;
-    --sidebar-ring: 191 95% 40%;
+    --sidebar-accent: 23 84.4% 50%;
+    --sidebar-accent-foreground: 0 0% 100%;
+    --sidebar-border: 190 60% 25%;
+    --sidebar-ring: 23 84.4% 50%;
   }
 }
 

@@ -193,13 +193,13 @@ export default function Index() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 w-full xl:w-auto">
-          <div className="flex-1 sm:flex-none flex items-center bg-emerald-50 text-emerald-700 px-4 py-2 rounded-lg font-medium shadow-sm border border-emerald-100">
+          <div className="flex-1 sm:flex-none flex items-center bg-[#D96B27]/10 text-[#024756] px-4 py-2 rounded-lg font-medium shadow-sm border border-[#D96B27]/30">
             <Store className="w-4 h-4 mr-2" /> Vendas PDV Hoje: R${' '}
             {data.salesToday.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
           </div>
           <Button
             asChild
-            className="flex-1 sm:flex-none bg-accent text-white hover:bg-accent/90 shadow-sm"
+            className="flex-1 sm:flex-none bg-[#C4510A] text-white hover:bg-[#A84507] shadow-sm"
           >
             <Link to="/pdv">
               <Plus className="w-4 h-4 mr-2" /> Nova Venda
