@@ -1,5 +1,5 @@
 // NFS-e — CERTIFICADO DIGITAL A1: hooks de create/update da coleção
-// nfse_certificates (migration 0058).
+// nfse_certificates (migration 0058; campo password_enc garantido pela 0061).
 //
 // RESPONSABILIDADES (tudo inline no corpo do callback — JSVM não permite
 // declarações top-level referenciadas dentro de callbacks, "Hook scoping
@@ -9,22 +9,25 @@
 //    partir do usuário autenticado (mesma convenção de
 //    on_record_create_set_company.js).
 //
-// 2) SENHA NUNCA EM TEXTO PURO: o frontend envia `password_plain` (campo
-//    inexistente no schema, descartado). O hook cifra com
-//    $security.encrypt(senha, chave) e grava em `password_enc` (hidden). A
-//    chave vem do segredo NFS_E_CERT_SECRET via $secrets.get; sem o segredo,
-//    usa fallback estável (a senha fica cifrada no banco de qualquer forma — a
-//    chave exata só importa na Parte 2, que lê pelo mesmo caminho). Limpar a
+// 2) SENHA NUNCA EM TEXTO PURO: o frontend envia `password_plain` no CORPO do
+//    request. Como esse nome não existe no schema, `rec.get('password_plain')`
+//    SEMPRE devolve vazio (o PocketBase descarta campos fora do schema antes do
+//    hook) — por isso a senha nunca era gravada. Correção 0.0.179: ler de
+//    e.requestInfo().body.password_plain. O hook cifra com
+//    $security.encrypt(senha, chave) e grava em `password_enc`. A chave vem do
+//    segredo NFS_E_CERT_SECRET via $secrets.get; sem o segredo, usa o fallback
+//    estável 'adomnis-nfse-cert-v1' (NÃO trocar: senhas existentes usam ele —
+//    a rota de transmissão decifra com o mesmo par segredo/fallback). Limpar a
 //    senha no request (password_plain = "") apaga password_enc (fluxo "trocar
-//    senha").
+//    senha"). password_plain é descartado e nunca persiste no registro.
 //
 // 3) Metadados do .pfx (validade/titular/CNPJ): o JSVM (goja) NÃO tem parser
 //    PKCS#12. Uma tentativa best-effort com regex em ASN.1 DER confunde
 //    facilmente e quebraria o upload — o task manda NÃO quebrar o upload por
-//    causa disso. Então: parse_ok=false, parse_error explicando, metadados
-//    ficam para a Parte 2 (transmissão mTLS). O upload SEMPRE passa.
+//    causa disso. Então: parse_ok=false, parse_error explicando. O upload
+//    SEMPRE passa.
 //
-// Campos escritos conferem com o schema 0058 (nenhum campo inexistente):
+// Campos escritos conferem com o schema (nenhum campo inexistente):
 // nfse_certificates: user_id, company, cert_file, cert_filename,
 //   password_enc, cert_expires_at, cert_subject_cnpj, cert_subject_name,
 //   parse_ok, parse_error.
@@ -49,8 +52,19 @@ onRecordCreateRequest((e) => {
     }
   }
 
-  // 2) senha cifrada — password_plain vem do formulário e NÃO existe no schema
-  const plain = String(rec.get('password_plain') || '')
+  // 2) senha cifrada — password_plain chega SOMENTE no corpo do request
+  //    (campo fora do schema: rec.get() devolve vazio).
+  let plain = ''
+  try {
+    const body = (e.requestInfo() && e.requestInfo().body) || {}
+    plain = String(body.password_plain || '')
+  } catch (err) {
+    console.log('nfse_certificates: requestInfo indisponível:', err)
+  }
+  console.log(
+    'nfse/certificates: senha recebida/ausente — ' + (plain !== '' ? 'recebida' : 'ausente'),
+  )
+
   if (plain !== '') {
     let key = FALLBACK_KEY
     try {
@@ -67,16 +81,15 @@ onRecordCreateRequest((e) => {
       throw new BadRequestError('Não foi possível cifrar a senha do certificado.')
     }
   }
-  rec.set('password_plain', '') // campo inexistente no schema: garante descarte
 
   // 3) metadados — parser PKCS#12 não existe no JSVM (goja); não quebra o
-  //    upload. Parte 2 resolve a extração (validade/titular/CNPJ).
+  //    upload. A transmissão mTLS resolve a extração na rota de transmitir.
   try {
     rec.set('cert_filename', rec.get('cert_filename') || '')
     rec.set('parse_ok', false)
     rec.set(
       'parse_error',
-      'Extração de metadados do .pfx não disponível nesta etapa (Parte 2 da transmissão).',
+      'Extração de metadados do .pfx não disponível nesta etapa (transmissão mTLS resolve na rota).',
     )
   } catch (err) {
     console.log('nfse_certificates: metadados:', err)
@@ -91,7 +104,18 @@ onRecordUpdateRequest((e) => {
   const FALLBACK_KEY = 'adomnis-nfse-cert-v1'
   const rec = e.record
 
-  const plain = String(rec.get('password_plain') || '')
+  let plain = ''
+  try {
+    const body = (e.requestInfo() && e.requestInfo().body) || {}
+    plain = String(body.password_plain || '')
+  } catch (err) {
+    console.log('nfse_certificates: requestInfo indisponível (update):', err)
+  }
+  console.log(
+    'nfse/certificates: senha recebida/ausente (update) — ' +
+      (plain !== '' ? 'recebida' : 'ausente'),
+  )
+
   if (plain !== '') {
     let key = FALLBACK_KEY
     try {
@@ -108,7 +132,6 @@ onRecordUpdateRequest((e) => {
       throw new BadRequestError('Não foi possível cifrar a senha do certificado.')
     }
   }
-  rec.set('password_plain', '')
 
   e.next()
 }, 'nfse_certificates')
