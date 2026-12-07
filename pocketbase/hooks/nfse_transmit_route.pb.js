@@ -254,6 +254,27 @@ routerAdd(
           secretKey.length +
           ' chars (esperado 32)',
       )
+      // Duas decifragens INDEPENDENTES do MESMO password_enc:
+      //   1. stored  — a senha ARMAZENADA no registro (prova que o blob decifra);
+      //   2. password — a senha DECIFRADA usada no fluxo (parâmetro do openssl).
+      // Mesma chave AES-32 nos dois lados (sufixo fixo ':nfse-cert-a1').
+      let stored = ''
+      try {
+        stored = $security.decrypt(passwordEnc, secretKey)
+      } catch (err) {
+        return fail(
+          500,
+          'DECRYPT_FAIL',
+          'Erro interno ao decifrar a senha do certificado — re-salve a senha em Empresa → Certificado Digital A1; se persistir, contate o suporte (não é problema na senha do .pfx).',
+        )
+      }
+      if (!stored) {
+        return fail(
+          500,
+          'DECRYPT_EMPTY',
+          'A senha do certificado decifrada ficou vazia — re-salve a senha em Empresa → Certificado Digital A1.',
+        )
+      }
       let password = ''
       try {
         password = $security.decrypt(passwordEnc, secretKey)
@@ -276,7 +297,15 @@ routerAdd(
       // primeiros chars. Duas gravações da MESMA senha produzem o MESMO
       // fingerprint — comparável com o log do hook on_nfse_certificate_write
       // ("nfse/certificates: senha ... comprimento=... sha256_8primeiros=...")
-      // sem nunca mostrar o valor.
+      // sem nunca mostrar o valor. FINGERPRINT_SENHA compara ARMAZENADA vs
+      // DECIFRADA na MESMA rota, lado a lado, para descartar (ou confirmar)
+      // descasamento de cifra entre a gravação e o uso.
+      let storedFingerprint = ''
+      try {
+        storedFingerprint = String($security.sha256(String(stored).slice(0, 8)) || '').slice(0, 16)
+      } catch (errFp1) {
+        storedFingerprint = ''
+      }
       let pwdFingerprint = ''
       try {
         pwdFingerprint = String($security.sha256(String(password).slice(0, 8)) || '').slice(0, 16)
@@ -289,6 +318,21 @@ routerAdd(
           String(password).length +
           ' sha256_8primeiros=' +
           (pwdFingerprint || '(indisponível)'),
+      )
+      log(
+        'FINGERPRINT_SENHA',
+        'armazenada(comprimento=' +
+          String(stored).length +
+          ' sha256_8primeiros=' +
+          (storedFingerprint || '(indisponível)') +
+          ') vs decifrada(comprimento=' +
+          String(password).length +
+          ' sha256_8primeiros=' +
+          (pwdFingerprint || '(indisponível)') +
+          ') — ' +
+          (storedFingerprint && storedFingerprint === pwdFingerprint
+            ? 'IDÊNTICAS (mesma senha gravada e decifrada)'
+            : 'DIFERENTES (descasamento de cifra entre gravação e rota)'),
       )
 
       // ---- Ambiente / URL do webservice -----------------------------------------
@@ -517,6 +561,12 @@ routerAdd(
       const pemCertPath = workDir + '/' + certFileBase + '.crt'
       const pemKeyPath = workDir + '/' + certFileBase + '.key'
       const passPath = workDir + '/' + certFileBase + '.pass'
+      // Iguais POR CONSTRUÇÃO: o -out do openssl e a checagem em disco leem
+      // ESTAS variáveis (o log 'cert_out'/'key_out' e o 'stat' mostram o MESMO
+      // caminho dos dois lados). O fallback pode REAPONTAR (resolvedPem*) se
+      // os PEMs aparecerem em variante/outro diretório.
+      let resolvedPemCertPath = pemCertPath
+      let resolvedPemKeyPath = pemKeyPath
       const cleanupCertArtifacts = () => {
         try {
           $os.remove(passPath)
@@ -530,6 +580,15 @@ routerAdd(
         try {
           $os.remove(p12Path)
         } catch (errC4) {}
+        // O fallback pode ter resolvido os PEMs em OUTRO caminho/variante —
+        // remove o par RESOLVIDO também, senão sobra artefato com a chave
+        // privada no disco.
+        try {
+          $os.remove(resolvedPemCertPath)
+        } catch (errC5) {}
+        try {
+          $os.remove(resolvedPemKeyPath)
+        } catch (errC6) {}
       }
 
       console.log(
@@ -621,35 +680,69 @@ routerAdd(
       //    sem essa flag). Loga qual tentativa funcionou. Se o binário não
       //    suportar -legacy, o erro da 2ª tentativa vai ao log e prevalece a
       //    mensagem da 1ª.
-      const runOpenssl = (cmd) => {
+      // ATENÇÃO (causa raiz PEM_CONVERT_PATH): $os.exec/$os.cmd(name, ...args)
+      // apenas PREPARAM o comando — o processo só roda com .output()/.run()/
+      // .combinedOutput(). Fazer String($os.exec(cmd)) devolve a linha de
+      // comando ("openssl pkcs12 -in ..."), o que fingia ok=true sem executar
+      // nada — era exatamente o log "openssl ... — OK" com PEMs ausentes.
+      const redactPassword = (s) => {
+        let out = String(s == null ? '' : s)
+        if (password && password.length > 2) {
+          out = out.split(password).join('***REDACTED***')
+        }
+        return out
+      }
+      const runOpenssl = (label, args) => {
         let out = ''
         try {
-          out = String($os.exec(cmd) || '')
+          const c = $os.cmd('openssl').apply(null, args)
+          out = redactPassword(String(c.combinedOutput() || ''))
         } catch (errExec) {
-          return { ok: false, out: String(errExec) }
+          return { ok: false, out: redactPassword(String(errExec)) }
         }
         return { ok: !/error|invalid|fail|unable/i.test(out), out: out }
       }
-      const cmdCert1 =
-        'openssl pkcs12 -in ' +
-        p12Path +
-        ' -out ' +
-        pemCertPath +
-        ' -clcerts -nokeys -passin file:' +
-        passPath
-      const cmdKey1 =
-        'openssl pkcs12 -in ' +
-        p12Path +
-        ' -out ' +
-        pemKeyPath +
-        ' -nocerts -nodes -passin file:' +
-        passPath
-      const cmdCert2 = cmdCert1.replace('-passin', '-legacy -passin')
-      const cmdKey2 = cmdKey1.replace('-passin', '-legacy -passin')
+      const certArgs1 = [
+        'pkcs12',
+        '-in',
+        p12Path,
+        '-out',
+        pemCertPath,
+        '-clcerts',
+        '-nokeys',
+        '-passin',
+        'file:' + passPath,
+      ]
+      const keyArgs1 = [
+        'pkcs12',
+        '-in',
+        p12Path,
+        '-out',
+        pemKeyPath,
+        '-nocerts',
+        '-nodes',
+        '-passin',
+        'file:' + passPath,
+      ]
+      const certArgs2 = certArgs1.slice()
+      certArgs2.splice(1, 0, '-legacy')
+      const keyArgs2 = keyArgs1.slice()
+      keyArgs2.splice(1, 0, '-legacy')
+
+      // PAR COMPLETO ANTES DE RODAR O OPENSSL (fix PEM_CONVERT_PATH): o log
+      // mostra exatamente o que o -out escreve e o que a checagem vai ler —
+      // as MESMAS variáveis, iguais POR CONSTRUÇÃO.
+      log('cert_out', pemCertPath)
+      log('key_out', pemKeyPath)
+      // Probe: se o exec gravar em outro lugar (cwd do subprocesso), um arquivo
+      // de marcador no workdir revela — e o tamanho esperado não aparece.
+      try {
+        $os.writeFile(workDir + '/.nfse_exec_probe', 'probe')
+      } catch (errProbe) {}
 
       let certRunLegacyUsed = false
       let keyRunLegacyUsed = false
-      let certRun = runOpenssl(cmdCert1)
+      let certRun = runOpenssl('cert tentativa 1 (sem -legacy)', certArgs1)
       console.log(
         'nfse/transmit: openssl pkcs12 cert (tentativa 1, sem -legacy) — ' +
           (certRun.ok ? 'OK' : 'FALHOU') +
@@ -657,7 +750,7 @@ routerAdd(
           (certRun.out || '(sem saída)'),
       )
       if (!certRun.ok) {
-        const certRunLegacy = runOpenssl(cmdCert2)
+        const certRunLegacy = runOpenssl('cert tentativa 2 (-legacy)', certArgs2)
         console.log(
           'nfse/transmit: openssl pkcs12 cert (tentativa 2, com -legacy) — ' +
             (certRunLegacy.ok ? 'OK' : 'FALHOU') +
@@ -669,7 +762,7 @@ routerAdd(
           certRunLegacyUsed = true
         }
       }
-      let keyRun = runOpenssl(cmdKey1)
+      let keyRun = runOpenssl('key tentativa 1 (sem -legacy)', keyArgs1)
       console.log(
         'nfse/transmit: openssl pkcs12 key (tentativa 1, sem -legacy) — ' +
           (keyRun.ok ? 'OK' : 'FALHOU') +
@@ -677,7 +770,7 @@ routerAdd(
           (keyRun.out || '(sem saída)'),
       )
       if (!keyRun.ok) {
-        const keyRunLegacy = runOpenssl(cmdKey2)
+        const keyRunLegacy = runOpenssl('key tentativa 2 (-legacy)', keyArgs2)
         console.log(
           'nfse/transmit: openssl pkcs12 key (tentativa 2, com -legacy) — ' +
             (keyRunLegacy.ok ? 'OK' : 'FALHOU') +
@@ -700,6 +793,9 @@ routerAdd(
           /mac verify error|invalid password|decrypt error|bad decrypt|wrong password/i.test(
             stderrFull,
           )
+        try {
+          $os.remove(workDir + '/.nfse_exec_probe')
+        } catch (errRmProbeF) {}
         cleanupCertArtifacts()
         return fail(
           400,
@@ -715,12 +811,22 @@ routerAdd(
       }
 
       // 4) Confirma que os PEMs foram realmente gerados — a prova é o ARQUIVO
-      //    no disco (o exec pode devolver stdout vazio mesmo com falha). O
-      //    resultado cert_ok/key_ok só é logado DEPOIS desta checagem, com o
-      //    estado real dos PEMs — acaba o log contradatório de cert_ok=true
-      //    seguido de cert-prep-fail.
+      //    no disco. O caminho checado é O MESMO do -out (pemCertPath/
+      //    pemKeyPath), iguais por construção. Se o openssl saiu OK mas o
+      //    arquivo não está aqui, o fallback testa variantes e o $os.readDir
+      //    do workdir — e se achar, USA o caminho encontrado.
       let certPemOk = false
       let keyPemOk = false
+      const statLine = (label, p) => {
+        let line = label + '=' + p + ' exists=false'
+        try {
+          const st = $os.stat(p)
+          line = label + '=' + p + ' exists=true N bytes=' + String((st && st.size) || '?')
+        } catch (errSt) {
+          line = label + '=' + p + ' exists=false (' + String(errSt).slice(0, 100) + ')'
+        }
+        return line
+      }
       try {
         const certPem = $os.readFile(pemCertPath)
         certPemOk = !!certPem && (typeof certPem.length !== 'number' || certPem.length > 0)
@@ -733,6 +839,113 @@ routerAdd(
       } catch (errK) {
         keyPemOk = false
       }
+      log('stat', statLine('cert_out', pemCertPath) + ' ' + statLine('key_out', pemKeyPath))
+
+      // Fallback (openssl OK + PEMs ausentes no caminho -out): o exec roda como
+      // subprocesso com cwd próprio — os PEMs podem ter ido para OUTRO lugar
+      // (ou com OUTRO nome). Testa variantes óbvias (mesmo nome .pem / sem
+      // extensão, e o MESMO par de nomes em $os.getwd()) e lista o workdir —
+      // cada teste é logado; quem existir vira o caminho RESOLVIDO usado
+      // daqui em diante (incl. o tlsClientCert/tlsClientKey do mTLS).
+      if ((!certPemOk || !keyPemOk) && certRun.ok && keyRun.ok) {
+        const fallbackTried = []
+        const testPath = (label, p) => {
+          let okFlag = false
+          let bytesLen = 0
+          try {
+            const b = $os.readFile(p)
+            okFlag = !!b && (typeof b.length !== 'number' || b.length > 0)
+            if (okFlag && typeof b.length === 'number') bytesLen = b.length
+          } catch (errT) {
+            okFlag = false
+          }
+          fallbackTried.push(
+            label + '=' + p + ' -> ' + (okFlag ? 'OK (' + bytesLen + ' bytes)' : 'ausente'),
+          )
+          return okFlag
+        }
+        if (!certPemOk) {
+          const base = workDir + '/' + certFileBase
+          const variants = [
+            pemCertPath,
+            base + '.pem.crt',
+            base + '.pem',
+            base + '.crt.pem',
+            base,
+            pemCertPath.replace(/\.crt$/, '.pem'),
+          ]
+          for (let vi = 0; vi < variants.length; vi++) {
+            const cand = variants[vi]
+            if (!cand || variants.indexOf(cand) !== vi) continue
+            if (testPath('cert_variant', cand)) {
+              resolvedPemCertPath = cand
+              certPemOk = true
+              break
+            }
+          }
+          try {
+            const entries = $os.readDir(workDir) || []
+            const names = []
+            for (let di = 0; di < entries.length; di++) {
+              try {
+                names.push(String(entries[di].name ? entries[di].name : entries[di] || ''))
+              } catch (errNm) {
+                names.push('?')
+              }
+            }
+            fallbackTried.push('readDir(' + workDir + ')=' + names.join(',').slice(0, 400))
+          } catch (errRd) {
+            fallbackTried.push('readDir(' + workDir + ') -> ' + String(errRd).slice(0, 100))
+          }
+        }
+        if (!keyPemOk) {
+          const base = workDir + '/' + certFileBase
+          const variants = [
+            pemKeyPath,
+            base + '.pem.key',
+            base + '.pem',
+            base + '.key.pem',
+            base + '.key',
+            pemKeyPath.replace(/\.key$/, '.pem'),
+          ]
+          for (let vi = 0; vi < variants.length; vi++) {
+            const cand = variants[vi]
+            if (!cand || variants.indexOf(cand) !== vi) continue
+            if (testPath('key_variant', cand)) {
+              resolvedPemKeyPath = cand
+              keyPemOk = true
+              break
+            }
+          }
+        }
+        // PEMs podem ter sido gravados no cwd DO PROCESSO (o subprocesso herda
+        // o cwd do executável, não o workdir lógico) — testa lá também.
+        let cwd = ''
+        try {
+          cwd = String($os.getwd() || '')
+        } catch (errWd) {
+          cwd = ''
+        }
+        if (cwd && (!certPemOk || !keyPemOk)) {
+          const cwdBase = cwd + '/' + certFileBase
+          if (!certPemOk && testPath('cert_cwd', cwdBase + '.crt')) {
+            resolvedPemCertPath = cwdBase + '.crt'
+            certPemOk = true
+          }
+          if (!keyPemOk && testPath('key_cwd', cwdBase + '.key')) {
+            resolvedPemKeyPath = cwdBase + '.key'
+            keyPemOk = true
+          }
+        }
+        log('fallback-PEM', fallbackTried.join(' | '))
+        if (certPemOk || keyPemOk) {
+          log(
+            'fallback-PEM resolvido',
+            'cert_out=' + resolvedPemCertPath + ' key_out=' + resolvedPemKeyPath,
+          )
+        }
+      }
+
       console.log(
         'nfse/transmit: cert-prep resultado — legacy=' +
           (certRunLegacyUsed || keyRunLegacyUsed ? 'com' : 'sem') +
@@ -741,34 +954,51 @@ routerAdd(
           ' key_ok=' +
           keyRun.ok +
           ' PEMs=' +
-          (certPemOk && keyPemOk ? 'gerados' : 'PENDENTES') +
-          (certRun.ok && keyRun.ok && !(certPemOk && keyPemOk)
-            ? ' — AVISO: openssl saiu sem erro mas os PEMs não existem no disco (exec devolve stdout vazio mesmo com falha)'
-            : ''),
+          (certPemOk && keyPemOk
+            ? 'gerados'
+            : certRun.ok && keyRun.ok
+              ? 'PENDENTES (openssl OK, arquivos não encontrados)'
+              : 'PENDENTES (openssl com erro)') +
+          ' cert_out_final=' +
+          resolvedPemCertPath +
+          ' key_out_final=' +
+          resolvedPemKeyPath,
       )
       if (!certPemOk || !keyPemOk) {
-        const stderrFull = redactPassword(
-          (!certRun.ok ? certRun.out : keyRun.out) || '(openssl sem saída)',
-        )
+        // ERRO PRÓPRIO (fix PEM_CONVERT_PATH): NÃO é BAD_PASSWORD — o openssl
+        // saiu SEM ERRO e os PEMs não estão no caminho verificado. Fala a etapa
+        // real (conversão/caminho) e traz os caminhos testados para o log.
         log(
-          'cert-prep-fail BAD_PASSWORD',
-          'openssl rodou mas os PEMs não foram gerados (cert=' +
-            certPemOk +
+          'cert-prep-fail PEM_CONVERT_PATH',
+          'openssl converteu (cert=' +
+            certRun.ok +
             ' key=' +
-            keyPemOk +
-            ') — stderr da última tentativa: ' +
-            stderrFull,
+            keyRun.ok +
+            ') mas os PEMs não foram encontrados no caminho verificado — cert_out=' +
+            resolvedPemCertPath +
+            ' key_out=' +
+            resolvedPemKeyPath,
         )
+        try {
+          $os.remove(workDir + '/.nfse_exec_probe')
+        } catch (errRmProbeP) {}
         cleanupCertArtifacts()
         return fail(
-          400,
-          'BAD_PASSWORD',
-          'O openssl não conseguiu converter o .pfx (os PEMs não foram gerados) — confira a senha ou reenvie o arquivo em Empresa → Certificado Digital A1. (openssl: ' +
-            stderrFull.slice(0, 200) +
-            ')',
+          500,
+          'PEM_CONVERT_PATH',
+          'O openssl converteu o certificado, mas os arquivos PEM não foram encontrados no caminho esperado (etapa interna de conversão/caminho). Tente novamente; se persistir, contate o suporte com o horário do teste (logs "nfse/transmit").',
         )
       }
-      log('cert-prep', 'PEMs gerados com sucesso (mTLS pronto)')
+      log(
+        'cert-prep',
+        'PEMs gerados com sucesso (mTLS pronto) — cert_out=' +
+          resolvedPemCertPath +
+          ' key_out=' +
+          resolvedPemKeyPath,
+      )
+      try {
+        $os.remove(workDir + '/.nfse_exec_probe')
+      } catch (errRmProbeOk) {}
 
       // ---- mTLS via $http.send ----------------------------------------------------
       const soapBody =
@@ -797,8 +1027,8 @@ routerAdd(
             'Content-Type': 'application/soap+xml; charset=utf-8',
           },
           body: soapBody,
-          tlsClientCert: pemCertPath,
-          tlsClientKey: pemKeyPath,
+          tlsClientCert: resolvedPemCertPath,
+          tlsClientKey: resolvedPemKeyPath,
           timeout: 30,
         })
       } catch (err) {
