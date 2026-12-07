@@ -146,11 +146,53 @@ routerAdd(
       )
 
       if (!dpsPayload || !dpsPayload.dps) {
+        // Diagnóstico 0.0.191: sem DPS não há de onde tirar o ISS nem os fiscais
+        // herdados — loga o motivo e sai (o 400 abaixo continua igual).
+        log(
+          'ISS_SEM_DPS',
+          'dps_payload ausente/inválido (typeof_dpsRaw=' +
+            typeof dpsRaw +
+            ') — sem alíquota de ISS nem códigos fiscais para logar',
+        )
         return fail(
           400,
           'NO_DPS_PAYLOAD',
           'A nota não tem o DPS montado — reabra o diálogo "Emitir NFS-e" para regenerar o DPS.',
         )
+      }
+
+      // ---- ISS_ESCOLHIDO (0.0.191) ------------------------------------------------
+      // A escolha da alíquota acontece no FRONTEND (src/lib/nfse-iss.ts,
+      // pickIssForService) e viaja dentro do dps_payload
+      // (servico.issOrigem/issCidade/issCidadeEncontrada) junto dos códigos
+      // fiscais herdados do cadastro do serviço (products.fiscal_*). Este log
+      // prova qual linha o Emissor Nacional vai receber — em TODA transmissão,
+      // antes de qualquer validação que retorne 400.
+      try {
+        const servDps = (dpsPayload.dps && dpsPayload.dps.servico) || {}
+        log(
+          'ISS_ESCOLHIDO',
+          'origem=' +
+            String(servDps.issOrigem || '(não informado)') +
+            ' cidade=' +
+            String(servDps.issCidade || '(vazio)') +
+            ' cidadeEncontrada=' +
+            String(servDps.issCidadeEncontrada) +
+            ' | herdados: codigoLC116=' +
+            String(servDps.codigoLC116 || '(vazio)') +
+            ' codigoMunicipal=' +
+            String(servDps.codigoMunicipal || '(vazio)') +
+            ' cnae=' +
+            String(servDps.cnae || '(vazio)') +
+            ' nbs=' +
+            String(servDps.nbs || '(vazio)') +
+            ' indicadorOperacao=' +
+            String(servDps.indicadorOperacao || '(vazio)') +
+            ' aliquotaIss=' +
+            String(servDps.aliquotaISS || '(vazio)'),
+        )
+      } catch (errIss) {
+        log('ISS_ESCOLHIDO', '(falha ao ler servico do dps_payload — ' + String(errIss) + ')')
       }
 
       const companyId = String(note.get('company') || '')

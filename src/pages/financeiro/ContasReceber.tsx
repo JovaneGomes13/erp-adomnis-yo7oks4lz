@@ -56,6 +56,8 @@ import { useAuth } from '@/hooks/use-auth'
 import { ContaReceberFormSheet } from '@/components/financeiro/ContaReceberFormSheet'
 import { findNoteByReceivableId, getNfseEmitter, type NfseEmitter } from '@/services/nfse'
 import NfseForm, { type NfseFromReceivable } from '@/components/notas/NfseForm'
+import { servicoFiscalOf } from '@/services/catalog'
+import { getSaleItems } from '@/services/sales'
 import { Loader2, ScrollText } from 'lucide-react'
 
 export default function ContasReceber() {
@@ -141,6 +143,28 @@ export default function ContasReceber() {
         return
       }
 
+      // Serviço da venda vinculada (conta.sale_id -> sale_items -> products): a
+      // emissão direta de Contas a Receber herda os MESMOS dados fiscais da
+      // emissão pela tela de Vendas de Serviços — códigos (fiscal) e a tabela
+      // fiscal_iss_cities que o NfseForm usa em pickIssForService. Sem venda
+      // (título avulso) ou sem item de serviço, tudo fica undefined e o form
+      // cai no fallback da alíquota do emissor (pickIssForService é null-safe).
+      let service: NfseFromReceivable['service'] = undefined
+      let issCities: NfseFromReceivable['issCities'] = undefined
+      try {
+        if (conta.sale_id) {
+          const saleItems = await getSaleItems(conta.sale_id)
+          const serviceProduct: any = saleItems.find((it) => it.product_id)?.expand?.product_id
+          if (serviceProduct) {
+            const fiscal = servicoFiscalOf(serviceProduct)
+            service = { name: serviceProduct.name || 'Serviço', fiscal }
+            issCities = fiscal.iss_cities
+          }
+        }
+      } catch (errFiscal) {
+        console.error('Falha ao carregar fiscais do serviço da venda', errFiscal)
+      }
+
       setNfseFrom({
         receivableId: conta.id,
         description: conta.description,
@@ -149,6 +173,8 @@ export default function ContasReceber() {
         dueDate: conta.due_date,
         customerName: conta.expand?.customer_id?.name,
         customerDoc: conta.expand?.customer_id?.document || conta.expand?.customer_id?.cpf_cnpj,
+        service,
+        issCities,
       })
       setNfseOpen(true)
     } catch (err: any) {
