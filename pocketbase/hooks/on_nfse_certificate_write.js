@@ -109,7 +109,23 @@ onRecordCreateRequest((e) => {
     }
     try {
       rec.set('password_enc', $security.encrypt(plain, key))
-      console.log('nfse/certificates: senha cifrada com sucesso')
+      // Fingerprint SEM expor a senha (0.0.185): comprimento + sha256 dos 8
+      // primeiros chars. A rota de transmissão (nfse_transmit_route.pb.js)
+      // loga o MESMO fingerprint da senha decifrada ("SENHA_DECIFRADA") —
+      // comparando os dois logs se sabe se a senha decifrada é a mesma que
+      // foi gravada, sem nunca mostrar o valor.
+      let pwdFingerprint = ''
+      try {
+        pwdFingerprint = String($security.sha256(String(plain).slice(0, 8)) || '').slice(0, 16)
+      } catch (errFp) {
+        pwdFingerprint = ''
+      }
+      console.log(
+        'nfse/certificates: senha cifrada com sucesso — comprimento=' +
+          String(plain).length +
+          ' sha256_8primeiros=' +
+          (pwdFingerprint || '(indisponível)'),
+      )
     } catch (err) {
       console.log('nfse/certificates: falha ao cifrar a senha:', err)
       throw new BadRequestError(
@@ -186,7 +202,20 @@ onRecordUpdateRequest((e) => {
     }
     try {
       rec.set('password_enc', $security.encrypt(plain, key))
-      console.log('nfse/certificates: senha cifrada com sucesso (update)')
+      // Mesmo fingerprint do create (0.0.185) — comparável com o
+      // SENHA_DECIFRADA da rota de transmissão.
+      let pwdFingerprint = ''
+      try {
+        pwdFingerprint = String($security.sha256(String(plain).slice(0, 8)) || '').slice(0, 16)
+      } catch (errFp) {
+        pwdFingerprint = ''
+      }
+      console.log(
+        'nfse/certificates: senha cifrada com sucesso (update) — comprimento=' +
+          String(plain).length +
+          ' sha256_8primeiros=' +
+          (pwdFingerprint || '(indisponível)'),
+      )
     } catch (err) {
       console.log('nfse_certificates: falha ao cifrar a senha (update):', err)
       throw new BadRequestError(

@@ -272,6 +272,25 @@ routerAdd(
         )
       }
 
+      // Diagnóstico SEM expor a senha (0.0.185): comprimento + sha256 dos 8
+      // primeiros chars. Duas gravações da MESMA senha produzem o MESMO
+      // fingerprint — comparável com o log do hook on_nfse_certificate_write
+      // ("nfse/certificates: senha ... comprimento=... sha256_8primeiros=...")
+      // sem nunca mostrar o valor.
+      let pwdFingerprint = ''
+      try {
+        pwdFingerprint = String($security.sha256(String(password).slice(0, 8)) || '').slice(0, 16)
+      } catch (errFp) {
+        pwdFingerprint = ''
+      }
+      log(
+        'SENHA_DECIFRADA',
+        'comprimento=' +
+          String(password).length +
+          ' sha256_8primeiros=' +
+          (pwdFingerprint || '(indisponível)'),
+      )
+
       // ---- Ambiente / URL do webservice -----------------------------------------
       const prestador = (dpsPayload.dps && dpsPayload.dps.prestador) || {}
       const ambiente = String(prestador.ambiente || 'Produção')
@@ -628,60 +647,78 @@ routerAdd(
       const cmdCert2 = cmdCert1.replace('-passin', '-legacy -passin')
       const cmdKey2 = cmdKey1.replace('-passin', '-legacy -passin')
 
+      let certRunLegacyUsed = false
+      let keyRunLegacyUsed = false
       let certRun = runOpenssl(cmdCert1)
       console.log(
         'nfse/transmit: openssl pkcs12 cert (tentativa 1, sem -legacy) — ' +
+          (certRun.ok ? 'OK' : 'FALHOU') +
+          ' — saída: ' +
           (certRun.out || '(sem saída)'),
       )
       if (!certRun.ok) {
         const certRunLegacy = runOpenssl(cmdCert2)
         console.log(
           'nfse/transmit: openssl pkcs12 cert (tentativa 2, com -legacy) — ' +
+            (certRunLegacy.ok ? 'OK' : 'FALHOU') +
+            ' — saída: ' +
             (certRunLegacy.out || '(sem saída)'),
         )
         if (certRunLegacy.ok) {
           certRun = certRunLegacy
+          certRunLegacyUsed = true
         }
       }
       let keyRun = runOpenssl(cmdKey1)
       console.log(
         'nfse/transmit: openssl pkcs12 key (tentativa 1, sem -legacy) — ' +
+          (keyRun.ok ? 'OK' : 'FALHOU') +
+          ' — saída: ' +
           (keyRun.out || '(sem saída)'),
       )
       if (!keyRun.ok) {
         const keyRunLegacy = runOpenssl(cmdKey2)
         console.log(
           'nfse/transmit: openssl pkcs12 key (tentativa 2, com -legacy) — ' +
+            (keyRunLegacy.ok ? 'OK' : 'FALHOU') +
+            ' — saída: ' +
             (keyRunLegacy.out || '(sem saída)'),
         )
         if (keyRunLegacy.ok) {
           keyRun = keyRunLegacy
+          keyRunLegacyUsed = true
         }
       }
-      console.log(
-        'nfse/transmit: cert-prep resultado — legacy=' +
-          (certRun !== null && keyRun !== null ? '(ver tentativas acima)' : '?') +
-          ' cert_ok=' +
-          certRun.ok +
-          ' key_ok=' +
-          keyRun.ok,
-      )
 
       if (!certRun.ok || !keyRun.ok) {
         const failOut = (!certRun.ok ? certRun.out : keyRun.out) || '(openssl sem saída)'
-        log('cert-prep-fail BAD_PASSWORD', 'openssl não abriu o .pfx — ' + failOut.slice(0, 400))
+        const stderrFull = redactPassword(failOut)
+        log('cert-prep-fail BAD_PASSWORD', 'openssl não abriu o .pfx — ' + stderrFull)
+        // "Mac verify error / invalid password" = SENHA errada; qualquer outra
+        // mensagem = problema de FORMATO do .pfx (não abre nem com -legacy).
+        const macVerify =
+          /mac verify error|invalid password|decrypt error|bad decrypt|wrong password/i.test(
+            stderrFull,
+          )
         cleanupCertArtifacts()
         return fail(
           400,
           'BAD_PASSWORD',
-          'Senha do certificado digital incorreta ou arquivo .pfx inválido — confira a senha em Empresa → Certificado Digital A1. (openssl: ' +
-            failOut.slice(0, 160) +
-            ')',
+          macVerify
+            ? 'Senha do certificado digital INCORRETA — o openssl rejeitou a senha do arquivo ("Mac verify error"). Re-digite a senha em Empresa → Certificado Digital A1. (openssl: ' +
+                stderrFull.slice(0, 200) +
+                ')'
+            : 'Arquivo .pfx rejeitado pelo openssl (não parece ser problema de senha) — reenvie o certificado A1 em Empresa → Certificado Digital A1. (openssl: ' +
+                stderrFull.slice(0, 200) +
+                ')',
         )
       }
 
-      // 4) Confirma que os PEMs foram realmente gerados (rede de segurança para
-      //    o caso de o $os.exec não sinalizar a falha na saída)
+      // 4) Confirma que os PEMs foram realmente gerados — a prova é o ARQUIVO
+      //    no disco (o exec pode devolver stdout vazio mesmo com falha). O
+      //    resultado cert_ok/key_ok só é logado DEPOIS desta checagem, com o
+      //    estado real dos PEMs — acaba o log contradatório de cert_ok=true
+      //    seguido de cert-prep-fail.
       let certPemOk = false
       let keyPemOk = false
       try {
@@ -696,20 +733,39 @@ routerAdd(
       } catch (errK) {
         keyPemOk = false
       }
+      console.log(
+        'nfse/transmit: cert-prep resultado — legacy=' +
+          (certRunLegacyUsed || keyRunLegacyUsed ? 'com' : 'sem') +
+          ' cert_ok=' +
+          certRun.ok +
+          ' key_ok=' +
+          keyRun.ok +
+          ' PEMs=' +
+          (certPemOk && keyPemOk ? 'gerados' : 'PENDENTES') +
+          (certRun.ok && keyRun.ok && !(certPemOk && keyPemOk)
+            ? ' — AVISO: openssl saiu sem erro mas os PEMs não existem no disco (exec devolve stdout vazio mesmo com falha)'
+            : ''),
+      )
       if (!certPemOk || !keyPemOk) {
+        const stderrFull = redactPassword(
+          (!certRun.ok ? certRun.out : keyRun.out) || '(openssl sem saída)',
+        )
         log(
           'cert-prep-fail BAD_PASSWORD',
           'openssl rodou mas os PEMs não foram gerados (cert=' +
             certPemOk +
             ' key=' +
             keyPemOk +
-            ')',
+            ') — stderr da última tentativa: ' +
+            stderrFull,
         )
         cleanupCertArtifacts()
         return fail(
           400,
           'BAD_PASSWORD',
-          'Senha do certificado digital incorreta ou arquivo .pfx inválido — confira a senha em Empresa → Certificado Digital A1.',
+          'O openssl não conseguiu converter o .pfx (os PEMs não foram gerados) — confira a senha ou reenvie o arquivo em Empresa → Certificado Digital A1. (openssl: ' +
+            stderrFull.slice(0, 200) +
+            ')',
         )
       }
       log('cert-prep', 'PEMs gerados com sucesso (mTLS pronto)')

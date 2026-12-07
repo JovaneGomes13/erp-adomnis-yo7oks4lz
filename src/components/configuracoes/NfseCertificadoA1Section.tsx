@@ -10,6 +10,7 @@ import {
   saveNfseCertificate,
   type NfseCertificate,
 } from '@/services/nfse-certificate'
+import { testNfseCertificate } from '@/services/nfse-cert-test'
 import { fmtDate } from '@/lib/format'
 import pb from '@/lib/pocketbase/client'
 
@@ -30,6 +31,12 @@ export default function NfseCertificadoA1Section({ companyId }: { companyId?: st
   const [password, setPassword] = useState('')
   const [changePassword, setChangePassword] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState<{
+    ok: boolean
+    etapa_falhou: string
+    mensagem_openssl: string
+  } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -139,6 +146,45 @@ export default function NfseCertificadoA1Section({ companyId }: { companyId?: st
       })
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleTestCertificate = async () => {
+    if (!companyId) {
+      toast({
+        title: 'Empresa não identificada',
+        description: 'Recarregue a tela e tente de novo.',
+        variant: 'destructive',
+      })
+      return
+    }
+    setTesting(true)
+    setTestResult(null)
+    try {
+      const result = await testNfseCertificate(companyId)
+      setTestResult(result)
+      if (result.ok) {
+        toast({ title: 'Certificado válido — senha correta' })
+      } else {
+        toast({
+          title: 'O teste do certificado falhou',
+          description: result.mensagem_openssl,
+          variant: 'destructive',
+        })
+      }
+    } catch (e: any) {
+      setTestResult({
+        ok: false,
+        etapa_falhou: 'requisicao',
+        mensagem_openssl: e?.message ?? String(e),
+      })
+      toast({
+        title: 'O teste do certificado falhou',
+        description: e?.message ?? String(e),
+        variant: 'destructive',
+      })
+    } finally {
+      setTesting(false)
     }
   }
 
@@ -272,6 +318,41 @@ export default function NfseCertificadoA1Section({ companyId }: { companyId?: st
           <Upload className="mr-2 h-4 w-4" />
           {saving ? 'Salvando...' : cert ? 'Substituir certificado' : 'Salvar certificado'}
         </Button>
+
+        {cert && (
+          <div className="space-y-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={testing}
+              onClick={handleTestCertificate}
+            >
+              <ShieldCheck className="mr-2 h-4 w-4" />
+              {testing ? 'Testando...' : 'Testar certificado'}
+            </Button>
+            <p className="text-xs text-muted-foreground">
+              Valida o arquivo .pfx e a senha no servidor (mesma conversão openssl da transmissão) —
+              sem transmitir nada ao Emissor Nacional e sem gastar uma nota.
+            </p>
+            {testResult && (
+              <div
+                role="status"
+                className={
+                  testResult.ok
+                    ? 'rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-900 dark:border-green-900 dark:bg-green-950 dark:text-green-100'
+                    : 'rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive'
+                }
+              >
+                <p className="font-medium">
+                  {testResult.ok
+                    ? 'Certificado válido — senha correta'
+                    : 'O teste do certificado falhou'}
+                </p>
+                {testResult.mensagem_openssl && <p>{testResult.mensagem_openssl}</p>}
+              </div>
+            )}
+          </div>
+        )}
       </CardContent>
     </Card>
   )
