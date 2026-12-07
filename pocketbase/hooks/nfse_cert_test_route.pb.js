@@ -411,10 +411,52 @@ routerAdd(
       // execução acontece em cmd.combinedOutput() (lowerCamelCase), que roda o
       // processo e devolve stdout+stderr juntos (onde o openssl escreve o motivo
       // real). A senha NUNCA vai nos argumentos — só por -passin file:.
+      // ---- Probe do binário openssl (0.0.186) -----------------------------------
+      // O binário NÃO está no PATH da VM ("exec: \"openssl\": executable file
+      // not found in $PATH"). Antes de falhar, testa candidatos de caminho via
+      // $os.stat — o primeiro que existir é usado no lugar de "openssl".
+      // INLINE no callback (regra do JSVM: nenhuma declaração top-level).
+      const opensslBinCandidates = [
+        'openssl',
+        '/usr/bin/openssl',
+        '/bin/openssl',
+        '/usr/local/bin/openssl',
+        '/usr/sbin/openssl',
+        '/opt/openssl/bin/openssl',
+      ]
+      let opensslBin = ''
+      const opensslBinTried = []
+      for (let oi = 0; oi < opensslBinCandidates.length; oi++) {
+        const cand = opensslBinCandidates[oi]
+        try {
+          const st = $os.stat(cand)
+          opensslBin = cand
+          opensslBinTried.push(cand + ' -> OK')
+          if (st && st.size)
+            opensslBinTried[opensslBinTried.length - 1] =
+              cand + ' -> OK (' + String(st.size) + ' bytes)'
+          break
+        } catch (errStat) {
+          opensslBinTried.push(cand + ' -> ' + String(errStat).slice(0, 80))
+        }
+      }
+      if (!opensslBin) {
+        const detalhe = opensslBinTried.join(' | ')
+        log('cert-test-fail OPENSSL_MISSING', 'nenhum binário openssl encontrado — ' + detalhe)
+        return fail(
+          500,
+          'OPENSSL_MISSING',
+          'O servidor não possui o programa openssl instalado — problema de ambiente da plataforma, não do seu certificado ou senha. Já registramos para resolver com o suporte. (testados: ' +
+            detalhe.slice(0, 250) +
+            ')',
+        )
+      }
+      log('openssl-bin', opensslBinTried.join(' | ') + ' — escolhido: ' + opensslBin)
+
       const runOpenssl = (label, args) => {
         let out = ''
         try {
-          const fullArgs = ['openssl'].concat(args)
+          const fullArgs = [opensslBin].concat(args)
           let c = null
           try {
             c = $os.cmd.apply(null, fullArgs)
@@ -715,6 +757,25 @@ routerAdd(
       let mensagem = ''
       const failOut = (!certRun.ok ? certRun.out : keyRun.out) || '(openssl sem saída)'
       const stderrFull = redactPassword(failOut)
+      // ROTULAGEM HONESTA (0.0.186): binário ausente NÃO é BAD_PASSWORD — o
+      // erro ("exec: \"openssl\": executable file not found in $PATH") é de
+      // AMBIENTE da plataforma. Detecta no texto de TODAS as tentativas.
+      const opensslMissing =
+        /executable file not found|not found in \$PATH/i.test(stderrFull) ||
+        (!opensslBin && opensslBinTried.length === 0)
+      if (opensslMissing) {
+        mensagem =
+          'O servidor não possui o programa openssl instalado — problema de ambiente da plataforma, não do seu certificado ou senha. Já registramos para resolver com o suporte.'
+        log(
+          'cert-test-fail OPENSSL_MISSING',
+          mensagem + ' (openssl: ' + stderrFull.slice(0, 200) + ')',
+        )
+        return e.json(500, {
+          ok: false,
+          etapa_falhou: 'OPENSSL_MISSING',
+          mensagem_openssl: mensagem,
+        })
+      }
       const macVerify =
         /mac verify error|invalid password|decrypt error|bad decrypt|wrong password/i.test(
           stderrFull,
