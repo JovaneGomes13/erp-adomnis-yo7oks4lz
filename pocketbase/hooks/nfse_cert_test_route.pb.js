@@ -384,16 +384,75 @@ routerAdd(
       }
 
       // ---- openssl pkcs12, com e sem -legacy (MESMO fluxo da transmissão) -----
-      // ATENÇÃO (causa raiz PEM_CONVERT_PATH): $os.exec/$os.cmd(name, ...args)
-      // apenas PREPARAM o comando — o processo só roda com .output()/.run()/
-      // .combinedOutput(). Fazer String($os.exec(cmd)) devolve a linha de
-      // comando ("openssl pkcs12 -in ..."), o que fingia ok=true sem executar
-      // nada — era exatamente o log "openssl ... — OK" com PEMs ausentes.
+      // Converte a saída do Cmd (a doc do JSVM declara "string | number[]") em
+      // string — blocos de 4096 para não estourar a pilha do fromCharCode.
+      const cmdBytesToString = (raw) => {
+        if (raw == null) return ''
+        if (typeof raw === 'string') return raw
+        const n = typeof raw.length === 'number' ? raw.length : 0
+        let s = ''
+        for (let i = 0; i < n; i += 4096) {
+          const chunk = []
+          const end = Math.min(i + 4096, n)
+          for (let j = i; j < end; j++) {
+            const v = Number(raw[j])
+            chunk.push(isNaN(v) ? 0 : v & 0xff)
+          }
+          s += String.fromCharCode.apply(null, chunk)
+        }
+        return s
+      }
+
+      // Roda o openssl DE VERDADE (fix TypeError "Object has no member 'apply'",
+      // causa raiz PEM_CONVERT_PATH): $os.cmd(name, ...args) é VARIÁDICA (docs
+      // pocketbase.io/jsvm/functions/_os.cmd.html) — o .apply pertence à FUNÇÃO
+      // $os.cmd, NUNCA ao OBJETO Cmd (o Cmd é um struct Go exposto ao JS: não é
+      // Function, logo não tem .apply — era exatamente este o TypeError). A
+      // execução acontece em cmd.combinedOutput() (lowerCamelCase), que roda o
+      // processo e devolve stdout+stderr juntos (onde o openssl escreve o motivo
+      // real). A senha NUNCA vai nos argumentos — só por -passin file:.
       const runOpenssl = (label, args) => {
         let out = ''
         try {
-          const c = $os.cmd('openssl').apply(null, args)
-          out = String(c.combinedOutput() || '')
+          const fullArgs = ['openssl'].concat(args)
+          let c = null
+          try {
+            c = $os.cmd.apply(null, fullArgs)
+          } catch (errApply) {
+            // Fallback sem .apply (se o runtime não expuser Function.prototype
+            // para funções nativas): monta o comando explicitamente — as duas
+            // variantes deste fluxo têm exatamente 9 ou 10 argumentos.
+            if (fullArgs.length === 9) {
+              c = $os.cmd(
+                fullArgs[0],
+                fullArgs[1],
+                fullArgs[2],
+                fullArgs[3],
+                fullArgs[4],
+                fullArgs[5],
+                fullArgs[6],
+                fullArgs[7],
+                fullArgs[8],
+              )
+            } else if (fullArgs.length === 10) {
+              c = $os.cmd(
+                fullArgs[0],
+                fullArgs[1],
+                fullArgs[2],
+                fullArgs[3],
+                fullArgs[4],
+                fullArgs[5],
+                fullArgs[6],
+                fullArgs[7],
+                fullArgs[8],
+                fullArgs[9],
+              )
+            } else {
+              throw errApply
+            }
+          }
+          const raw = c.combinedOutput()
+          out = cmdBytesToString(raw)
         } catch (errExec) {
           const stderr = redactPassword(String(errExec))
           log('openssl-stderr', label + ' stderr=' + stderr)
