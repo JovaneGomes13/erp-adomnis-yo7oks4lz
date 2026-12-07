@@ -384,11 +384,7 @@ routerAdd(
       //   BAD_PASSWORD     — openssl não conseguiu abrir o .pfx (senha/pkcs12),
       //                      com a saída real do openssl no log e resumida na
       //                      mensagem
-      const certBasePath = 'nfse_cert/' + companyId
-      const p12Path = certBasePath + '.p12'
-      const pemCertPath = certBasePath + '.crt'
-      const pemKeyPath = certBasePath + '.key'
-      const passPath = certBasePath + '.pass'
+      const certFileBase = 'nfse_' + companyId
 
       // LAYOUT REAL DE ARQUIVOS NO POCKETBASE (fix CERT_FILE_READ): o campo
       // file não fica em "storage/<filename>" — fica em
@@ -448,6 +444,60 @@ routerAdd(
         }
         triedPaths.push(cand + ' -> vazio/0 bytes')
       }
+      // ---- Diretório de trabalho GRAVÁVEL (fix CERT_PREP_WRITE) -------------------
+      // O diretório "nfse_cert/" relativo ao cwd do processo NÃO tem permissão
+      // de escrita ("GoError: open nfse_cert/<companyId>.p12: permission
+      // denied"). Os artefatos temporários (.p12 decodificado, .pass, PEMs)
+      // agora vão para o PRIMEIRO diretório gravável entre:
+      //   1. o PRÓPRIO diretório do .pfx original
+      //      (pb_data/storage/<collectionId>/<recordId>) — o processo já
+      //      escreve ali no upload do certificado;
+      //   2. o diretório temporário do sistema ($os.tmpdir()).
+      // Cada candidato é testado com uma gravação + remoção REAL antes de ser
+      // escolhido — sem "achar" que um caminho funciona.
+      let workDir = ''
+      const dirOfPfx = resolvedPfxPath.replace(/\/[^/]+$/, '')
+      const workDirCandidates = []
+      if (dirOfPfx && dirOfPfx.indexOf('/') !== -1) workDirCandidates.push(dirOfPfx)
+      try {
+        const tmpDir = String($os.tempDir() || '')
+        if (tmpDir) workDirCandidates.push(tmpDir)
+      } catch (errTmp) {
+        log('cert-prep aviso', '$os.tempDir() indisponível — ' + String(errTmp))
+      }
+      const workDirTried = []
+      for (let wi = 0; wi < workDirCandidates.length; wi++) {
+        const cand = workDirCandidates[wi]
+        const probePath = cand + '/.nfse_write_probe_' + $security.randomString(6)
+        try {
+          $os.writeFile(probePath, 'ok')
+          try {
+            $os.remove(probePath)
+          } catch (errRmProbe) {}
+          workDir = cand
+          workDirTried.push(cand + ' -> OK (gravável)')
+          break
+        } catch (errW) {
+          workDirTried.push(cand + ' -> ' + String(errW).slice(0, 100))
+        }
+      }
+      if (!workDir) {
+        // Nenhum diretório gravável — erro com o resultado de cada teste.
+        const detalhe = workDirTried.join(' | ') || '(nenhum candidato)'
+        log('cert-prep-fail CERT_PREP_WRITE', 'sem diretório gravável — ' + detalhe)
+        return fail(
+          500,
+          'CERT_PREP_WRITE',
+          'O servidor não tem diretório gravável para preparar o certificado (testados: ' +
+            detalhe.slice(0, 300) +
+            ') — contate o suporte.',
+        )
+      }
+
+      const p12Path = workDir + '/' + certFileBase + '.p12'
+      const pemCertPath = workDir + '/' + certFileBase + '.crt'
+      const pemKeyPath = workDir + '/' + certFileBase + '.key'
+      const passPath = workDir + '/' + certFileBase + '.pass'
       const cleanupCertArtifacts = () => {
         try {
           $os.remove(passPath)
@@ -473,15 +523,12 @@ routerAdd(
           ' recordId=' +
           cert.id +
           ') workdir=' +
-          certBasePath,
+          workDir +
+          ' — teste de gravação: ' +
+          workDirTried.join(' | '),
       )
       console.log('nfse/transmit: cert-prep candidatos testados — ' + triedPaths.join(' | '))
 
-      try {
-        $os.mkdir('nfse_cert')
-      } catch (err) {
-        // já existe — ignora
-      }
       // remove artefatos de transmissões anteriores antes de começar
       cleanupCertArtifacts()
 
