@@ -27,6 +27,7 @@ export type NfseNoteStatus =
   | 'transmitida'
   | 'cancelada'
   | 'autorizada'
+  | 'com_falha'
 
 export type NfseNote = {
   id: string
