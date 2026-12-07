@@ -16,8 +16,9 @@ import { useToast } from '@/hooks/use-toast'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { LC116_SERVICES, EXIGIBILIDADE_ISS, NATUREZA_OPERACAO } from '@/lib/lc116'
 import { createNfseNote, type NfseEmitter } from '@/services/nfse'
-import type { ServicoFiscalData } from '@/services/catalog'
+import type { ServicoFiscalData, ServicoIssCidade } from '@/services/catalog'
 import type { TomadorPrefill } from '@/lib/nfse-tomador'
+import { pickIssForService, parseEmitterCity } from '@/lib/nfse-iss'
 
 // ---------- validação de dígitos CPF/CNPJ ----------
 const onlyDigits = (v: string) => v.replace(/\D/g, '')
@@ -124,6 +125,9 @@ export type NfseFromReceivable = {
   tomador?: TomadorPrefill
   // Serviço vinculado à venda (sale_items.product_id): códigos fiscais do cadastro.
   service?: { name: string; fiscal: Partial<ServicoFiscalData> }
+  // Tabela de alíquotas de ISS por município do serviço (fiscal_iss_cities) —
+  // usada para escolher a alíquota da nota pela cidade do EMISSOR.
+  issCities?: ServicoIssCidade[]
 }
 
 export default function NfseForm({
@@ -148,15 +152,28 @@ export default function NfseForm({
       ...(fromReceivable.tomador ?? {}),
     }
   })
+  // Alíquota de ISS herdada do serviço: linha de fiscal_iss_cities do MUNICÍPIO
+  // DO EMISSOR (extraída do endereco do emissor); se a cidade não estiver na
+  // tabela, cai para a alíquota geral do emissor (ou 2%). issOrigem/issCidade/
+  // issCidadeEncontrada vão no dps_payload e o backend loga a escolha.
+  const issSel = useMemo(
+    () =>
+      pickIssForService(
+        (fromReceivable?.issCities ?? []) as any,
+        parseEmitterCity(emitter?.endereco || ''),
+        Number(emitter?.iss_rate) || 0,
+      ),
+    [emitter?.endereco, emitter?.iss_rate, fromReceivable?.issCities],
+  )
   const [servico, setServico] = useState<Servico>(() => ({
     code: fromReceivable?.service?.fiscal?.lc116_code || '',
     descricao: fromReceivable?.description || '',
     valor: fromReceivable?.amount || 0,
     competencia: toISODate(fromReceivable?.competence || fromReceivable?.dueDate),
-    aliquotaIss: emitter?.iss_rate ?? 2,
-    issRetido: false,
+    aliquotaIss: issSel.rate,
+    issRetido: Boolean(issSel.retained),
     exigibilidade: '1',
-    naturezaOperacao: '1',
+    naturezaOperacao: fromReceivable?.service?.fiscal?.operation_nature || '1',
   }))
   const [ibscbs, setIbsCbs] = useState<IbsCbs>({
     indicador: 'none',
@@ -205,6 +222,12 @@ export default function NfseForm({
     setSaving(true)
     try {
       const fiscalServico = fromReceivable?.service?.fiscal
+      // CNAE herdado: quando o serviço marca "usar CNAE principal da empresa"
+      // (fiscal_use_company_cnae, toggle alimentado por nfse_emitters.cnae da
+      // migration 0055), usa o CNAE DO EMISSOR; senão o CNAE do próprio serviço.
+      const cnaeHerdado = fiscalServico?.use_company_cnae
+        ? String(emitter?.cnae || fiscalServico?.cnae || '')
+        : String(fiscalServico?.cnae || '')
       const dps = {
         dps: {
           servico: {
@@ -217,11 +240,21 @@ export default function NfseForm({
             exigibilidadeISS: servico.exigibilidade,
             naturezaOperacao: servico.naturezaOperacao,
             codigoMunicipal: fiscalServico?.service_code_municipal || undefined,
-            complementarMunicipal: fiscalServico?.complementary_municipal_code || undefined,
+            codigoMunicipalComplementar: fiscalServico?.complementary_municipal_code || undefined,
             nbs: fiscalServico?.nbs_code || undefined,
-            cnae: fiscalServico?.cnae || undefined,
+            cnae: cnaeHerdado || undefined,
             indicadorOperacao: fiscalServico?.operation_indicator || undefined,
             beneficioMunicipal: fiscalServico?.municipal_benefit_id || undefined,
+            codigoSimples: fiscalServico?.simples_activity_code || undefined,
+            classificacaoTributaria: fiscalServico?.tax_classification || undefined,
+            codigoIbsCbs: fiscalServico?.ibs_cbs_operation_code || undefined,
+            // Rastreio da alíquota de ISS herdada do serviço (nfse-iss.ts):
+            // cidade/município usado na escolha, alíquota aplicada e a fonte
+            // (tabela do serviço vs fallback do emissor) — o roteador de
+            // transmissão loga exatamente isto no prefixo nfse/transmit:.
+            issOrigem: issSel.source,
+            issCidade: issSel.city,
+            issCidadeEncontrada: issSel.cityFound,
           },
           valores: {
             valorServicos: totals.bruto,

@@ -317,6 +317,11 @@ export default function VendasServicos() {
         service: serviceProduct
           ? { name: serviceProduct.name || 'Serviço', fiscal: servicoFiscalOf(serviceProduct) }
           : undefined,
+        // Tabela de alíquotas de ISS por município do serviço (fiscal_iss_cities):
+        // NfseForm escolhe a linha do município do EMISSOR (fallback: alíquota
+        // geral do emissor). servicoFiscalOf normaliza o json cru (array, string
+        // ou null) em ServicoIssCidade[] — null-safe.
+        issCities: serviceProduct ? servicoFiscalOf(serviceProduct).iss_cities : [],
       })
       setNfseOpen(true)
     } catch (err: any) {
