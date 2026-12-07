@@ -203,7 +203,7 @@ export default function CategoriasFinanceiras() {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7 text-blue-600 hover:bg-blue-50"
+                className="h-7 w-7 text-[#024756] hover:bg-[#024756]/10"
                 onClick={() => {
                   setParentForNew(node.id)
                   setEditing(null)

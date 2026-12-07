@@ -265,7 +265,7 @@ export default function ContasFinanceiras() {
                       className={cn(
                         'border rounded-md p-4 cursor-pointer transition-colors flex flex-col gap-2',
                         selectedType === t.id
-                          ? 'border-[#024756] bg-blue-50/50'
+                          ? 'border-[#024756] bg-[#024756]/5'
                           : 'hover:border-gray-300',
                       )}
                     >
@@ -299,7 +299,7 @@ export default function ContasFinanceiras() {
                         className={cn(
                           'border rounded-md p-3 cursor-pointer transition-colors',
                           selectedType === t.id
-                            ? 'border-[#024756] bg-blue-50/50'
+                            ? 'border-[#024756] bg-[#024756]/5'
                             : 'hover:border-gray-300',
                         )}
                       >
@@ -479,7 +479,7 @@ export default function ContasFinanceiras() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="text-muted-foreground hover:text-blue-600"
+                        className="text-muted-foreground hover:text-[#024756]"
                         onClick={() => handleEdit(conta)}
                       >
                         <Edit className="w-4 h-4" />

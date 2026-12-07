@@ -7,7 +7,7 @@ const iconBg: Record<string, string> = {
   violet: 'bg-violet-100 text-violet-600',
   slate: 'bg-slate-100 text-slate-600',
   cyan: 'bg-cyan-100 text-cyan-600',
-  blue: 'bg-blue-100 text-blue-600',
+  blue: 'bg-[#024756]/10 text-[#024756]',
 }
 
 type ComingSoonPageProps = {

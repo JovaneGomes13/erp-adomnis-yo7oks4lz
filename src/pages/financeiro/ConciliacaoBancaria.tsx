@@ -701,7 +701,7 @@ export default function ConciliacaoBancaria() {
                       // levam rápido ao período atrasado dos títulos.
                       setRefMonth(monthOfTx(tx) || currentMonthValue())
                     }}
-                    className={`w-full text-left p-2 rounded-md cursor-pointer border transition-colors ${selectedTx?.id === tx.id ? 'border-blue-500 bg-blue-50' : 'border-transparent hover:bg-slate-100'}`}
+                    className={`w-full text-left p-2 rounded-md cursor-pointer border transition-colors ${selectedTx?.id === tx.id ? 'border-[#024756] bg-[#024756]/5' : 'border-transparent hover:bg-slate-100'}`}
                   >
                     <div className="flex justify-between items-start mb-1">
                       <span className="text-xs text-muted-foreground">{safeDay(tx.date)}</span>
@@ -734,16 +734,16 @@ export default function ConciliacaoBancaria() {
                 </div>
               ) : (
                 <div className="space-y-6">
-                  <div className="border border-blue-200 bg-blue-50 p-4 rounded-lg flex justify-between items-center">
+                  <div className="border border-[#024756]/20 bg-[#024756]/5 p-4 rounded-lg flex justify-between items-center">
                     <div>
-                      <h3 className="font-bold text-blue-900">{selectedTx.description}</h3>
+                      <h3 className="font-bold text-[#024756]">{selectedTx.description}</h3>
                       {/* Data de lançamento no extrato (OFX) em destaque — é a
                           data que o Conta Azul chama de "data de lançamento no
                           extrato" e que rege o critério de data das sugestões. */}
-                      <p className="text-sm text-blue-700 flex items-center gap-1.5">
+                      <p className="text-sm text-[#024756] flex items-center gap-1.5">
                         <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
                         Data de lançamento no extrato:{' '}
-                        <span className="font-bold text-blue-900">{safeDay(selectedTx.date)}</span>
+                        <span className="font-bold text-[#024756]">{safeDay(selectedTx.date)}</span>
                       </p>
                     </div>
                     <div
@@ -897,7 +897,7 @@ export default function ConciliacaoBancaria() {
                                 <div
                                   key={s.title.id}
                                   className={cn(
-                                    'border p-4 rounded-md flex justify-between items-center hover:border-blue-300',
+                                    'border p-4 rounded-md flex justify-between items-center hover:border-[#024756]/40',
                                     sameDate
                                       ? 'border-emerald-400 bg-emerald-50/70 ring-1 ring-emerald-200'
                                       : nearDate
@@ -947,7 +947,7 @@ export default function ConciliacaoBancaria() {
                                     {exact ? (
                                       <Button
                                         size="sm"
-                                        className="bg-blue-600 hover:bg-blue-700 text-white"
+                                        className="bg-[#C4510A] hover:bg-[#a84408] text-white"
                                         onClick={() =>
                                           handleConciliate(
                                             s.title.id,

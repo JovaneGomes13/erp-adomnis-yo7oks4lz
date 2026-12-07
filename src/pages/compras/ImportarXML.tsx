@@ -326,7 +326,7 @@ export default function ImportarXML() {
               <Card>
                 <CardHeader className="pb-3 bg-muted/20 border-b">
                   <CardTitle className="text-lg flex items-center gap-2">
-                    <AlertCircle className="w-5 h-5 text-blue-500" /> Dados do Fornecedor
+                    <AlertCircle className="w-5 h-5 text-[#024756]" /> Dados do Fornecedor
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="grid gap-3 pt-4 text-sm">

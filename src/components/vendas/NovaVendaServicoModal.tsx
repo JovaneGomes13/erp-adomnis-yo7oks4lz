@@ -502,7 +502,7 @@ function NovaVendaFormContent({
                       {reloadingNumber ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
                       ) : (
-                        <RefreshCw className="h-4 w-4 text-sky-500" />
+                        <RefreshCw className="h-4 w-4 text-[#024756]" />
                       )}
                     </Button>
                   </div>

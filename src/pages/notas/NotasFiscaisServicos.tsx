@@ -68,7 +68,13 @@ const MONTHS = [
   'Dezembro',
 ]
 
-type SituacaoFiltro = 'todas' | 'em_aberto' | 'em_transmissao' | 'emitidas' | 'com_falha' | 'canceladas'
+type SituacaoFiltro =
+  | 'todas'
+  | 'em_aberto'
+  | 'em_transmissao'
+  | 'emitidas'
+  | 'com_falha'
+  | 'canceladas'
 
 type NotaRow = {
   id: string
@@ -173,9 +179,14 @@ export default function NotasFiscaisServicos() {
     return m
   }, [sales])
 
-  const customerById = useMemo(() => {
+  // Índice por documento (CPF/CNPJ): o tomador_data.documento da nota guarda o
+  // documento do cliente, não o id do registro.
+  const customerByDoc = useMemo(() => {
     const m = new Map<string, CustomerRecord>()
-    for (const c of customers) m.set(c.id, c)
+    for (const c of customers) {
+      const doc = (c.document || '').replace(/\D/g, '')
+      if (doc) m.set(doc, c)
+    }
     return m
   }, [customers])
 
@@ -193,12 +204,14 @@ export default function NotasFiscaisServicos() {
         cliente:
           n.tomador_data?.razao_social ||
           n.tomador_data?.nome ||
-          (n.tomador_data?.documento ? (customerById.get(n.tomador_data.documento)?.name ?? '') : ''),
+          (n.tomador_data?.documento
+            ? (customerByDoc.get(String(n.tomador_data.documento).replace(/\D/g, ''))?.name ?? '')
+            : ''),
         vendaId: sale?.id,
         vendaNumero: sale?.number ?? undefined,
       }
     })
-  }, [notes, saleById, customerById])
+  }, [notes, saleById, customerByDoc])
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase()
@@ -231,7 +244,14 @@ export default function NotasFiscaisServicos() {
       else if (sit === 'com_falha') comFalha += v
       else if (sit === 'canceladas') canceladas += v
     }
-    return { emAberto, emTransmissao, emitidas, comFalha, canceladas, total: emAberto + emTransmissao + emitidas + comFalha + canceladas }
+    return {
+      emAberto,
+      emTransmissao,
+      emitidas,
+      comFalha,
+      canceladas,
+      total: emAberto + emTransmissao + emitidas + comFalha + canceladas,
+    }
   }, [rows])
 
   const shiftMonth = (delta: number) => {
@@ -356,12 +376,18 @@ export default function NotasFiscaisServicos() {
               <DropdownMenuItem onClick={() => setSituacaoFiltro('todas')}>
                 Todas as situações
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setSituacaoFiltro('em_aberto')}>Em aberto</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setSituacaoFiltro('em_aberto')}>
+                Em aberto
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => setSituacaoFiltro('em_transmissao')}>
                 Em transmissão
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setSituacaoFiltro('emitidas')}>Emitidas</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setSituacaoFiltro('com_falha')}>Com falha</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setSituacaoFiltro('emitidas')}>
+                Emitidas
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => setSituacaoFiltro('com_falha')}>
+                Com falha
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => setSituacaoFiltro('canceladas')}>
                 Canceladas
               </DropdownMenuItem>
@@ -372,12 +398,43 @@ export default function NotasFiscaisServicos() {
 
       {/* KPIs por situação (valores do período) */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 border border-[#e6e6e6] rounded-lg overflow-hidden bg-white">
-        <KpiBox label="Em aberto" count={rows.filter((r) => situacaoOf(r.status).kpi === 'em_aberto').length} value={kpis.emAberto} valueCls="text-slate-700" />
-        <KpiBox label="Em transmissão" count={rows.filter((r) => situacaoOf(r.status).kpi === 'em_transmissao').length} value={kpis.emTransmissao} valueCls="text-amber-600" />
-        <KpiBox label="Emitidas" count={rows.filter((r) => situacaoOf(r.status).kpi === 'emitidas').length} value={kpis.emitidas} valueCls="text-emerald-600" />
-        <KpiBox label="Com falha" count={rows.filter((r) => situacaoOf(r.status).kpi === 'com_falha').length} value={kpis.comFalha} valueCls="text-rose-600" />
-        <KpiBox label="Canceladas" count={rows.filter((r) => situacaoOf(r.status).kpi === 'canceladas').length} value={kpis.canceladas} valueCls="text-rose-500" />
-        <KpiBox label="Total do período" count={rows.length} value={kpis.total} valueCls="text-[#024756]" highlight />
+        <KpiBox
+          label="Em aberto"
+          count={rows.filter((r) => situacaoOf(r.status).kpi === 'em_aberto').length}
+          value={kpis.emAberto}
+          valueCls="text-slate-700"
+        />
+        <KpiBox
+          label="Em transmissão"
+          count={rows.filter((r) => situacaoOf(r.status).kpi === 'em_transmissao').length}
+          value={kpis.emTransmissao}
+          valueCls="text-amber-600"
+        />
+        <KpiBox
+          label="Emitidas"
+          count={rows.filter((r) => situacaoOf(r.status).kpi === 'emitidas').length}
+          value={kpis.emitidas}
+          valueCls="text-emerald-600"
+        />
+        <KpiBox
+          label="Com falha"
+          count={rows.filter((r) => situacaoOf(r.status).kpi === 'com_falha').length}
+          value={kpis.comFalha}
+          valueCls="text-rose-600"
+        />
+        <KpiBox
+          label="Canceladas"
+          count={rows.filter((r) => situacaoOf(r.status).kpi === 'canceladas').length}
+          value={kpis.canceladas}
+          valueCls="text-rose-500"
+        />
+        <KpiBox
+          label="Total do período"
+          count={rows.length}
+          value={kpis.total}
+          valueCls="text-[#024756]"
+          highlight
+        />
       </div>
 
       {/* Tabela */}
@@ -386,7 +443,10 @@ export default function NotasFiscaisServicos() {
           <thead>
             <tr className="bg-muted/40 border-b border-[#e6e6e6]">
               <th className="p-3 w-10">
-                <Checkbox checked={filtered.length > 0 && selected.size === filtered.length} onCheckedChange={toggleAll} />
+                <Checkbox
+                  checked={filtered.length > 0 && selected.size === filtered.length}
+                  onCheckedChange={toggleAll}
+                />
               </th>
               <th className="p-3 text-left font-medium">Data</th>
               <th className="p-3 text-left font-medium">Número</th>
@@ -435,7 +495,9 @@ export default function NotasFiscaisServicos() {
                       <span className="text-muted-foreground">—</span>
                     )}
                   </td>
-                  <td className="p-3">{r.cliente || <span className="text-muted-foreground">—</span>}</td>
+                  <td className="p-3">
+                    {r.cliente || <span className="text-muted-foreground">—</span>}
+                  </td>
                   <td className="p-3 text-right whitespace-nowrap">{brl(r.valor)}</td>
                   <td className="p-3">
                     <Badge className={sit.badgeCls}>{sit.label}</Badge>
@@ -478,10 +540,15 @@ export default function NotasFiscaisServicos() {
       <Dialog open={!!cancelTarget} onOpenChange={(o) => !o && setCancelTarget(null)}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Cancelar NFS-e {cancelTarget?.fiscalNumber || cancelTarget?.number ?? ''}?</DialogTitle>
+            <DialogTitle>
+              Cancelar NFS-e{' '}
+              {cancelTarget?.fiscalNumber ||
+                (cancelTarget?.rpsNumber ? `RPS ${cancelTarget.rpsNumber}` : '')}
+              ?
+            </DialogTitle>
             <DialogDescription>
-              O ERP não apaga registros: a nota vai para "Cancelada" e o título em Contas a
-              Receber é atualizado — saldos e conciliação não são tocados.
+              O ERP não apaga registros: a nota vai para "Cancelada" e o título em Contas a Receber
+              é atualizado — saldos e conciliação não são tocados.
             </DialogDescription>
           </DialogHeader>
           <Input
@@ -503,7 +570,6 @@ export default function NotasFiscaisServicos() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
     </div>
   )
 }

@@ -35,6 +35,7 @@ import NotasFiscaisPDV from './pages/pdv/NotasFiscais'
 import CurvaABC from './pages/relatorios/CurvaABC'
 import ImportarXML from './pages/compras/ImportarXML'
 import VendasServicos from './pages/servicos/VendasServicos'
+import NotasFiscaisServicos from './pages/notas/NotasFiscaisServicos'
 import MinhaEmpresa from './pages/configuracoes/MinhaEmpresa'
 import NotFound from './pages/NotFound'
 import {
@@ -342,6 +343,14 @@ const App = () => (
                 element={
                   <ErrorBoundary>
                     <VendasServicos />
+                  </ErrorBoundary>
+                }
+              />
+              <Route
+                path="/servicos/notas-fiscais"
+                element={
+                  <ErrorBoundary>
+                    <NotasFiscaisServicos />
                   </ErrorBoundary>
                 }
               />

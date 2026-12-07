@@ -508,7 +508,7 @@ export default function PDV() {
                     )}
                     <span className="font-medium text-xs mb-1 line-clamp-2">{prod.name}</span>
                     {isServiceItem(prod) && (
-                      <span className="text-[10px] uppercase tracking-wide text-sky-700 bg-sky-50 border border-sky-200 rounded px-1.5 py-0.5 mb-1">
+                      <span className="text-[10px] uppercase tracking-wide text-[#024756] bg-[#024756]/5 border border-[#024756]/20 rounded px-1.5 py-0.5 mb-1">
                         Serviço
                       </span>
                     )}

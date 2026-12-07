@@ -102,6 +102,7 @@ const operacaoItems: NavItem[] = [
     icon: Wrench,
     children: [
       { label: 'Vendas de Serviços', to: '/servicos/vendas', icon: Store },
+      { label: 'Notas Fiscais de Serviços', to: '/servicos/notas-fiscais', icon: ReceiptText },
       { label: 'Orçamentos', to: '/servicos/orcamentos', icon: ClipboardList },
       { label: 'Contratos', to: '/servicos/contratos', icon: FileSignature },
       { label: 'Ordens de Serviço', to: '/servicos/ordens-de-servico', icon: ClipboardList },

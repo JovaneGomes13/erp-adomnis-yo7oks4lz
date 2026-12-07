@@ -396,10 +396,10 @@ export default function ExtratoMovimentacoes() {
             <p className="text-base font-bold leading-tight text-rose-600">{fmt(kpis.despReal)}</p>
           </CardContent>
         </Card>
-        <Card className="rounded-none border-0 shadow-none bg-blue-50/50 hidden md:block">
+        <Card className="rounded-none border-0 shadow-none bg-[#024756]/5 hidden md:block">
           <CardContent className="px-3 py-1.5 text-center">
-            <p className="text-xs font-semibold text-blue-900">Saldo final do período (R$)</p>
-            <p className="text-lg font-bold leading-tight text-blue-700">
+            <p className="text-xs font-semibold text-[#024756]">Saldo final do período (R$)</p>
+            <p className="text-lg font-bold leading-tight text-[#024756]">
               {fmt(kpis.finalBalance)}
             </p>
           </CardContent>
@@ -499,7 +499,7 @@ export default function ExtratoMovimentacoes() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-8 text-xs text-blue-600 font-medium"
+                      className="h-8 text-xs text-[#024756] font-medium"
                     >
                       Ações ▾
                     </Button>

@@ -74,7 +74,7 @@ export default function CurvaABC() {
       case 'A':
         return <Badge className="bg-emerald-500 font-bold px-3">Curva A</Badge>
       case 'B':
-        return <Badge className="bg-blue-500 font-bold px-3">Curva B</Badge>
+        return <Badge className="bg-[#024756] hover:bg-[#024756] font-bold px-3">Curva B</Badge>
       default:
         return (
           <Badge variant="secondary" className="font-bold px-3">
@@ -106,12 +106,12 @@ export default function CurvaABC() {
             </p>
           </CardContent>
         </Card>
-        <Card className="border-blue-200 bg-blue-50/50">
+        <Card className="border-[#024756]/30 bg-[#024756]/5">
           <CardHeader className="py-3">
-            <CardTitle className="text-sm text-blue-800">Classe B (15% Faturamento)</CardTitle>
+            <CardTitle className="text-sm text-[#024756]">Classe B (15% Faturamento)</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold text-blue-700">
+            <p className="text-2xl font-bold text-[#024756]">
               {abcData.filter((d) => d.curve === 'B').length} Produtos
             </p>
           </CardContent>

@@ -104,7 +104,7 @@ export default function ContasPagar() {
     if (p.status === 'Cancelado') return <Badge variant="secondary">Cancelado</Badge>
     if (scheduledIds.has(p.id))
       return (
-        <Badge className="bg-blue-500 hover:bg-blue-600 text-white border-transparent">
+        <Badge className="bg-[#024756] hover:bg-[#024756] text-white border-transparent">
           Agendado
         </Badge>
       )

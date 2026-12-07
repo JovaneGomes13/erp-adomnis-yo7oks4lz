@@ -281,7 +281,7 @@ export default function ConfiguracoesFiscais() {
                 variant="outline"
                 onClick={handleTestConnection}
                 disabled={!formData.certificado || !formData.certificadoSenha || isTesting}
-                className="w-full sm:w-auto text-blue-600 hover:text-blue-700 hover:bg-blue-50 border-blue-200"
+                className="w-full sm:w-auto text-[#024756] hover:text-[#024756] hover:bg-[#024756]/10 border-[#024756]/30"
               >
                 {isTesting ? (
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />

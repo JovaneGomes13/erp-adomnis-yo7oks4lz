@@ -41,7 +41,7 @@ export function ContasPagarSummary({ payables }: { payables: any[] }) {
       <Card className="border-[#e6e6e6] bg-[#fdfdfd]">
         <CardContent className="p-4 flex flex-col items-center justify-center text-center">
           <span className="text-sm text-muted-foreground font-medium mb-1">A vencer (R$)</span>
-          <span className="text-xl font-bold text-blue-600">{format(aVencer)}</span>
+          <span className="text-xl font-bold text-[#024756]">{format(aVencer)}</span>
         </CardContent>
       </Card>
       <Card className="border-[#e6e6e6] bg-[#fdfdfd]">
