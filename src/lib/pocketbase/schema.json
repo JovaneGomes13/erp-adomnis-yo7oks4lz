@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T02:23:31.246Z",
+  "generatedAt": "2026-12-08T02:40:12.086Z",
   "collections": [
     {
       "name": "users",
@@ -1875,6 +1875,110 @@
       "indexes": [
         "CREATE UNIQUE INDEX idx_nfse_cert_company ON nfse_certificates (company) WHERE company != ''",
         "CREATE INDEX idx_nfse_cert_user ON nfse_certificates (user_id)"
+      ]
+    },
+    {
+      "name": "pdv_closings",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "create": "@request.auth.id != ''",
+        "update": null,
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "user_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "closing_date",
+          "type": "date",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "responsible_name",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "dinheiro",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "credito",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "debito",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "pix",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "outros",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "sales_count",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_pdv_closings_company_date ON pdv_closings (company, closing_date)"
       ]
     }
   ]

@@ -32,6 +32,7 @@ import Movimentacao from './pages/pdv/Movimentacao'
 import Vendedores from './pages/pdv/Vendedores'
 import VendasVendedor from './pages/pdv/VendasVendedor'
 import NotasFiscaisPDV from './pages/pdv/NotasFiscais'
+import FechamentoCaixa from './pages/pdv/FechamentoCaixa'
 import CurvaABC from './pages/relatorios/CurvaABC'
 import ImportarXML from './pages/compras/ImportarXML'
 import VendasServicos from './pages/servicos/VendasServicos'
@@ -319,6 +320,22 @@ const App = () => (
                 element={
                   <ErrorBoundary>
                     <NotasFiscaisPDV />
+                  </ErrorBoundary>
+                }
+              />
+              <Route
+                path="/pdv/fechamento"
+                element={
+                  <ErrorBoundary>
+                    <FechamentoCaixa initialTab="fechamento" />
+                  </ErrorBoundary>
+                }
+              />
+              <Route
+                path="/pdv/relatorios-pagamento"
+                element={
+                  <ErrorBoundary>
+                    <FechamentoCaixa initialTab="periodo" />
                   </ErrorBoundary>
                 }
               />

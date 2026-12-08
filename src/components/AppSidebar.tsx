@@ -30,6 +30,8 @@ import {
   UserCheck,
   Terminal,
   Building2,
+  Calculator,
+  CalendarDays,
   type LucideIcon,
 } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -68,6 +70,8 @@ const pdvItem: NavItem = {
   icon: Terminal,
   children: [
     { label: 'Notas Fiscais (PDV)', to: '/pdv/notas-fiscais', icon: ReceiptText },
+    { label: 'Fechamento de Caixa', to: '/pdv/fechamento', icon: Calculator },
+    { label: 'Relatório por Pagamento', to: '/pdv/relatorios-pagamento', icon: CalendarDays },
     { label: 'Movimentação de Caixa', to: '/pdv/movimentacao', icon: ArrowDownToLine },
     { label: 'Vendedores', to: '/pdv/vendedores', icon: UserCheck },
     { label: 'Vendas por Vendedor', to: '/pdv/vendas-vendedor', icon: ShoppingCart },
