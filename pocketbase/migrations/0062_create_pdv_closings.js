@@ -1,113 +1,57 @@
-// Cria a coleção pdv_closings: registro do FECHAMENTO DIÁRIO do caixa do PDV.
-//
-// Cada registro é um snapshot (valores por forma de pagamento) do dia, com o
-// responsável. Um dia só pode ter um fechamento por empresa (índice UNIQUE).
-// Fechamento é imutável: não há regra de update/delete para usuários comuns.
-// Não altera vendas, títulos, bancos nem saldos — é só memória de conferência.
+// No-op IDEMPOTENTE: a coleção pdv_closings nasceu da migration 0063
+// (create_pdv_closings), já aplicada. Este arquivo existia como duplicata e
+// ficou redundante — garantir a coleção aqui derrubaria o apply com
+// "Collection name must be unique (case insensitive)" e bloquearia o commit.
+// Mantido apenas como histórico de versão: valida que a coleção existe e está
+// completa (completa campos faltantes se houver), sem criar nada.
 migrate(
   (app) => {
-    const companiesId = app.findCollectionByNameOrId('companies').id
-    const usersId = '_pb_users_auth_'
-
-    const collection = new Collection({
-      name: 'pdv_closings',
-      type: 'base',
-      listRule:
-        "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
-      viewRule:
-        "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
-      createRule: "@request.auth.id != ''",
-      updateRule: null,
-      deleteRule: null,
-      fields: [
-        {
+    let col
+    try {
+      col = app.findCollectionByNameOrId('pdv_closings')
+    } catch (_) {
+      return // nada a completar: a coleção ainda não existe aqui (cópia nova)
+    }
+    const need = (name, make) => {
+      if (!col.fields.getByName(name)) col.fields.add(make())
+    }
+    need(
+      'user_id',
+      () =>
+        new RelationField({
           name: 'user_id',
-          type: 'relation',
           required: true,
-          collectionId: usersId,
+          collectionId: '_pb_users_auth_',
           maxSelect: 1,
-        },
-        {
+        }),
+    )
+    need(
+      'company',
+      () =>
+        new RelationField({
           name: 'company',
-          type: 'relation',
-          required: false,
-          collectionId: companiesId,
+          collectionId: app.findCollectionByNameOrId('companies').id,
           maxSelect: 1,
-        },
-        {
-          name: 'closing_date',
-          type: 'date',
-          required: true,
-        },
-        {
-          name: 'responsible_name',
-          type: 'text',
-          required: false,
-          max: 200,
-        },
-        {
-          name: 'dinheiro',
-          type: 'number',
-          required: false,
-        },
-        {
-          name: 'credito',
-          type: 'number',
-          required: false,
-        },
-        {
-          name: 'debito',
-          type: 'number',
-          required: false,
-        },
-        {
-          name: 'pix',
-          type: 'number',
-          required: false,
-        },
-        {
-          name: 'outros',
-          type: 'number',
-          required: false,
-        },
-        {
-          name: 'total',
-          type: 'number',
-          required: false,
-        },
-        {
-          name: 'sales_count',
-          type: 'number',
-          required: false,
-          min: 0,
-        },
-        {
-          name: 'notes',
-          type: 'text',
-          required: false,
-          max: 500,
-        },
-        {
-          name: 'created',
-          type: 'autodate',
-          onCreate: true,
-          onUpdate: false,
-        },
-        {
-          name: 'updated',
-          type: 'autodate',
-          onCreate: true,
-          onUpdate: true,
-        },
-      ],
-      indexes: [
-        'CREATE UNIQUE INDEX idx_pdv_closings_company_date ON pdv_closings (company, closing_date)',
-      ],
-    })
-    app.save(collection)
+        }),
+    )
+    need('closing_date', () => new DateField({ name: 'closing_date', required: true }))
+    need('responsible_name', () => new TextField({ name: 'responsible_name', max: 200 }))
+    need('dinheiro', () => new NumberField({ name: 'dinheiro' }))
+    need('credito', () => new NumberField({ name: 'credito' }))
+    need('debito', () => new NumberField({ name: 'debito' }))
+    need('pix', () => new NumberField({ name: 'pix' }))
+    need('outros', () => new NumberField({ name: 'outros' }))
+    need('total', () => new NumberField({ name: 'total' }))
+    need('sales_count', () => new NumberField({ name: 'sales_count', min: 0 }))
+    need('notes', () => new TextField({ name: 'notes', max: 500 }))
+    need('created', () => new AutodateField({ name: 'created', onCreate: true, onUpdate: false }))
+    need('updated', () => new AutodateField({ name: 'updated', onCreate: true, onUpdate: true }))
+    if (!col.indexes['idx_pdv_closings_company_date']) {
+      col.addIndex('idx_pdv_closings_company_date', true, 'company, closing_date', '')
+    }
+    app.save(col)
   },
   (app) => {
-    const collection = app.findCollectionByNameOrId('pdv_closings')
-    app.delete(collection)
+    // down: nada a desfazer — o up é um garantidor, não um criador.
   },
 )

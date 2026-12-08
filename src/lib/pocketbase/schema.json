@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T02:40:12.086Z",
+  "generatedAt": "2026-12-08T02:47:36.545Z",
   "collections": [
     {
       "name": "users",
@@ -1978,7 +1978,7 @@
         }
       ],
       "indexes": [
-        "CREATE UNIQUE INDEX idx_pdv_closings_company_date ON pdv_closings (company, closing_date)"
+        "CREATE UNIQUE INDEX `idx_pdv_closings_company_date` ON `pdv_closings` (company, closing_date)"
       ]
     }
   ]
