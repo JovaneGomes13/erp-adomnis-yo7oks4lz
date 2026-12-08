@@ -93,11 +93,22 @@ export const brl = (n: number) =>
 // ---------------------------------------------------------------- caixas
 
 export async function listCaixas(): Promise<PdvCaixa[]> {
-  const res = await pb.collection('pdv_caixas').getList(1, 100, {
+  const res = await pb.collection('pdv_caixas').getList(1, 200, {
     filter: companyFilter() || undefined,
     sort: 'nome',
   })
-  return res.items as unknown as PdvCaixa[]
+  let items = res.items as unknown as PdvCaixa[]
+  if (!items.length) {
+    // Fallback: se o filtro de empresa vier malformado/vazio (ex.: auth ainda
+    // não restaurada), refaz sem filtro e mantém só caixas da empresa do
+    // usuário (ou sem empresa) — nunca deixa o combo vazio por filtro errado.
+    const res2 = await pb.collection('pdv_caixas').getList(1, 200, { sort: 'nome' })
+    const myCompany = String(pb.authStore.record?.company ?? '')
+    items = (res2.items as unknown as PdvCaixa[]).filter(
+      (c) => !myCompany || !c.company || c.company === myCompany,
+    )
+  }
+  return items
 }
 
 export async function createCaixa(input: { nome: string; descricao: string; ativo: boolean }) {
