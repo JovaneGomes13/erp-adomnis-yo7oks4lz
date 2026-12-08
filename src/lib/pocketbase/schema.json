@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T02:47:36.545Z",
+  "generatedAt": "2026-12-08T11:07:56.093Z",
   "collections": [
     {
       "name": "users",
@@ -966,6 +966,13 @@
           "required": false,
           "system": false,
           "collectionRef": "companies"
+        },
+        {
+          "name": "session_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "pdv_sessions"
         }
       ],
       "indexes": []
@@ -1980,6 +1987,228 @@
       "indexes": [
         "CREATE UNIQUE INDEX `idx_pdv_closings_company_date` ON `pdv_closings` (company, closing_date)"
       ]
+    },
+    {
+      "name": "pdv_caixas",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != \"\" && (@request.auth.company = company || company = \"\")",
+        "view": "@request.auth.id != \"\" && (@request.auth.company = company || company = \"\")",
+        "create": "@request.auth.id != \"\"",
+        "update": "@request.auth.id != \"\" && (@request.auth.company = company || company = \"\")",
+        "delete": "@request.auth.id != \"\" && (@request.auth.company = company || company = \"\")"
+      },
+      "fields": [
+        {
+          "name": "nome",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "descricao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "user_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": ["CREATE INDEX `idx_pdv_caixas_company` ON `pdv_caixas` (company)"]
+    },
+    {
+      "name": "pdv_sessions",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != \"\" && (@request.auth.company = company || company = \"\")",
+        "view": "@request.auth.id != \"\" && (@request.auth.company = company || company = \"\")",
+        "create": "@request.auth.id != \"\"",
+        "update": "@request.auth.id != \"\" && (@request.auth.company = company || company = \"\")",
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "caixa",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "pdv_caixas"
+        },
+        {
+          "name": "operador",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["aberta", "fechada"]
+        },
+        {
+          "name": "fundo_troco",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "aberto_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fechado_em",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valores_contados",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "diferenca",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX `idx_pdv_sessions_caixa_aberta` ON `pdv_sessions` (caixa) WHERE status = 'aberta'"
+      ]
+    },
+    {
+      "name": "pdv_session_moves",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != \"\" && (@request.auth.company = company || company = \"\")",
+        "view": "@request.auth.id != \"\" && (@request.auth.company = company || company = \"\")",
+        "create": "@request.auth.id != \"\"",
+        "update": "@request.auth.id != \"\" && (@request.auth.company = company || company = \"\")",
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "session",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "pdv_sessions"
+        },
+        {
+          "name": "tipo",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["sangria", "suprimento"]
+        },
+        {
+          "name": "valor",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "motivo",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "user_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": ["CREATE INDEX `idx_pdv_session_moves_session` ON `pdv_session_moves` (session)"]
     }
   ]
 }

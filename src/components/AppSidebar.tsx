@@ -29,6 +29,7 @@ import {
   FolderTree,
   UserCheck,
   Terminal,
+  Vault,
   Building2,
   Calculator,
   CalendarDays,
@@ -69,6 +70,7 @@ const pdvItem: NavItem = {
   to: '/pdv',
   icon: Terminal,
   children: [
+    { label: 'Caixas', to: '/cadastros/caixas', icon: Vault },
     { label: 'Notas Fiscais (PDV)', to: '/pdv/notas-fiscais', icon: ReceiptText },
     { label: 'Fechamento de Caixa', to: '/pdv/fechamento', icon: Calculator },
     { label: 'Relatório por Pagamento', to: '/pdv/relatorios-pagamento', icon: CalendarDays },

@@ -183,6 +183,83 @@ export async function createClosing(input: ClosingInput): Promise<PdvClosing> {
   return rec as unknown as PdvClosing
 }
 
+/** Sessões de caixa que intersectam o dia local (abertas ou fechadas nele). */
+export type SessionInfo = {
+  id: string
+  status: string
+  caixa_nome: string
+  operador_nome: string
+  fundo_troco: number
+  aberto_em: string
+  fechado_em: string
+  esperado_por_metodo: Totals
+  contado_por_metodo: Totals | null
+  total_contado: number
+}
+
+function filterByLocalDay(field: string, day: string): string {
+  return `${field} >= "${localMidnightFilter(day)}" && ${field} < "${localMidnightFilter(day, 1)}"`
+}
+
+export async function fetchSessionsOfDay(day: string): Promise<SessionInfo[]> {
+  const cond = `(${filterByLocalDay('aberto_em', day)} || (${filterByLocalDay(
+    'fechado_em',
+    day,
+  )} && status = "fechada"))`
+  const filter = [companyFilter(), cond].filter(Boolean).join(' && ')
+  const res = await pb.collection('pdv_sessions').getFullList({
+    filter,
+    sort: 'aberto_em',
+    expand: 'caixa,operador',
+  })
+  const rows = res as unknown as Array<Record<string, unknown> & { id: string }>
+  return rows.map((r) => {
+    const esperadoRaw = safeParse(r.valores_esperados)
+    const contadoRaw = safeParse(r.valores_contados)
+    const e = emptyTotals()
+    const c = contadoRaw ? emptyTotals() : null
+    for (const k of METHOD_KEYS) {
+      e[k] = Number(esperadoRaw?.[k]) || 0
+      if (c) c[k] = Number(contadoRaw?.[k]) || 0
+    }
+    e.total = cent(e.total + METHOD_KEYS.reduce((acc, k) => acc + e[k], 0))
+    if (c) c.total = cent(c.total + METHOD_KEYS.reduce((acc, k) => acc + c[k], 0))
+    return {
+      id: r.id,
+      status: String(r.status ?? ''),
+      caixa_nome: String(r.expand?.caixa?.nome ?? ''),
+      operador_nome: String(r.expand?.operador?.name ?? r.expand?.operador?.email ?? '') || '—',
+      fundo_troco: Number(r.fundo_troco) || 0,
+      aberto_em: String(r.aberto_em ?? ''),
+      fechado_em: String(r.fechado_em ?? ''),
+      esperado_por_metodo: e,
+      contado_por_metodo: c,
+      total_contado: Number(r.total_contado) || 0,
+    }
+  })
+}
+
+function safeParse(v: unknown): Record<string, number> | null {
+  if (!v) return null
+  try {
+    const p = typeof v === 'string' ? JSON.parse(v) : v
+    return p && typeof p === 'object' ? (p as Record<string, number>) : null
+  } catch {
+    return null
+  }
+}
+
+/** Linhas de console por sessão, para o fechamento diário consolidar. */
+export function sessionConsoleRows(
+  sessions: SessionInfo[],
+): Array<{ caixa: string; esperado: number; contado: number; diferenca: number }> {
+  return sessions.map((s) => {
+    const esperado = s.esperado_por_metodo.total
+    const contado = s.contado_por_metodo ? s.contado_por_metodo.total : s.total_contado
+    return { caixa: s.caixa_nome || '—', esperado, contado, diferenca: cent(contado - esperado) }
+  })
+}
+
 /** CSV com separador ";" e decimal "," (abre certo no Excel em pt-BR). */
 export function buildCsv(rows: DailyRow[], consolidated: Totals): string {
   const fmt = (n: number) => n.toFixed(2).replace('.', ',')

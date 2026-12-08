@@ -33,6 +33,7 @@ import Vendedores from './pages/pdv/Vendedores'
 import VendasVendedor from './pages/pdv/VendasVendedor'
 import NotasFiscaisPDV from './pages/pdv/NotasFiscais'
 import FechamentoCaixa from './pages/pdv/FechamentoCaixa'
+import CaixasCadastro from './pages/cadastros/Caixas'
 import CurvaABC from './pages/relatorios/CurvaABC'
 import ImportarXML from './pages/compras/ImportarXML'
 import VendasServicos from './pages/servicos/VendasServicos'
@@ -280,6 +281,14 @@ const App = () => (
                 element={
                   <ErrorBoundary>
                     <Estoque />
+                  </ErrorBoundary>
+                }
+              />
+              <Route
+                path="/cadastros/caixas"
+                element={
+                  <ErrorBoundary>
+                    <CaixasCadastro />
                   </ErrorBoundary>
                 }
               />

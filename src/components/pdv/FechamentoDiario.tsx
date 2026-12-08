@@ -14,10 +14,12 @@ import {
   createClosing,
   emptyTotals,
   fetchPdvSales,
+  fetchSessionsOfDay,
   getClosingForDay,
   listClosings,
   summarizeSales,
   type PdvClosing,
+  type SessionInfo,
   type Totals,
 } from '@/services/pdv-closing'
 
@@ -34,14 +36,20 @@ export function FechamentoDiario() {
   const [notes, setNotes] = useState('')
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [sessions, setSessions] = useState<SessionInfo[]>([])
 
   const load = useCallback(
     async (d: string) => {
       setLoading(true)
       try {
-        const [sales, existing] = await Promise.all([fetchPdvSales(d, d), getClosingForDay(d)])
+        const [sales, existing, sess] = await Promise.all([
+          fetchPdvSales(d, d),
+          getClosingForDay(d),
+          fetchSessionsOfDay(d).catch(() => [] as SessionInfo[]),
+        ])
         setTotals(summarizeSales(sales))
         setClosing(existing)
+        setSessions(sess)
       } catch (e) {
         toast({ variant: 'destructive', title: 'Erro ao carregar o dia', description: errMsg(e) })
       } finally {
@@ -146,6 +154,93 @@ export function FechamentoDiario() {
           </CardContent>
         </Card>
       </section>
+
+      {sessions.length > 0 && (
+        <section aria-labelledby="sessoes-do-dia" className="space-y-3">
+          <h2 id="sessoes-do-dia" className="text-lg font-semibold text-[#024756]">
+            Sessões de caixa do dia
+          </h2>
+          <div className="overflow-x-auto rounded-md border border-[#e6e6e6]">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/30 text-left">
+                <tr>
+                  <th scope="col" className="p-2">
+                    Caixa
+                  </th>
+                  <th scope="col" className="p-2">
+                    Operador
+                  </th>
+                  <th scope="col" className="p-2">
+                    Status
+                  </th>
+                  <th scope="col" className="p-2 text-right">
+                    Fundo de troco
+                  </th>
+                  {METHOD_KEYS.map((k) => (
+                    <th key={k} scope="col" className="p-2 text-right">
+                      {METHOD_LABELS[k]}
+                    </th>
+                  ))}
+                  <th scope="col" className="p-2 text-right">
+                    Esperado
+                  </th>
+                  <th scope="col" className="p-2 text-right">
+                    Contado
+                  </th>
+                  <th scope="col" className="p-2 text-right">
+                    Diferença
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {sessions.map((s) => {
+                  const contado = s.contado_por_metodo
+                    ? s.contado_por_metodo.total
+                    : s.total_contado
+                  const esperado = s.esperado_por_metodo.total
+                  const dif = Math.round((contado - esperado) * 100) / 100
+                  return (
+                    <tr key={s.id} className="border-t border-[#e6e6e6]">
+                      <td className="p-2 font-medium text-[#024756]">{s.caixa_nome || '—'}</td>
+                      <td className="p-2">{s.operador_nome}</td>
+                      <td className="p-2">
+                        {s.status === 'aberta' ? (
+                          <span className="text-[#C4510A] font-medium">Aberta</span>
+                        ) : (
+                          <span className="text-muted-foreground">Fechada</span>
+                        )}
+                      </td>
+                      <td className="p-2 text-right">{brl(s.fundo_troco)}</td>
+                      {METHOD_KEYS.map((k) => (
+                        <td key={k} className="p-2 text-right text-muted-foreground">
+                          {brl(s.esperado_por_metodo[k])}
+                        </td>
+                      ))}
+                      <td className="p-2 text-right font-semibold">{brl(esperado)}</td>
+                      <td className="p-2 text-right">{contado > 0 ? brl(contado) : '—'}</td>
+                      <td
+                        className={`p-2 text-right font-semibold ${
+                          dif === 0
+                            ? 'text-emerald-700'
+                            : dif > 0
+                              ? 'text-emerald-700'
+                              : 'text-red-600'
+                        }`}
+                      >
+                        {s.status === 'fechada' ? brl(dif) : '—'}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Valores por forma de pagamento referem-se ao esperado da sessão (fundo + vendas +
+            suprimentos − sangrias). A diferença é calculada no fechamento da sessão.
+          </p>
+        </section>
+      )}
 
       {closing ? (
         <Alert className="border-[#024756]">

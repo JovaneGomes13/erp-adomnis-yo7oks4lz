@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useLocation } from 'react-router-dom'
 import {
   ShoppingCart,
@@ -33,6 +33,27 @@ import { getBankAccounts } from '@/services/financial'
 import { withCompany, strictCompanyFilter } from '@/lib/company'
 import { useRealtime } from '@/hooks/use-realtime'
 import { useAuth } from '@/hooks/use-auth'
+import {
+  listCaixas,
+  listOpenSessions,
+  createSession,
+  listMovesOf,
+  closeSession,
+  expectedOfSession,
+  brl,
+  emptyMethodTotals,
+  type PdvCaixa,
+  type PdvSession,
+  type PdvSessionMove,
+  type MethodTotals,
+  type SessionEsperado,
+  type SaleLike,
+} from '@/services/pdv-sessions'
+import { AberturaCaixaModal } from '@/components/pdv/AberturaCaixaModal'
+import { MovimentoCaixaModal } from '@/components/pdv/MovimentoCaixaModal'
+import { FechamentoSessaoModal } from '@/components/pdv/FechamentoSessaoModal'
+import { Badge } from '@/components/ui/badge'
+import { Vault, BanknoteArrowDown, BanknoteArrowUp, XCircle } from 'lucide-react'
 import {
   Select,
   SelectContent,
@@ -88,6 +109,17 @@ export default function PDV() {
   const [cashDescription, setCashDescription] = useState('')
   const [cashSaving, setCashSaving] = useState(false)
 
+  // Sessão de caixa (pdv_sessions): enquanto não houver sessão aberta, o
+  // terminal exige a ABERTURA DE CAIXA (caixa + fundo de troco) antes de vender.
+  const [caixas, setCaixas] = useState<PdvCaixa[]>([])
+  const [session, setSession] = useState<PdvSession | null>(null)
+  const [sessionLoaded, setSessionLoaded] = useState(false)
+  const [showAbertura, setShowAbertura] = useState(false)
+  const [movModal, setMovModal] = useState<null | 'sangria' | 'suprimento'>(null)
+  const [showFechSessao, setShowFechSessao] = useState(false)
+  const [esperado, setEsperado] = useState<SessionEsperado | null>(null)
+  const [movesList, setMovesList] = useState<PdvSessionMove[]>([])
+
   const loadProducts = async () => {
     try {
       const data = await pb.collection('products').getFullList({
@@ -131,6 +163,71 @@ export default function PDV() {
     loadBankAccounts()
     loadSalesCategory()
   }, [])
+
+  // ---- Sessão de caixa: carrega caixas + sessão aberta deste terminal.
+  const loadSession = useCallback(async () => {
+    try {
+      const [cx, opens] = await Promise.all([listCaixas(), listOpenSessions()])
+      setCaixas(cx)
+      setSession(opens[0] ?? null)
+    } catch (e) {
+      console.error(e)
+    } finally {
+      setSessionLoaded(true)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadSession()
+  }, [loadSession])
+
+  // Mantém o chip/estado vivo se outro terminal abrir ou fechar uma sessão.
+  useRealtime('pdv_sessions', () => {
+    void loadSession()
+  })
+
+  const refreshMoves = useCallback(async (sessionId: string) => {
+    try {
+      setMovesList(await listMovesOf(sessionId))
+    } catch (e) {
+      console.error(e)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (session?.id) void refreshMoves(session.id)
+  }, [session?.id, refreshMoves])
+
+  const abrirFechamentoSessao = async () => {
+    if (!session) return
+    try {
+      const sales = await pb.collection('sales').getFullList({
+        filter: `session_id = "${session.id}"`,
+      })
+      setEsperado(await expectedOfSession(session, sales as unknown as SaleLike[]))
+      setShowFechSessao(true)
+    } catch (e) {
+      toast({
+        title: 'Erro ao calcular o esperado',
+        description: e instanceof Error ? e.message : 'Tente novamente.',
+        variant: 'destructive',
+      })
+    }
+  }
+
+  const caixaNome = session?.expand?.caixa?.nome || 'Caixa'
+  const operadorNome =
+    session?.expand?.operador?.name ||
+    session?.expand?.operador?.email ||
+    user?.name ||
+    user?.email ||
+    'operador'
+  const abertoAs = session?.aberto_em
+    ? new Date(String(session.aberto_em).replace(' ', 'T')).toLocaleTimeString('pt-BR', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : ''
 
   // Clonar venda (vinda de /servicos/vendas): pré-carrega o carrinho com os
   // itens da venda original assim que os produtos do banco estiverem disponíveis.
@@ -285,6 +382,18 @@ export default function PDV() {
   const handleFinalize = async () => {
     if (isProcessing) return
 
+    // Exige sessão de caixa aberta: sem abertura (caixa + fundo de troco),
+    // o terminal não vende.
+    if (!session) {
+      toast({
+        title: 'Abra o caixa antes de vender',
+        description: 'Informe o caixa e o fundo de troco para abrir a sessão.',
+        variant: 'destructive',
+      })
+      setShowAbertura(true)
+      return
+    }
+
     // 1. Validações da transação
     if (!cart || cart.length === 0) {
       toast({
@@ -339,6 +448,8 @@ export default function PDV() {
           payment_method: paymentMethod,
           status: 'Concluída',
           seller_id: undefined,
+          // Vínculo da venda com a sessão de caixa aberta (nullable).
+          session_id: session.id,
         }),
       )
 
@@ -437,6 +548,54 @@ export default function PDV() {
             Terminal otimizado para operações rápidas.
           </p>
         </div>
+        {/* Chip da sessão aberta + ações de sangria/suprimento/fechamento. */}
+        {session && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#024756]/30 bg-[#024756]/5 px-3 py-2">
+            <Badge className="bg-[#024756] text-white gap-1">
+              <Vault className="h-3.5 w-3.5" /> {caixaNome}
+            </Badge>
+            <span className="text-sm text-[#024756]">
+              aberto por <strong>{operadorNome}</strong> às {abertoAs}
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-[#024756] text-[#024756] hover:bg-[#024756]/10"
+                onClick={() => {
+                  setMovModal('suprimento')
+                }}
+              >
+                <BanknoteArrowUp className="mr-1 h-4 w-4" /> Suprimento
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-[#C4510A] text-[#C4510A] hover:bg-[#C4510A]/10"
+                onClick={() => {
+                  setMovModal('sangria')
+                }}
+              >
+                <BanknoteArrowDown className="mr-1 h-4 w-4" /> Sangria
+              </Button>
+              <Button
+                size="sm"
+                className="bg-[#C4510A] hover:bg-[#D96B27] text-white"
+                onClick={abrirFechamentoSessao}
+              >
+                Fechar caixa
+              </Button>
+            </div>
+          </div>
+        )}
+        {!session && sessionLoaded && (
+          <Button
+            className="bg-[#C4510A] hover:bg-[#D96B27] text-white"
+            onClick={() => setShowAbertura(true)}
+          >
+            <Vault className="mr-2 h-4 w-4" /> Abrir caixa
+          </Button>
+        )}
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
             variant="outline"
@@ -534,7 +693,7 @@ export default function PDV() {
                 <ShoppingCart className="w-5 h-5" /> Cupom de Venda
               </div>
               <span className="text-sm font-normal bg-white/20 px-2 py-1 rounded">
-                Caixa Aberto
+                {session ? 'Sessão aberta' : 'Caixa fechado'}
               </span>
             </CardTitle>
           </CardHeader>
@@ -607,7 +766,8 @@ export default function PDV() {
               </div>
               <Button
                 className="w-full h-14 text-lg bg-[#024756] hover:bg-[#024756]/90 shadow-md font-semibold"
-                disabled={cart.length === 0 || total <= 0}
+                disabled={cart.length === 0 || total <= 0 || !session}
+                title={session ? undefined : 'Abra o caixa para vender'}
                 onClick={() => {
                   setPaymentMethod('Dinheiro')
                   setShowPayment(true)
@@ -843,6 +1003,51 @@ export default function PDV() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Abertura de caixa: escolher caixa + fundo de troco (cria a sessão). */}
+      <AberturaCaixaModal
+        open={showAbertura}
+        onOpenChange={(o) => {
+          setShowAbertura(o)
+          if (!o) void loadSession()
+        }}
+        caixas={caixas.filter((c) => c.ativo !== false)}
+        onOpened={() => {
+          toast({ title: 'Caixa aberto', description: 'Sessão iniciada — boas vendas!' })
+          void loadSession()
+        }}
+      />
+
+      {/* Sangria / suprimento da sessão (pdv_session_moves). */}
+      <MovimentoCaixaModal
+        open={!!movModal}
+        onOpenChange={(o) => {
+          if (!o) setMovModal(null)
+        }}
+        session={session}
+        tipo={movModal ?? 'sangria'}
+        onDone={() => {
+          toast({
+            title: movModal === 'sangria' ? 'Sangria registrada' : 'Suprimento registrado',
+            description: session ? `Movimento na sessão de ${caixaNome}.` : undefined,
+          })
+          if (session?.id) void refreshMoves(session.id)
+        }}
+      />
+
+      {/* Fechamento da sessão: esperado vs contado, diferença destacada. */}
+      <FechamentoSessaoModal
+        open={showFechSessao}
+        onOpenChange={setShowFechSessao}
+        session={session}
+        esperado={esperado}
+        onClosed={() => {
+          setEsperado(null)
+          setMovesList([])
+          toast({ title: 'Sessão encerrada', description: `${caixaNome} fechado.` })
+          void loadSession()
+        }}
+      />
     </div>
   )
 }

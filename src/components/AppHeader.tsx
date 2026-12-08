@@ -27,6 +27,7 @@ const routeGroups: { prefix: string; group: string; names: Record<string, string
     group: 'Frente de Caixa',
     names: {
       '/pdv': 'Terminal PDV',
+      '/cadastros/caixas': 'Caixas',
       '/pdv/movimentacao': 'Movimentação de Caixa',
       '/pdv/vendas-vendedor': 'Vendas por Vendedor',
       '/pdv/vendedores': 'Vendedores',
