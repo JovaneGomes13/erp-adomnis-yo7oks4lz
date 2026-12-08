@@ -63,7 +63,7 @@ const dashboardItem: NavItem = { label: 'Dashboard', to: '/', icon: LayoutDashbo
 // PDV fora dos grupos: uso diário + vitrine do sistema para prospects —
 // com os SUBGRUPOS originais de volta (notas, caixa, vendedores, vendas).
 const pdvItem: NavItem = {
-  label: 'PDV',
+  label: 'Frente de Loja',
   to: '/pdv',
   icon: Terminal,
   children: [
@@ -90,7 +90,6 @@ const operacaoItems: NavItem[] = [
     to: '/pdv',
     icon: Store,
     children: [
-      { label: 'PDV (Frente de Caixa)', to: '/pdv', icon: Terminal },
       { label: 'Estoque', to: '/estoque', icon: Package },
       { label: 'Importar XML (Compras)', to: '/compras/importar-xml', icon: FileText },
       { label: 'Curva ABC', to: '/relatorios/curva-abc', icon: BarChart3 },
