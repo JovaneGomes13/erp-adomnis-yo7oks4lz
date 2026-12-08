@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-08T21:53:56.776Z",
+  "generatedAt": "2026-12-08T22:12:17.213Z",
   "collections": [
     {
       "name": "users",
@@ -2136,6 +2136,18 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "valores_esperados",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_contado",
+          "type": "number",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [

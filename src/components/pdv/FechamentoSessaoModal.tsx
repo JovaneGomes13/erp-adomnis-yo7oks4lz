@@ -19,7 +19,6 @@ import {
   cent,
   closeSession,
   emptyMethodTotals,
-  parseContados,
   type MethodTotals,
   type PdvSession,
 } from '@/services/pdv-sessions'
@@ -75,7 +74,7 @@ export function FechamentoSessaoModal({
       await closeSession({
         sessionId: session.id,
         contados,
-        esperadoTotal,
+        esperado: esperado ?? emptyMethodTotals(),
         observacoes: obs,
       })
       onClosed()

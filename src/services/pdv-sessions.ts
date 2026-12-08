@@ -191,17 +191,22 @@ export async function createSession(input: {
 export async function closeSession(input: {
   sessionId: string
   contados: MethodTotals
-  esperadoTotal: number
+  esperado: MethodTotals
   observacoes: string
 }) {
-  const diferenca = cent(
-    Object.values(input.contados).reduce((a, b) => a + (Number(b) || 0), 0) - input.esperadoTotal,
+  const totalContado = cent(
+    METHOD_KEYS.reduce((acc, k) => acc + (Number(input.contados[k]) || 0), 0),
+  )
+  const esperadoTotal = cent(
+    METHOD_KEYS.reduce((acc, k) => acc + (Number(input.esperado[k]) || 0), 0),
   )
   return pb.collection('pdv_sessions').update(input.sessionId, {
     status: 'fechada',
     fechado_em: new Date().toISOString().replace('T', ' ').slice(0, 19) + 'Z',
+    valores_esperados: JSON.stringify(input.esperado),
     valores_contados: JSON.stringify(input.contados),
-    diferenca,
+    total_contado: totalContado,
+    diferenca: cent(totalContado - esperadoTotal),
     observacoes: input.observacoes.trim(),
   })
 }

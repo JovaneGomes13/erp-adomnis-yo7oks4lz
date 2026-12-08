@@ -164,22 +164,37 @@ export default function PDV() {
     loadSalesCategory()
   }, [])
 
-  // ---- Sessão de caixa: carrega caixas + sessão aberta deste terminal.
+  // ---- Sessão de caixa: caixas e sessão aberta carregam em promessas
+  // SEPARADAS (com catch próprio) — se uma falhar, a outra ainda alimenta a
+  // tela e o combo "Abertura de caixa" nunca nasce vazio por engano.
+  const loadCaixas = useCallback(async () => {
+    try {
+      setCaixas(await listCaixas())
+    } catch (e) {
+      console.error('Erro ao carregar caixas (pdv_caixas):', e)
+      toast({
+        title: 'Erro ao carregar os caixas',
+        description: e instanceof Error ? e.message : 'Tente novamente.',
+        variant: 'destructive',
+      })
+    }
+  }, [])
+
   const loadSession = useCallback(async () => {
     try {
-      const [cx, opens] = await Promise.all([listCaixas(), listOpenSessions()])
-      setCaixas(cx)
-      setSession(opens[0] ?? null)
+      setSession((await listOpenSessions())[0] ?? null)
     } catch (e) {
-      console.error(e)
+      console.error('Erro ao carregar sessão aberta (pdv_sessions):', e)
+      setSession(null)
     } finally {
       setSessionLoaded(true)
     }
   }, [])
 
   useEffect(() => {
+    void loadCaixas()
     void loadSession()
-  }, [loadSession])
+  }, [loadCaixas, loadSession])
 
   // Mantém o chip/estado vivo se outro terminal abrir ou fechar uma sessão.
   useRealtime('pdv_sessions', () => {
@@ -553,6 +568,9 @@ export default function PDV() {
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#024756]/30 bg-[#024756]/5 px-3 py-2">
             <Badge className="bg-[#024756] text-white gap-1">
               <Vault className="h-3.5 w-3.5" /> {caixaNome}
+            </Badge>
+            <Badge variant="outline" className="border-[#024756]/40 text-[#024756] gap-1">
+              Fundo: {brl(Number(session.fundo_troco) || 0)}
             </Badge>
             <span className="text-sm text-[#024756]">
               aberto por <strong>{operadorNome}</strong> às {abertoAs}
@@ -1009,12 +1027,17 @@ export default function PDV() {
         open={showAbertura}
         onOpenChange={(o) => {
           setShowAbertura(o)
-          if (!o) void loadSession()
+          // Ao abrir: recarrega a lista de caixas (combo sempre fresco).
+          // Ao fechar sem abrir: recarrega a sessão ativa.
+          if (o) void loadCaixas()
+          else void loadSession()
         }}
         caixas={caixas.filter((c) => c.ativo !== false)}
         onOpened={() => {
           toast({ title: 'Caixa aberto', description: 'Sessão iniciada — boas vendas!' })
+          // Recarrega sessão (chip do topo) e caixas (para o próximo uso).
           void loadSession()
+          void loadCaixas()
         }}
       />
 
@@ -1040,7 +1063,7 @@ export default function PDV() {
         open={showFechSessao}
         onOpenChange={setShowFechSessao}
         session={session}
-        esperado={esperado}
+        esperado={esperado ? esperado.esperado : null}
         onClosed={() => {
           setEsperado(null)
           setMovesList([])

@@ -37,23 +37,28 @@ export function FechamentoDiario() {
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [sessions, setSessions] = useState<SessionInfo[]>([])
+  const [sessionsError, setSessionsError] = useState<string | null>(null)
 
   const load = useCallback(
     async (d: string) => {
       setLoading(true)
       try {
-        const [sales, existing, sess] = await Promise.all([
-          fetchPdvSales(d, d),
-          getClosingForDay(d),
-          fetchSessionsOfDay(d).catch(() => [] as SessionInfo[]),
-        ])
+        // Sessões carregam em promessa SEPARADA: falha lá não derruba o resumo
+        // de vendas nem o fechamento — e o erro fica VISÍVEL (não engolido).
+        const [sales, existing] = await Promise.all([fetchPdvSales(d, d), getClosingForDay(d)])
         setTotals(summarizeSales(sales))
         setClosing(existing)
-        setSessions(sess)
       } catch (e) {
         toast({ variant: 'destructive', title: 'Erro ao carregar o dia', description: errMsg(e) })
       } finally {
         setLoading(false)
+      }
+      try {
+        setSessions(await fetchSessionsOfDay(d))
+        setSessionsError(null)
+      } catch (e) {
+        setSessions([])
+        setSessionsError(errMsg(e))
       }
     },
     [toast],
@@ -154,6 +159,16 @@ export function FechamentoDiario() {
           </CardContent>
         </Card>
       </section>
+
+      {sessionsError && (
+        <Alert className="border-red-300 bg-red-50 print:hidden">
+          <AlertTitle className="text-red-700">Erro ao carregar as sessões de caixa</AlertTitle>
+          <AlertDescription className="text-red-700">
+            {sessionsError} — a tabela de sessões do dia não pôde ser carregada. Verifique os campos
+            valores_esperados/valores_contados/total_contado em pdv_sessions.
+          </AlertDescription>
+        </Alert>
+      )}
 
       {sessions.length > 0 && (
         <section aria-labelledby="sessoes-do-dia" className="space-y-3">

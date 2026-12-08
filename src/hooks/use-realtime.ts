@@ -12,6 +12,10 @@ import pb from '@/lib/pocketbase/client'
  * Generic over the record type: pass your collection's interface as
  * `useRealtime<MyRecord>(...)` to get a typed subscription payload
  * instead of `unknown`.
+ *
+ * O retorno do useEffect é SEMPRE uma função de limpeza síncrona (nunca a
+ * Promise do subscribe — isso derruba o componente com "destroy is not a
+ * function" quando o React tenta chamar destroy() no cleanup).
  */
 export function useRealtime<TRecord extends RecordModel = RecordModel>(
   collectionName: string,
@@ -24,22 +28,28 @@ export function useRealtime<TRecord extends RecordModel = RecordModel>(
   useEffect(() => {
     if (!enabled) return
 
-    let unsubscribeFn: (() => Promise<void>) | undefined
     let cancelled = false
+    let unsubscribeFn: (() => Promise<void>) | undefined
 
-    pb.collection<TRecord>(collectionName)
-      .subscribe('*', (e) => {
-        callbackRef.current(e)
-      })
-      .then((fn) => {
-        if (cancelled) {
-          fn().catch(() => {})
-        } else {
-          unsubscribeFn = fn
-        }
-      })
-      .catch(() => {})
+    try {
+      pb.collection<TRecord>(collectionName)
+        .subscribe('*', (e) => {
+          if (!cancelled) callbackRef.current(e)
+        })
+        .then((fn) => {
+          if (cancelled) {
+            fn().catch(() => {})
+          } else {
+            unsubscribeFn = fn
+          }
+        })
+        .catch((err) => console.error('useRealtime subscribe falhou', collectionName, err))
+    } catch (err) {
+      // Nunca deixar o erro de subscrição derrubar a página.
+      console.error('useRealtime subscribe (sync) falhou', collectionName, err)
+    }
 
+    // Cleanup síncrono, seguro para o React chamar como destroy().
     return () => {
       cancelled = true
       if (unsubscribeFn) {

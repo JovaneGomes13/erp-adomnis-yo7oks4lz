@@ -58,13 +58,28 @@ export function CaixasCadastro() {
 
   useEffect(() => {
     void load()
-    // realtime: mantém a lista viva se outro terminal editar um caixa
-    return pb
-      .collection('pdv_caixas')
-      .subscribe('*', () => void load(), {
-        filter: getUserCompanyId() ? `company = "${getUserCompanyId()}"` : '',
-      })
-      .catch(() => {})
+    // realtime: mantém a lista viva se outro terminal editar um caixa.
+    // O cleanup DEVE ser uma função síncrona — devolver a Promise do subscribe
+    // derruba a página com "destroy is not a function".
+    const companyName = 'pdv_caixas'
+    const filter = getUserCompanyId() ? `company = "${getUserCompanyId()}"` : ''
+    let cancelled = false
+    let unsubscribeFn: (() => Promise<void>) | undefined
+    try {
+      pb.collection(companyName)
+        .subscribe('*', () => void load(), { filter })
+        .then((fn) => {
+          if (cancelled) fn().catch(() => {})
+          else unsubscribeFn = fn
+        })
+        .catch((err) => console.error('subscribe pdv_caixas falhou', err))
+    } catch (err) {
+      console.error('subscribe pdv_caixas (sync) falhou', err)
+    }
+    return () => {
+      cancelled = true
+      if (unsubscribeFn) unsubscribeFn().catch(() => {})
+    }
   }, [load])
 
   const openNew = () => {
