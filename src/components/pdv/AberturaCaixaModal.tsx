@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -18,7 +18,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { createSession, brl, type PdvCaixa } from '@/services/pdv-sessions'
+import {
+  createSession,
+  brl,
+  listOpenSessions,
+  type PdvCaixa,
+  type PdvSession,
+} from '@/services/pdv-sessions'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
 
 /**
  * Abertura de caixa: operador escolhe o caixa (terminal) e informa o fundo
@@ -39,11 +46,27 @@ export function AberturaCaixaModal({
   const [fundo, setFundo] = useState('0')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Sessões abertas da empresa: permite avisar "sessão já aberta" ANTES de
+  // esbarrar no 400 do índice único (caixa) WHERE status='aberta'.
+  const [openSessions, setOpenSessions] = useState<PdvSession[]>([])
+
+  useEffect(() => {
+    if (!open) return
+    setError(null)
+    setOpenSessions([])
+    listOpenSessions()
+      .then(setOpenSessions)
+      .catch(() => setOpenSessions([]))
+  }, [open])
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (!caixaId) {
       setError('Escolha o caixa (terminal).')
+      return
+    }
+    if (openSessions.some((s) => s.caixa === caixaId)) {
+      setError('Este caixa já possui uma sessão aberta. Feche a sessão antes de abrir novamente.')
       return
     }
     const fundoNum = Number(fundo.replace(',', '.'))
@@ -58,11 +81,15 @@ export function AberturaCaixaModal({
       onOpened()
       onOpenChange(false)
     } catch (err) {
-      setError(String((err as Error).message ?? err))
+      // Mensagem real do PocketBase (err.response) já traduzida pelo serviço;
+      // inclui o caso de sessão já aberta para o caixa (índice único).
+      setError(getErrorMessage(err))
     } finally {
       setSaving(false)
     }
   }
+
+  const sessaoAbertaDoCaixa = openSessions.find((s) => s.caixa === caixaId)
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -103,6 +130,11 @@ export function AberturaCaixaModal({
             />
           </div>
           {error && <p className="text-sm text-red-600">{error}</p>}
+          {sessaoAbertaDoCaixa && (
+            <p className="text-sm text-red-600">
+              Este caixa já possui uma sessão aberta. Feche a sessão antes de abrir novamente.
+            </p>
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancelar

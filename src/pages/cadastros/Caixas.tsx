@@ -3,6 +3,7 @@ import { pb } from '@/lib/pocketbase/client'
 import { getUserCompanyId } from '@/lib/company'
 import { useToast } from '@/hooks/use-toast'
 import { listCaixas, createCaixa, updateCaixa, type PdvCaixa } from '@/services/pdv-sessions'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -48,7 +49,7 @@ export function CaixasCadastro() {
       console.error(e)
       toast({
         title: 'Erro ao carregar caixas',
-        description: String((e as Error).message ?? e),
+        description: getErrorMessage(e),
         variant: 'destructive',
       })
     } finally {
@@ -110,7 +111,8 @@ export function CaixasCadastro() {
       setDialogOpen(false)
       await load()
     } catch (e) {
-      setError(String((e as Error).message ?? e))
+      // Mensagem real do PocketBase (err.response) em vez de "Failed to...".
+      setError(getErrorMessage(e))
     } finally {
       setSaving(false)
     }
@@ -123,7 +125,7 @@ export function CaixasCadastro() {
     } catch (e) {
       toast({
         title: 'Erro ao atualizar caixa',
-        description: String((e as Error).message ?? e),
+        description: getErrorMessage(e),
         variant: 'destructive',
       })
     }

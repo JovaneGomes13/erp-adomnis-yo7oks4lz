@@ -22,6 +22,7 @@ import {
   type MethodTotals,
   type PdvSession,
 } from '@/services/pdv-sessions'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
 
 /**
  * Fechamento da sessão: esperado (fundo + vendas + suprimentos − sangrias,
@@ -80,7 +81,8 @@ export function FechamentoSessaoModal({
       onClosed()
       onOpenChange(false)
     } catch (err) {
-      setError(String((err as Error).message ?? err))
+      // Mensagem real do PocketBase (err.response) em vez de "Failed to...".
+      setError(getErrorMessage(err))
     } finally {
       setSaving(false)
     }

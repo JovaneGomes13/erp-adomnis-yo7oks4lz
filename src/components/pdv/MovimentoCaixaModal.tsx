@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { createMove, brl, type PdvSession } from '@/services/pdv-sessions'
+import { getErrorMessage } from '@/lib/pocketbase/errors'
 
 /**
  * Sangria (retirada de dinheiro) e suprimento (reforço de troco) da sessão
@@ -58,7 +59,7 @@ export function MovimentoCaixaModal({
       onDone()
       onOpenChange(false)
     } catch (err) {
-      setError(String((err as Error).message ?? err))
+      setError(getErrorMessage(err))
     } finally {
       setSaving(false)
     }

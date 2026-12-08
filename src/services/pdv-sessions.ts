@@ -1,5 +1,6 @@
 import pb from '@/lib/pocketbase/client'
 import { companyFilter, withCompany } from '@/lib/company'
+import { getErrorMessage, extractFieldErrors } from '@/lib/pocketbase/errors'
 
 /**
  * Modelo de caixas e sessões do PDV (padrão de varejo).
@@ -70,6 +71,39 @@ export function emptyMethodTotals(): MethodTotals {
 
 export const cent = (n: number) => Math.round(n * 100) / 100
 
+/**
+ * Data/hora AGORA no formato completo do PocketBase
+ * ("yyyy-MM-dd HH:mm:ss.SSSZ" — com milissegundos). Datas sem ".SSS" podem
+ * ser recusadas na gravação do campo date (400).
+ */
+export const pbNow = () => new Date().toISOString().replace('T', ' ')
+
+/**
+ * Mensagem amigável em português para erros do PocketBase em pdv_*.
+ * Extrai err.response (corpo JSON: message + data campo a campo) em vez de
+ * mostrar a string crua "Failed to create record". Trata também o caso do
+ * índice único (caixa) WHERE status='aberta' — sessão já aberta para o caixa.
+ */
+export function friendlySessionError(err: unknown): string {
+  const raw = getErrorMessage(err)
+  const lower = raw.toLowerCase()
+  if (lower.includes('sessão já aberta')) return raw
+  const fieldMsgs = Object.values(extractFieldErrors(err)).join(' ')
+  if (lower.includes('unique') || lower.includes('índice único')) {
+    return 'Este caixa já possui uma sessão aberta. Feche a sessão antes de abrir novamente.'
+  }
+  const jaAberta =
+    fieldMsgs.toLowerCase().includes('caixa') &&
+    (lower.includes('já possui') || lower.includes('sessão aberta'))
+  if (jaAberta) {
+    return 'Este caixa já possui uma sessão aberta. Feche a sessão antes de abrir novamente.'
+  }
+  if (!fieldMsgs && /failed to (create|update) record/i.test(raw)) {
+    return 'Não foi possível gravar o registro. Verifique os dados e tente novamente.'
+  }
+  return fieldMsgs || raw
+}
+
 /** Normaliza o JSON de valores contados (aceita string vinda do PocketBase). */
 export function parseContados(raw: unknown): MethodTotals {
   const out = emptyMethodTotals()
@@ -112,14 +146,18 @@ export async function listCaixas(): Promise<PdvCaixa[]> {
 }
 
 export async function createCaixa(input: { nome: string; descricao: string; ativo: boolean }) {
-  return pb.collection('pdv_caixas').create(
-    withCompany({
-      user_id: pb.authStore.record?.id,
-      nome: input.nome.trim(),
-      descricao: input.descricao.trim(),
-      ativo: input.ativo,
-    }),
-  )
+  try {
+    return await pb.collection('pdv_caixas').create(
+      withCompany({
+        user_id: pb.authStore.record?.id,
+        nome: input.nome.trim(),
+        descricao: input.descricao.trim(),
+        ativo: input.ativo,
+      }),
+    )
+  } catch (err) {
+    throw new Error(friendlySessionError(err))
+  }
 }
 
 export async function updateCaixa(
@@ -175,17 +213,31 @@ export async function createSession(input: {
   fundo: number
   operadorId?: string
 }) {
-  const rec = await pb.collection('pdv_sessions').create(
-    withCompany({
-      user_id: pb.authStore.record?.id,
-      caixa: input.caixaId,
-      operador: input.operadorId || pb.authStore.record?.id,
-      status: 'aberta',
-      fundo_troco: Number(input.fundo) || 0,
-      aberto_em: new Date().toISOString().replace('T', ' ').slice(0, 19) + 'Z',
-    }),
-  )
-  return rec as unknown as PdvSession
+  // Pré-checagem do índice único (caixa) WHERE status='aberta': o PocketBase
+  // responde "Failed to create record." SEM detalhe de campo na violação de
+  // índice único, então detectamos aqui com mensagem amigável garantida.
+  const jaAberta = await openSessionOf(input.caixaId)
+  if (jaAberta) {
+    throw new Error(
+      'Este caixa já possui uma sessão aberta. Feche a sessão antes de abrir novamente.',
+    )
+  }
+  try {
+    const rec = await pb.collection('pdv_sessions').create(
+      withCompany({
+        // pdv_sessions NÃO tem campo user_id (diferente de pdv_caixas e
+        // pdv_session_moves) — enviá-lo recusa o create com 400.
+        caixa: input.caixaId,
+        operador: input.operadorId || pb.authStore.record?.id,
+        status: 'aberta',
+        fundo_troco: Number(input.fundo) || 0,
+        aberto_em: pbNow(),
+      }),
+    )
+    return rec as unknown as PdvSession
+  } catch (err) {
+    throw new Error(friendlySessionError(err))
+  }
 }
 
 export async function closeSession(input: {
@@ -200,15 +252,19 @@ export async function closeSession(input: {
   const esperadoTotal = cent(
     METHOD_KEYS.reduce((acc, k) => acc + (Number(input.esperado[k]) || 0), 0),
   )
-  return pb.collection('pdv_sessions').update(input.sessionId, {
-    status: 'fechada',
-    fechado_em: new Date().toISOString().replace('T', ' ').slice(0, 19) + 'Z',
-    valores_esperados: JSON.stringify(input.esperado),
-    valores_contados: JSON.stringify(input.contados),
-    total_contado: totalContado,
-    diferenca: cent(totalContado - esperadoTotal),
-    observacoes: input.observacoes.trim(),
-  })
+  try {
+    return await pb.collection('pdv_sessions').update(input.sessionId, {
+      status: 'fechada',
+      fechado_em: pbNow(),
+      valores_esperados: JSON.stringify(input.esperado),
+      valores_contados: JSON.stringify(input.contados),
+      total_contado: totalContado,
+      diferenca: cent(totalContado - esperadoTotal),
+      observacoes: input.observacoes.trim(),
+    })
+  } catch (err) {
+    throw new Error(friendlySessionError(err))
+  }
 }
 
 // ------------------------------------------------- sangria / suprimento
@@ -227,15 +283,19 @@ export async function createMove(input: {
   valor: number
   motivo: string
 }) {
-  return pb.collection('pdv_session_moves').create(
-    withCompany({
-      user_id: pb.authStore.record?.id,
-      session: input.sessionId,
-      tipo: input.tipo,
-      valor: Number(input.valor) || 0,
-      motivo: input.motivo.trim(),
-    }),
-  )
+  try {
+    return await pb.collection('pdv_session_moves').create(
+      withCompany({
+        user_id: pb.authStore.record?.id,
+        session: input.sessionId,
+        tipo: input.tipo,
+        valor: Number(input.valor) || 0,
+        motivo: input.motivo.trim(),
+      }),
+    )
+  } catch (err) {
+    throw new Error(friendlySessionError(err))
+  }
 }
 
 // ------------------------------------------------- esperado da sessão
