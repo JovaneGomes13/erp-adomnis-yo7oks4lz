@@ -2,6 +2,8 @@ import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import {
   ChartConfig,
   ChartContainer,
+  ChartLegend,
+  ChartLegendContent,
   ChartTooltip,
   ChartTooltipContent,
 } from '@/components/ui/chart'
@@ -10,10 +12,15 @@ import { TrendingUp } from 'lucide-react'
 import type { SalesPoint } from '@/services/dashboard-charts'
 
 const chartConfig = {
-  // Identidade Adomnis: KPI/destaque do dashboard em laranja #D96B27.
+  // Identidade Adomnis: laranja #D96B27 (venda no sistema) e verde-petróleo
+  // #024756 (NFS-e importada). Nenhum azul.
   sales: {
-    label: 'Vendas',
+    label: 'Vendas no sistema',
     color: '#D96B27',
+  },
+  imported: {
+    label: 'NFS-e importadas',
+    color: '#024756',
   },
 } satisfies ChartConfig
 
@@ -27,6 +34,10 @@ export function SalesChart({ data: chartData }: Props) {
           <TrendingUp className="w-5 h-5 text-[#024756]" />
           Gráfico de Vendas
         </CardTitle>
+        <p className="text-xs text-muted-foreground mt-1">
+          Faturamento por mês — inclui vendas registradas no sistema e NFS-e importadas (emitidas
+          fora do sistema).
+        </p>
       </CardHeader>
       <CardContent className="pt-6">
         <ChartContainer config={chartConfig} className="h-[300px] w-full">
@@ -50,7 +61,21 @@ export function SalesChart({ data: chartData }: Props) {
               width={80}
             />
             <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
-            <Bar dataKey="sales" fill="var(--color-sales)" radius={[4, 4, 0, 0]} />
+            <ChartLegend content={<ChartLegendContent />} />
+            {/* Empilhado: cada mês mostra quanto veio de venda no sistema e
+                quanto veio de NFS-e importada — a origem fica visível. */}
+            <Bar
+              dataKey="sales"
+              stackId="faturamento"
+              fill="var(--color-sales)"
+              radius={[0, 0, 0, 0]}
+            />
+            <Bar
+              dataKey="imported"
+              stackId="faturamento"
+              fill="var(--color-imported)"
+              radius={[4, 4, 0, 0]}
+            />
           </BarChart>
         </ChartContainer>
       </CardContent>

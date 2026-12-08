@@ -173,6 +173,9 @@ export default function Index() {
     loadCharts()
   })
   useRealtime('sales', loadCharts)
+  // NFS-e importada entra no Gráfico de Vendas: atualiza o gráfico quando uma
+  // nota é importada/alterada (somente leitura — nenhum dado é gravado aqui).
+  useRealtime('nfse_notes', loadCharts)
 
   // Defensive duplo: mesmo se um dia um bank escapar da normalização (ex.:
   // realtime chegando entre load e render), o render nunca lança.

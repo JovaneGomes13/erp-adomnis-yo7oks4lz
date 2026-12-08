@@ -11,7 +11,7 @@ export type BankTxRecord = {
 
 export type CashFlowPoint = { date: string; inflow: number; outflow: number }
 
-export type SalesPoint = { month: string; sales: number }
+export type SalesPoint = { month: string; sales: number; imported: number }
 
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez']
 
@@ -97,29 +97,85 @@ export async function getCashFlowData(): Promise<CashFlowPoint[]> {
 }
 
 /**
- * Dados do gráfico "Vendas" a partir das vendas REAIS gravadas (sales: total).
- * Agrupa por mês os últimos 6 meses (padrão visual do gráfico). Vendas
- * canceladas não são somadas.
+ * Dados do gráfico "Vendas" a partir de DUAS fontes, agregadas por mês (últimos
+ * 6 meses, padrão visual do gráfico), cada uma em seu próprio segmento:
+ *  - sales: vendas registradas no sistema (canceladas não são somadas);
+ *  - nfse_notes: NFS-e AUTORIZADAS emitidas fora do sistema e importadas via
+ *    XML (dps_payload.importado = true). Competência = competence_date, com
+ *    fallback para authorized_at/created.
+ *
+ * Dupla contagem: uma venda do sistema pode ter tido sua NFS-e IMPORTADA (o
+ * usuário emitiu fora e o XML caiu aqui) — nesse caso o título vinculado à nota
+ * nasce com sale_id? NÃO: a importação cria título "NFS-e ..." SEM sale_id, e a
+ * venda é um registro separado. O risco real é a MESMA nota importada já
+ * estando refletida em sales — não há vínculo nfse_notes→sales no schema, e o
+ * título da nota importada nunca tem sale_id, portanto cada R$ entra em UMA
+ * origem só: venda no segmento 'sales', nota importada no segmento 'imported'.
+ *
+ * Somente LEITURA: nenhuma coleção é criada ou alterada; nada muda em
+ * Financeiro, Bancos, Conciliação, PDV ou estoque.
  */
 export async function getSalesChartData(): Promise<SalesPoint[]> {
-  const sales = (await pb.collection('sales').getFullList({
-    filter: withCompanyFilter(),
-  })) as unknown as { total: number; status: string; created: string }[]
+  const [sales, notes] = await Promise.all([
+    pb.collection('sales').getFullList({
+      filter: withCompanyFilter(),
+    }) as unknown as { total: number; status: string; created: string }[],
+    pb.collection('nfse_notes').getFullList({
+      filter: withCompanyFilter(),
+      fields: 'status,competence_date,authorized_at,created,gross_value,dps_payload',
+    }) as unknown as {
+      status: string
+      competence_date: string
+      authorized_at: string
+      created: string
+      gross_value: number
+      dps_payload: unknown
+    }[],
+  ])
 
   const now = new Date()
-  const monthly = new Map<string, number>()
+  const monthlySales = new Map<string, number>()
   for (const s of sales) {
     if (s.status === 'Cancelado' || s.status === 'Cancelada') continue
     const d = s.created.split(' ')[0]
     const key = `${d.slice(0, 4)}-${d.slice(5, 7)}`
-    monthly.set(key, (monthly.get(key) ?? 0) + (Number(s.total) || 0))
+    monthlySales.set(key, (monthlySales.get(key) ?? 0) + (Number(s.total) || 0))
+  }
+
+  const monthlyImported = new Map<string, number>()
+  for (const n of notes) {
+    // Só notas importadas (emitidas fora do sistema) e efetivamente autorizadas
+    // — 'transmitida' é compatibilidade antiga e não consta em importação.
+    let payload: unknown = n.dps_payload
+    if (typeof payload === 'string') {
+      try {
+        payload = JSON.parse(payload)
+      } catch {
+        payload = null
+      }
+    }
+    const isImported =
+      !!payload &&
+      typeof payload === 'object' &&
+      (payload as Record<string, unknown>).importado === true
+    if (!isImported) continue
+    if (n.status !== 'autorizada' && n.status !== 'transmitida') continue
+    const base = n.competence_date || n.authorized_at || n.created
+    const d = String(base ?? '').slice(0, 10)
+    if (!/^\d{4}-\d{2}/.test(d)) continue
+    const key = d.slice(0, 7)
+    monthlyImported.set(key, (monthlyImported.get(key) ?? 0) + (Number(n.gross_value) || 0))
   }
 
   const points: SalesPoint[] = []
   for (let i = 5; i >= 0; i--) {
     const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1))
     const key = ymd(d).slice(0, 7)
-    points.push({ month: MESES[d.getUTCMonth()], sales: monthly.get(key) ?? 0 })
+    points.push({
+      month: MESES[d.getUTCMonth()],
+      sales: monthlySales.get(key) ?? 0,
+      imported: monthlyImported.get(key) ?? 0,
+    })
   }
   return points
 }
