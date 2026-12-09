@@ -90,7 +90,8 @@ routerAdd(
           'A nota já está autorizada no fisco — cancele no portal antes de retransmitir.',
         )
       }
-      if (status !== 'pronta_para_transmissao') {
+      // mode='xml' (download do XML para assinatura) aceita o rascunho da nota.
+      if (body.mode !== 'xml' && status !== 'pronta_para_transmissao') {
         return fail(
           400,
           'BAD_STATUS',
@@ -420,7 +421,7 @@ routerAdd(
       const tomador = dpsPayload.dps.tomador || {}
       const tomadorEnd = tomador.endereco || {}
 
-      const dpsXml =
+      const dpsXmlGerado =
         '<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.00">' +
         '<infDPS Id="DPS' +
         onlyDigits(emitterCnpj) +
@@ -469,6 +470,41 @@ routerAdd(
         return ''
       }
 
+      // ---- Fluxo de assinatura externa -------------------------------------------
+      // mode='xml': devolve só o XML do DPS gerado, para o usuário assinar fora
+      // da plataforma com o certificado A1. Não altera status nem certificado.
+      if (body.mode === 'xml') {
+        if (!dpsXmlGerado || dpsXmlGerado.length < 100) {
+          return fail(
+            500,
+            'DPS_INVALIDO',
+            'Falha ao montar o XML do DPS — verifique os dados da nota e do emissor.',
+          )
+        }
+        log('XML_GERADO', 'note=' + noteId + ' bytes=' + dpsXmlGerado.length)
+        return e.json(200, { ok: true, xml: dpsXmlGerado })
+      }
+      // signedXml: DPS já assinado pelo usuário (fora da plataforma). Quando
+      // presente, substitui o XML gerado; validação mínima antes de transmitir.
+      const signedIn = String(body.signedXml || '')
+        .replace(/^\s*<\?xml[^>]*\?>/, '')
+        .trim()
+      if (signedIn) {
+        if (
+          signedIn.indexOf('<DPS') === -1 ||
+          signedIn.indexOf('<infDPS') === -1 ||
+          signedIn.indexOf('</DPS>') === -1 ||
+          signedIn.indexOf('<Signature') === -1
+        ) {
+          return fail(
+            400,
+            'XML_ASSINADO_INVALIDO',
+            'O arquivo anexado não é um DPS assinado (faltam a estrutura DPS/infDPS ou a assinatura Signature). Assine o XML baixado e anexe de novo.',
+          )
+        }
+        log('XML_ASSINADO_RECEBIDO', 'note=' + noteId + ' bytes=' + signedIn.length)
+      }
+      const dpsXml = signedIn || dpsXmlGerado
       if (!dpsXml || dpsXml.length < 100) {
         return fail(
           500,
