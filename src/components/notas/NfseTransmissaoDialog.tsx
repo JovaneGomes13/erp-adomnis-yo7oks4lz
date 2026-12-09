@@ -3,11 +3,10 @@ import {
   AlertTriangle,
   CheckCircle2,
   Copy,
+  Download,
   ExternalLink,
   Landmark,
   Loader2,
-  Send,
-  ShieldCheck,
   User,
   Wrench,
   Scale,
@@ -37,7 +36,7 @@ import {
   type NfseEmitter,
   type NfseNote,
 } from '@/services/nfse'
-import { transmitNfseNote, NfseNoCertificateError } from '@/services/nfse-transmit'
+import { downloadNfseDpsXml } from '@/services/nfse-dps-xml'
 
 const brl = (v: number) =>
   (Number(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -148,9 +147,8 @@ export default function NfseTransmissaoDialog({
   onAuthorized: () => void
 }) {
   const { toast } = useToast()
-  const [transmitting, setTransmitting] = useState(false)
-  const [transmitError, setTransmitError] = useState('')
-  const [noCertificate, setNoCertificate] = useState(false)
+  const [downloading, setDownloading] = useState(false)
+  const [downloadError, setDownloadError] = useState('')
   const [accessKey, setAccessKey] = useState('')
   const [fiscalNumber, setFiscalNumber] = useState('')
   const [authorizedAt, setAuthorizedAt] = useState('')
@@ -166,8 +164,7 @@ export default function NfseTransmissaoDialog({
     setFiscalNumber('')
     setAuthorizedAt('')
     setPortalProtocol('')
-    setTransmitError('')
-    setNoCertificate(false)
+    setDownloadError('')
   }
 
   const blocks: DataBlock[] = useMemo(() => {
@@ -282,29 +279,40 @@ export default function NfseTransmissaoDialog({
   const numberValid = fiscalNumber.trim().length > 0
   const canSave = keyValid && numberValid && !saving
 
-  const handleTransmit = async () => {
+  // Baixa o XML do DPS (não assinado) para o usuário assinar com o A1 fora do
+  // sistema. Nada é transmitido nem altera a nota.
+  const handleDownloadXml = async () => {
     if (!note) return
-    setTransmitting(true)
-    setTransmitError('')
-    setNoCertificate(false)
+    setDownloading(true)
+    setDownloadError('')
     try {
-      const res = await transmitNfseNote(note.id)
+      const xml = await downloadNfseDpsXml(note.id)
+      const tomadorNome = String(((note.tomador_data || {}) as Record<string, any>).nome || '')
+      const slug = tomadorNome
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^A-Za-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40)
+      const nomeArquivo = `DPS-NFSe-${note.number}${slug ? `-${slug}` : ''}.xml`
+      const blob = new Blob([xml], { type: 'application/xml;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = nomeArquivo
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
       toast({
-        title: 'NFS-e autorizada no Emissor Nacional',
-        description: `Chave ${res.access_key} • número ${res.fiscal_number}`,
+        title: 'XML baixado',
+        description: `Arquivo ${nomeArquivo} pronto para assinatura.`,
         className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
       })
-      onOpenChange(false)
-      onAuthorized()
     } catch (err: any) {
-      if (err instanceof NfseNoCertificateError) {
-        setNoCertificate(true)
-        setTransmitError(err.message)
-      } else {
-        setTransmitError(err.message || 'Falha na transmissão.')
-      }
+      setDownloadError(err?.message || 'Falha ao baixar o XML do DPS.')
     } finally {
-      setTransmitting(false)
+      setDownloading(false)
     }
   }
 
@@ -403,71 +411,78 @@ export default function NfseTransmissaoDialog({
 
         {note && !isNfseAutorizada(note) && (
           <div className="space-y-5">
-            {/* ---------- Transmissão DIRETA (Parte 2) ---------- */}
+            {/* ---------- Fluxo de assinatura externa ---------- */}
             <div className="rounded-lg border border-[#024756]/40 bg-[#024756]/5 p-4 space-y-3">
               <div className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-[#024756]" />
+                <Download className="h-4 w-4 text-[#024756]" />
                 <p className="font-semibold text-sm text-[#024756]">
-                  Transmissão direta ao Emissor Nacional
+                  Emissão com assinatura fora do sistema
                 </p>
               </div>
-              <p className="text-xs text-muted-foreground">
-                Envia a nota ao portal nfse.gov.br automaticamente, com o Certificado Digital A1 da
-                empresa — sem abrir o Emissor, sem copiar e colar. O fluxo assistido abaixo continua
-                disponível como contingência.
-              </p>
-
-              {noCertificate && (
-                <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-                  <p className="flex items-center gap-2 font-medium">
-                    <AlertTriangle className="h-4 w-4" /> Nenhum Certificado Digital A1 cadastrado
-                    para esta empresa.
+              <ol className="space-y-2">
+                <li className="flex gap-2 text-sm">
+                  <span className="font-semibold text-[#024756]">1.</span>
+                  <p>
+                    <span className="font-medium">Baixe o XML aqui.</span>{' '}
+                    <span className="text-muted-foreground">
+                      Use o botão abaixo para salvar o arquivo da nota.
+                    </span>
                   </p>
-                  <p className="mt-1">
-                    Cadastre o .pfx em{' '}
-                    <a
-                      href="/configuracoes/minha-empresa"
-                      className="font-semibold underline hover:text-amber-700"
-                    >
-                      Empresa → Certificado Digital A1
-                    </a>{' '}
-                    para transmitir diretamente — ou use o fluxo assistido abaixo.
+                </li>
+                <li className="flex gap-2 text-sm">
+                  <span className="font-semibold text-[#024756]">2.</span>
+                  <p>
+                    <span className="font-medium">Assine e transmita fora do sistema.</span>{' '}
+                    <span className="text-muted-foreground">
+                      No seu computador, com o certificado digital A1 da empresa, assine o XML e
+                      envie-o ao Emissor Nacional.
+                    </span>
                   </p>
-                </div>
-              )}
+                </li>
+                <li className="flex gap-2 text-sm">
+                  <span className="font-semibold text-[#024756]">3.</span>
+                  <p>
+                    <span className="font-medium">Importe a nota autorizada de volta.</span>{' '}
+                    <span className="text-muted-foreground">
+                      Depois de autorizada, importe o XML da nota pela tela de importação de NFS-e
+                      para registrá-la aqui como Autorizada.
+                    </span>
+                  </p>
+                </li>
+              </ol>
 
-              {transmitError && !noCertificate && (
-                <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">
+              {downloadError && (
+                <div
+                  role="alert"
+                  className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm"
+                >
                   <p className="flex items-center gap-2 font-medium text-destructive">
-                    <AlertTriangle className="h-4 w-4" /> A transmissão foi recusada
+                    <AlertTriangle className="h-4 w-4" aria-hidden="true" /> Não foi possível baixar
+                    o XML
                   </p>
-                  <p className="mt-1 text-destructive/90 break-words">{transmitError}</p>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    A nota permanece no estado anterior — corrija o apontado e tente novamente, ou
-                    use o fluxo assistido abaixo.
-                  </p>
+                  <p className="mt-1 text-destructive/90 break-words">{downloadError}</p>
                 </div>
               )}
 
               <Button
                 className="bg-[#024756] hover:bg-[#024756]/90 text-white"
-                disabled={transmitting}
-                onClick={handleTransmit}
+                disabled={downloading}
+                onClick={handleDownloadXml}
               >
-                {transmitting ? (
+                {downloading ? (
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 ) : (
-                  <Send className="mr-2 h-4 w-4" />
+                  <Download className="mr-2 h-4 w-4" />
                 )}
-                {transmitting ? 'Transmitindo ao fisco…' : 'Transmitir ao Emissor Nacional'}
+                {downloading ? 'Gerando XML…' : 'Baixar XML para assinatura'}
               </Button>
             </div>
 
-            {/* ---------- Contingência: fluxo assistido copiar/colar ---------- */}
+            {/* ---------- Emissão manual no portal (copiar/colar) ---------- */}
             <div className="flex items-center gap-2">
               <div className="h-px flex-1 bg-border" />
               <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                ou — contingência manual (copiar/colar)
+                ou — emissão manual no portal (copiar/colar)
               </p>
               <div className="h-px flex-1 bg-border" />
             </div>
