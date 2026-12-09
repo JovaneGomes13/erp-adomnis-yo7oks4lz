@@ -49,6 +49,7 @@ import {
   type SessionEsperado,
   type SaleLike,
 } from '@/services/pdv-sessions'
+import { normalizePdvProducts, isServiceItem } from '@/services/pdv-products'
 import { AberturaCaixaModal } from '@/components/pdv/AberturaCaixaModal'
 import { MovimentoCaixaModal } from '@/components/pdv/MovimentoCaixaModal'
 import { FechamentoSessaoModal } from '@/components/pdv/FechamentoSessaoModal'
@@ -126,7 +127,9 @@ export default function PDV() {
         sort: '-created',
         filter: strictCompanyFilter(),
       })
-      setProducts(data)
+      // item_kind vazio (legado pré-0.0.153) = PRODUTO: sem isso o "Teste -
+      // Papel A4" (registro antigo) ficava fora da lista/busca do PDV.
+      setProducts(normalizePdvProducts(data))
     } catch (e) {
       console.error(e)
     }
@@ -158,6 +161,17 @@ export default function PDV() {
       console.error(e)
     }
   }
+
+  // Carga inicial de produtos/contas/categoria — SEM ISTO a grade do PDV nascia
+  // vazia: loadProducts só rodava em evento realtime de products (que não
+  // dispara no mount), então "Teste - Papel A4" (estoque 4) nunca aparecia.
+  // Cada loader tem catch próprio — uma falha não derruba as outras listas.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    void loadProducts()
+    void loadBankAccounts()
+    void loadSalesCategory()
+  }, [])
 
   const caixasRef = useRef<PdvCaixa[]>([])
 
@@ -288,7 +302,7 @@ export default function PDV() {
 
   // PRODUTOS E SERVIÇOS (item_kind do backend 0.0.153): serviços não têm
   // estoque — são sempre vendáveis; produtos exigem saldo > 0.
-  const isServiceItem = (p: any) => (p.item_kind || 'produto') === 'servico'
+  // isServiceItem vem de pdv-products.ts (item_kind vazio = 'produto').
   const filteredProducts = products.filter(
     (p) =>
       (isServiceItem(p) || (p.stock || 0) > 0) &&

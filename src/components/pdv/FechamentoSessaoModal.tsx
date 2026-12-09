@@ -18,16 +18,24 @@ import {
   brl,
   cent,
   closeSession,
+  parseContados,
   emptyMethodTotals,
   type MethodTotals,
   type PdvSession,
 } from '@/services/pdv-sessions'
-import { getErrorMessage } from '@/lib/pocketbase/errors'
 
 /**
  * Fechamento da sessão: esperado (fundo + vendas + suprimentos − sangrias,
  * por forma) vs contado (operador informa), diferença em verde/vermelho.
- * Grava status fechada, valores_contados e diferenca em pdv_sessions.
+ * Grava status fechada, fechado_em, valores_contados/esperados e diferenca.
+ *
+ * BLINDAGEM (0.0.204): a sessão aberta pode ser de um DIA ANTERIOR e chegar
+ * com valores_esperados/valores_contados vazios (∅) e fechado_em vazio —
+ * todo número vem via Number(x) || 0, o JSON do banco passa por parseContados
+ * e o esperado nunca é null (cai em zeros): o cálculo não vira NaN nem
+ * quebra o render. Falha na submissão mostra NO CORPO DO MODAL o motivo real
+ * retornado pelo servidor (err.response.message e mensagens campo a campo)
+ * — nunca falha em silêncio nem derruba o modal.
  */
 export function FechamentoSessaoModal({
   open,
@@ -47,9 +55,26 @@ export function FechamentoSessaoModal({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  // Esperado blindado: null/undefined/JSON corrompido caem em zeros — o modal
+  // abre sempre (sessão antiga com valores_esperados ∅ não quebra mais).
+  const esperadoSafe: MethodTotals = useMemo(() => {
+    const base = parseContados(esperado as unknown)
+    return METHOD_KEYS.reduce(
+      (acc, k) => ({ ...acc, [k]: cent(Number(base[k]) || 0) }),
+      emptyMethodTotals(),
+    )
+  }, [esperado])
+
   useEffect(() => {
     if (open) {
-      setContados(esperado ? { ...esperado } : emptyMethodTotals())
+      // Pré-preenche o contado com o esperado (conferência rápida); sessão
+      // antiga chega com esperado zerado — contado inicia em 0, nunca NaN.
+      setContados(
+        METHOD_KEYS.reduce(
+          (acc, k) => ({ ...acc, [k]: cent(Number(esperadoSafe[k]) || 0) }),
+          emptyMethodTotals(),
+        ),
+      )
       setObs('')
       setError(null)
     }
@@ -57,39 +82,55 @@ export function FechamentoSessaoModal({
   }, [open])
 
   const contadoTotal = useMemo(
-    () => cent(Object.values(contados).reduce((a, b) => a + (Number(b) || 0), 0)),
+    () => cent(METHOD_KEYS.reduce((acc, k) => acc + (Number(contados[k]) || 0), 0)),
     [contados],
   )
   const esperadoTotal = useMemo(
-    () => cent(Object.values(esperado ?? {}).reduce((a, b) => a + (Number(b) || 0), 0)),
-    [esperado],
+    () => cent(METHOD_KEYS.reduce((acc, k) => acc + (Number(esperadoSafe[k]) || 0), 0)),
+    [esperadoSafe],
   )
   const diferenca = cent(contadoTotal - esperadoTotal)
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (!session) return
+    if (!session?.id) {
+      setError('Nenhuma sessão aberta para fechar. Recarregue a tela e tente novamente.')
+      return
+    }
     setSaving(true)
     setError(null)
     try {
       await closeSession({
         sessionId: session.id,
+        // Sempre totais válidos: se o esperado não chegou, grava zeros (e a
+        // diferença fica igual ao contado) — a gravação nunca envia NaN.
         contados,
-        esperado: esperado ?? emptyMethodTotals(),
+        esperado: esperadoSafe,
         observacoes: obs,
       })
       onClosed()
       onOpenChange(false)
     } catch (err) {
-      // Mensagem real do PocketBase (err.response) em vez de "Failed to...".
-      setError(getErrorMessage(err))
+      // Mensagem real do servidor no CORPO do modal (err.response.message +
+      // mensagens campo a campo via friendlySessionError, já traduzida pelo
+      // serviço) — o modal NUNCA fecha em cima de um erro sem mostrar o motivo.
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Não foi possível fechar a sessão. Tente novamente.',
+      )
     } finally {
       setSaving(false)
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(v) => {
+        if (!saving) onOpenChange(v)
+      }}
+    >
       <DialogContent className="sm:max-w-[560px]">
         <DialogHeader>
           <DialogTitle className="text-[#024756]">Fechamento da sessão</DialogTitle>
@@ -110,8 +151,8 @@ export function FechamentoSessaoModal({
               </thead>
               <tbody>
                 {METHOD_KEYS.map((k) => {
-                  const e = Number(esperado?.[k] ?? 0)
-                  const c = Number(contados[k] ?? 0)
+                  const e = cent(Number(esperadoSafe[k]) || 0)
+                  const c = cent(Number(contados[k]) || 0)
                   const d = cent(c - e)
                   return (
                     <tr key={k} className="border-t border-[#efefef]">
@@ -174,9 +215,21 @@ export function FechamentoSessaoModal({
               autoComplete="off"
             />
           </div>
-          {error && <p className="text-sm text-red-600">{error}</p>}
+          {error && (
+            <p
+              role="alert"
+              className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600"
+            >
+              {error}
+            </p>
+          )}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saving}
+              onClick={() => onOpenChange(false)}
+            >
               Cancelar
             </Button>
             <Button
