@@ -27,8 +27,7 @@ import {
 import { useToast } from '@/hooks/use-toast'
 import { addNfce } from '@/stores/useNfceStore'
 import { pb } from '@/lib/pocketbase/client'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { Wrench, ArrowDownToLine, ArrowUpFromLine, ReceiptText } from 'lucide-react'
+import { Wrench } from 'lucide-react'
 import { getBankAccounts } from '@/services/financial'
 import { withCompany, strictCompanyFilter } from '@/lib/company'
 import { useRealtime } from '@/hooks/use-realtime'
@@ -103,12 +102,6 @@ export default function PDV() {
   const [showPayment, setShowPayment] = useState(false)
   const [paymentMethod, setPaymentMethod] = useState('Dinheiro')
   const [isProcessing, setIsProcessing] = useState(false)
-  // Movimentos de caixa (Entrada/Sangria) sobre a conta "Caixa Geral"
-  // (coleção cash_movements, backend 0.0.153).
-  const [cashModal, setCashModal] = useState<null | 'reforco' | 'sangria'>(null)
-  const [cashAmount, setCashAmount] = useState('')
-  const [cashDescription, setCashDescription] = useState('')
-  const [cashSaving, setCashSaving] = useState(false)
 
   // Sessão de caixa (pdv_sessions): enquanto não houver sessão aberta, o
   // terminal exige a ABERTURA DE CAIXA (caixa + fundo de troco) antes de vender.
@@ -119,6 +112,7 @@ export default function PDV() {
   const [movModal, setMovModal] = useState<null | 'sangria' | 'suprimento'>(null)
   const [showFechSessao, setShowFechSessao] = useState(false)
   const [esperado, setEsperado] = useState<SessionEsperado | null>(null)
+  const [fechAviso, setFechAviso] = useState<string | null>(null)
   const [movesList, setMovesList] = useState<PdvSessionMove[]>([])
 
   const loadProducts = async () => {
@@ -241,19 +235,33 @@ export default function PDV() {
 
   const abrirFechamentoSessao = async () => {
     if (!session) return
+    // À PROVA DE FALHA (0.0.205): NADA aqui impede o fechamento. Se a busca das
+    // vendas falhar, o esperado calcula com o que tiver (mínimo: fundo de
+    // troco) e o motivo aparece LEGÍVEL NO CORPO DO MODAL (nunca mais o toast
+    // cru "moves is not iterable" bloqueando o fechamento).
+    let sales: SaleLike[] = []
+    let aviso: string | null = null
     try {
-      const sales = await pb.collection('sales').getFullList({
+      const salesRes = await pb.collection('sales').getFullList({
         filter: `session_id = "${session.id}"`,
       })
-      setEsperado(await expectedOfSession(session, sales as unknown as SaleLike[]))
-      setShowFechSessao(true)
+      sales = (Array.isArray(salesRes)
+        ? salesRes
+        : ((salesRes as any)?.items ?? [])) as unknown as SaleLike[]
     } catch (e) {
-      toast({
-        title: 'Erro ao calcular o esperado',
-        description: e instanceof Error ? e.message : 'Tente novamente.',
-        variant: 'destructive',
-      })
+      console.error('Erro ao buscar vendas da sessão (sales):', e)
+      aviso =
+        'Não foi possível buscar as vendas da sessão — o esperado abaixo considera apenas o fundo de troco e os movimentos. Confira o contado antes de fechar.'
     }
+    const calc = await expectedOfSession(session, sales)
+    if (calc.movesErro) {
+      aviso =
+        (aviso ? aviso + ' ' : '') +
+        'Não foi possível buscar as sangrias/suprimentos da sessão — confira o contado antes de fechar.'
+    }
+    setEsperado(calc)
+    setFechAviso(aviso)
+    setShowFechSessao(true)
   }
 
   const caixaNome = session?.expand?.caixa?.nome || 'Caixa'
@@ -371,62 +379,6 @@ export default function PDV() {
   )
 
   const isCashMethod = (m: string) => ['Dinheiro', 'PIX', 'Cartão'].includes(m)
-
-  // Entrada (reforço) e Sangria (saída) — grava em cash_movements sobre a
-  // conta "Caixa Geral". O espelho financeiro (bank_transaction) e o saldo
-  // são mantidos pelo hook on_cash_movement no servidor.
-  const handleCashSave = async () => {
-    const amount = parseFloat(cashAmount.replace(',', '.'))
-    const caixaGeral = bankAccounts.find((a: any) => a.kind === 'caixa_geral')
-    if (!caixaGeral) {
-      toast({
-        title: 'Caixa Geral não encontrada',
-        description: 'Nenhuma conta "Caixa Geral" está cadastrada nesta empresa.',
-        variant: 'destructive',
-      })
-      return
-    }
-    if (isNaN(amount) || amount <= 0) {
-      toast({
-        title: 'Valor inválido',
-        description: 'Informe um valor maior que zero.',
-        variant: 'destructive',
-      })
-      return
-    }
-    setCashSaving(true)
-    try {
-      await pb.collection('cash_movements').create(
-        withCompany({
-          user_id: user?.id,
-          account_id: caixaGeral.id,
-          kind: cashModal,
-          amount,
-          method: 'dinheiro',
-          description:
-            cashDescription ||
-            (cashModal === 'reforco' ? 'Reforço de caixa (PDV)' : 'Sangria de caixa (PDV)'),
-          movement_date: new Date().toISOString(),
-        }),
-      )
-      toast({
-        title: cashModal === 'reforco' ? 'Entrada registrada' : 'Sangria registrada',
-        description: `Movimento no Caixa Geral: R$ ${amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
-        className: 'bg-emerald-50 border-emerald-200',
-      })
-      setCashModal(null)
-      setCashAmount('')
-      setCashDescription('')
-    } catch (error: any) {
-      toast({
-        title: 'Erro ao registrar movimento',
-        description: error?.response?.message || error?.message || 'Tente novamente.',
-        variant: 'destructive',
-      })
-    } finally {
-      setCashSaving(false)
-    }
-  }
 
   const handleFinalize = async () => {
     if (isProcessing) return
@@ -648,43 +600,11 @@ export default function PDV() {
             <Vault className="mr-2 h-4 w-4" /> Abrir caixa
           </Button>
         )}
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <Button
-            variant="outline"
-            className="border-emerald-500 text-emerald-700 hover:bg-emerald-50"
-            onClick={() => {
-              setCashModal('reforco')
-              setCashAmount('')
-              setCashDescription('')
-            }}
-          >
-            <ArrowDownToLine className="mr-2 h-4 w-4" /> Entrada
-          </Button>
-          <Button
-            variant="outline"
-            className="border-rose-500 text-rose-700 hover:bg-rose-50"
-            onClick={() => {
-              setCashModal('sangria')
-              setCashAmount('')
-              setCashDescription('')
-            }}
-          >
-            <ArrowUpFromLine className="mr-2 h-4 w-4" /> Sangria
-          </Button>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span tabIndex={0} className="inline-flex rounded-md">
-                <Button variant="outline" disabled>
-                  <ReceiptText className="mr-2 h-4 w-4" /> NFC-e
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>
-              NFC-e desabilitada: é necessário um certificado digital A1 (Configurações Fiscais)
-              para emitir.
-            </TooltipContent>
-          </Tooltip>
-        </div>
+        {/* Painel antigo de ações (Entrada/Sangria em cash_movements + NFC-e)
+            REMOVIDO (0.0.205): duplicava os botões do chip da sessão. Sangria
+            e suprimento agora existem UMA vez, no chip, gravando sempre em
+            pdv_session_moves (vinculados à sessão aberta). NFC-e continua na
+            fila normal (Notas Fiscais / Cupom). */}
       </div>
 
       <div className="flex flex-col lg:flex-row gap-6 flex-1 min-h-0">
@@ -982,80 +902,6 @@ export default function PDV() {
         </DialogContent>
       </Dialog>
 
-      {/* Entrada (reforço) / Sangria (saída) de caixa — coleção cash_movements */}
-      <Dialog
-        open={!!cashModal}
-        onOpenChange={(o) => !cashSaving && setCashModal(o ? cashModal : null)}
-      >
-        <DialogContent className="sm:max-w-[420px] border-[#e6e6e6]">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              {cashModal === 'reforco' ? (
-                <ArrowDownToLine className="w-5 h-5 text-emerald-600" />
-              ) : (
-                <ArrowUpFromLine className="w-5 h-5 text-rose-600" />
-              )}
-              {cashModal === 'reforco' ? 'Entrada de caixa (reforço)' : 'Sangria de caixa (saída)'}
-            </DialogTitle>
-            <DialogDescription>
-              Registra o movimento na conta "Caixa Geral". O saldo é atualizado pelo servidor.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="space-y-2">
-              <Label htmlFor="cash-amount">Valor (R$) *</Label>
-              <Input
-                id="cash-amount"
-                type="number"
-                step="0.01"
-                min="0.01"
-                inputMode="decimal"
-                placeholder="0,00"
-                value={cashAmount}
-                onChange={(e) => setCashAmount(e.target.value)}
-                autoFocus
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="cash-description">Observação</Label>
-              <Input
-                id="cash-description"
-                placeholder={
-                  cashModal === 'reforco' ? 'Ex: fundo de troco' : 'Ex: retirada para depósito'
-                }
-                value={cashDescription}
-                onChange={(e) => setCashDescription(e.target.value)}
-              />
-            </div>
-            <p className="text-xs text-muted-foreground">Conta: Caixa Geral</p>
-          </div>
-          <DialogFooter className="border-t border-[#e6e6e6] pt-4">
-            <Button variant="outline" onClick={() => setCashModal(null)} disabled={cashSaving}>
-              Cancelar
-            </Button>
-            <Button
-              className={
-                cashModal === 'reforco'
-                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                  : 'bg-rose-600 hover:bg-rose-700 text-white'
-              }
-              onClick={handleCashSave}
-              disabled={cashSaving}
-            >
-              {cashSaving ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Salvando...
-                </>
-              ) : cashModal === 'reforco' ? (
-                'Registrar Entrada'
-              ) : (
-                'Registrar Sangria'
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
       {/* Abertura de caixa: escolher caixa + fundo de troco (cria a sessão). */}
       <AberturaCaixaModal
         open={showAbertura}
@@ -1104,8 +950,10 @@ export default function PDV() {
         onOpenChange={setShowFechSessao}
         session={session}
         esperado={esperado ? esperado.esperado : null}
+        aviso={fechAviso}
         onClosed={() => {
           setEsperado(null)
+          setFechAviso(null)
           setMovesList([])
           toast({ title: 'Sessão encerrada', description: `${caixaNome} fechado.` })
           void loadSession()

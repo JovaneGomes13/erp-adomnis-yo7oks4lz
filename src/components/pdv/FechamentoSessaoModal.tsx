@@ -42,12 +42,15 @@ export function FechamentoSessaoModal({
   onOpenChange,
   session,
   esperado,
+  aviso,
   onClosed,
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
   session: PdvSession | null
   esperado: MethodTotals | null
+  /** Aviso de cálculo parcial (ex.: sangrias/suprimentos ou vendas não lidas) — exibido NO CORPO do modal; nunca impede o fechamento. */
+  aviso?: string | null
   onClosed: () => void
 }) {
   const [contados, setContados] = useState<MethodTotals>(emptyMethodTotals())
@@ -215,6 +218,14 @@ export function FechamentoSessaoModal({
               autoComplete="off"
             />
           </div>
+          {aviso && (
+            <p
+              role="status"
+              className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800"
+            >
+              {aviso}
+            </p>
+          )}
           {error && (
             <p
               role="alert"

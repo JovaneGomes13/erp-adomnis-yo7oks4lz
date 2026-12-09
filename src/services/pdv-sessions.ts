@@ -298,7 +298,11 @@ export async function listMovesOf(sessionId: string): Promise<PdvSessionMove[]> 
     filter: `session = "${sessionId}"`,
     sort: 'created',
   })
-  return res.items as unknown as PdvSessionMove[]
+  // Normalização à prova de falha: res.items pode chegar undefined/objeto
+  // (resposta inesperada do SDK/servidor) — devolve SEMPRE um array, senão o
+  // consumidor quebra com "moves is not iterable" ao iterar.
+  const items = (res?.items ?? []) as unknown as PdvSessionMove[]
+  return Array.isArray(items) ? items : []
 }
 
 export async function createMove(input: {
@@ -329,29 +333,44 @@ export type SessionEsperado = {
   moves: { sangrias: number; suprimentos: number }
   esperado: MethodTotals
   esperadoTotal: number
+  /** true quando a busca das sangrias/suprimentos falhou (esperado parcial). */
+  movesErro?: boolean
 }
 
 /**
  * Esperado da sessão: fundo de troco + vendas (por forma) + suprimentos −
  * sangrias. Só "dinheiro" recebe fundo/movimentos de troco — cartões/PIX
  * liquidam na conta da adquirente.
+ *
+ * À PROVA DE FALHA (0.0.205): se a busca das vendas ou dos movimentos
+ * falhar, calcula o esperado com o que tiver (mínimo: fundo de troco) e
+ * marca movesErro — NUNCA lança exceção que impeça o fechamento do caixa.
  */
 export async function expectedOfSession(
   session: PdvSession,
   sales: SaleLike[],
 ): Promise<SessionEsperado> {
   const vendas = emptyMethodTotals()
-  for (const s of sales) {
+  const salesArr = Array.isArray(sales) ? sales : []
+  for (const s of salesArr) {
     if (!isPdvSaleLike(s)) continue
     const k = methodKeyOfLike(s.payment_method)
     vendas[k] = cent(vendas[k] + (Number(s.total) || 0))
   }
-  const moves = await listMovesOf(session.id)
   let sangrias = 0
   let suprimentos = 0
-  for (const m of moves) {
-    if (m.tipo === 'sangria') sangrias = cent(sangrias + (Number(m.valor) || 0))
-    else suprimentos = cent(suprimentos + (Number(m.valor) || 0))
+  let movesErro = false
+  try {
+    const moves = await listMovesOf(session.id)
+    for (const m of Array.isArray(moves) ? moves : []) {
+      if (m?.tipo === 'sangria') sangrias = cent(sangrias + (Number(m.valor) || 0))
+      else suprimentos = cent(suprimentos + (Number(m.valor) || 0))
+    }
+  } catch (e) {
+    // Sangrias/suprimentos indisponíveis: segue com fundo + vendas (o chip
+    // mostra o valor parcial e o operador confere o contado).
+    console.error('Erro ao buscar movimentos da sessão (pdv_session_moves):', e)
+    movesErro = true
   }
   const esperado = emptyMethodTotals()
   for (const k of METHOD_KEYS) esperado[k] = vendas[k]
@@ -360,7 +379,13 @@ export async function expectedOfSession(
   )
   let total = 0
   for (const k of METHOD_KEYS) total = cent(total + esperado[k])
-  return { vendas, moves: { sangrias, suprimentos }, esperado, esperadoTotal: total }
+  return {
+    vendas,
+    moves: { sangrias, suprimentos },
+    esperado,
+    esperadoTotal: total,
+    movesErro,
+  }
 }
 
 export type SaleLike = {
