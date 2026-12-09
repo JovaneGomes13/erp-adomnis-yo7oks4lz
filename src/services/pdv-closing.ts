@@ -1,5 +1,5 @@
 import { pb } from '@/lib/pocketbase/client'
-import { companyFilter, withCompany } from '@/lib/company'
+import { companyFilter, withCompany, withCompanyFilter } from '@/lib/company'
 import { isoToBR } from '@/lib/format'
 
 /**
@@ -118,14 +118,14 @@ export async function fetchPdvSales(from: string, to: string): Promise<SaleLike[
   const range = `created >= "${localMidnightFilter(from)}" && created < "${localMidnightFilter(to, 1)}"`
   const filter = [companyFilter(), range].filter(Boolean).join(' && ')
   const items = await pb.collection('sales').getFullList({ filter, sort: 'created' })
-  return items as unknown as SaleLike[]
+  return Array.isArray(items) ? (items as unknown as SaleLike[]) : []
 }
 
 /** Totais por dia (só dias com venda) e consolidado do período. */
 export function buildDailyRows(sales: SaleLike[]): { rows: DailyRow[]; consolidated: Totals } {
   const map = new Map<string, Totals>()
   const consolidated = emptyTotals()
-  for (const s of sales) {
+  for (const s of Array.isArray(sales) ? sales : []) {
     if (!isPdvSale(s)) continue
     const day = dayKeyOf(s.created)
     if (!map.has(day)) map.set(day, emptyTotals())
@@ -151,7 +151,7 @@ export async function listClosings(): Promise<PdvClosing[]> {
     filter: companyFilter() || undefined,
     sort: '-closing_date',
   })
-  return res.items as unknown as PdvClosing[]
+  return Array.isArray(res.items) ? (res.items as unknown as PdvClosing[]) : []
 }
 
 export type ClosingInput = {
@@ -212,31 +212,54 @@ export async function fetchSessionsOfDay(day: string): Promise<SessionInfo[]> {
     sort: 'aberto_em',
     expand: 'caixa,operador',
   })
-  const rows = res as unknown as Array<Record<string, unknown> & { id: string }>
-  return rows.map((r) => {
-    const esperadoRaw = safeParse(r.valores_esperados)
-    const contadoRaw = safeParse(r.valores_contados)
-    const e = emptyTotals()
-    const c = contadoRaw ? emptyTotals() : null
-    for (const k of METHOD_KEYS) {
-      e[k] = Number(esperadoRaw?.[k]) || 0
-      if (c) c[k] = Number(contadoRaw?.[k]) || 0
-    }
-    e.total = cent(e.total + METHOD_KEYS.reduce((acc, k) => acc + e[k], 0))
-    if (c) c.total = cent(c.total + METHOD_KEYS.reduce((acc, k) => acc + c[k], 0))
-    return {
-      id: r.id,
-      status: String(r.status ?? ''),
-      caixa_nome: String(r.expand?.caixa?.nome ?? ''),
-      operador_nome: String(r.expand?.operador?.name ?? r.expand?.operador?.email ?? '') || '—',
-      fundo_troco: Number(r.fundo_troco) || 0,
-      aberto_em: String(r.aberto_em ?? ''),
-      fechado_em: String(r.fechado_em ?? ''),
-      esperado_por_metodo: e,
-      contado_por_metodo: c,
-      total_contado: Number(r.total_contado) || 0,
-    }
+  const rows = (Array.isArray(res.items) ? res.items : []) as unknown as Array<
+    Record<string, unknown> & { id: string }
+  >
+  return rows.map(toSessionInfo)
+}
+
+/**
+ * Sessões ABERTAS da empresa (qualquer dia de abertura) no mesmo formato da
+ * tabela de sessões do fechamento diário. A tela de fechamento une este
+ * resultado ao do dia: uma sessão aberta ontem e ainda não fechada continua
+ * visível em "Sessões de caixa do dia" em vez de sumir da listagem.
+ */
+export async function fetchOpenSessions(): Promise<SessionInfo[]> {
+  const filter = withCompanyFilter('status = "aberta"')
+  const res = await pb.collection('pdv_sessions').getFullList({
+    filter: filter || undefined,
+    sort: 'aberto_em',
+    expand: 'caixa,operador',
   })
+  const rows = (Array.isArray(res.items) ? res.items : []) as unknown as Array<
+    Record<string, unknown> & { id: string }
+  >
+  return rows.map(toSessionInfo)
+}
+
+function toSessionInfo(r: Record<string, unknown> & { id: string }): SessionInfo {
+  const esperadoRaw = safeParse(r.valores_esperados)
+  const contadoRaw = safeParse(r.valores_contados)
+  const e = emptyTotals()
+  const c = contadoRaw ? emptyTotals() : null
+  for (const k of METHOD_KEYS) {
+    e[k] = Number(esperadoRaw?.[k]) || 0
+    if (c) c[k] = Number(contadoRaw?.[k]) || 0
+  }
+  e.total = cent(e.total + METHOD_KEYS.reduce((acc, k) => acc + e[k], 0))
+  if (c) c.total = cent(c.total + METHOD_KEYS.reduce((acc, k) => acc + c[k], 0))
+  return {
+    id: r.id,
+    status: String(r.status ?? ''),
+    caixa_nome: String(r.expand?.caixa?.nome ?? ''),
+    operador_nome: String(r.expand?.operador?.name ?? r.expand?.operador?.email ?? '') || '—',
+    fundo_troco: Number(r.fundo_troco) || 0,
+    aberto_em: String(r.aberto_em ?? ''),
+    fechado_em: String(r.fechado_em ?? ''),
+    esperado_por_metodo: e,
+    contado_por_metodo: c,
+    total_contado: Number(r.total_contado) || 0,
+  }
 }
 
 function safeParse(v: unknown): Record<string, number> | null {
@@ -253,7 +276,7 @@ function safeParse(v: unknown): Record<string, number> | null {
 export function sessionConsoleRows(
   sessions: SessionInfo[],
 ): Array<{ caixa: string; esperado: number; contado: number; diferenca: number }> {
-  return sessions.map((s) => {
+  return (Array.isArray(sessions) ? sessions : []).map((s) => {
     const esperado = s.esperado_por_metodo.total
     const contado = s.contado_por_metodo ? s.contado_por_metodo.total : s.total_contado
     return { caixa: s.caixa_nome || '—', esperado, contado, diferenca: cent(contado - esperado) }
@@ -272,7 +295,7 @@ export function buildCsv(rows: DailyRow[], consolidated: Totals): string {
   ]
   const lines = [
     head,
-    ...rows.map((r) => line(isoToBR(r.day), r.totals)),
+    ...(Array.isArray(rows) ? rows : []).map((r) => line(isoToBR(r.day), r.totals)),
     line('Consolidado', consolidated),
   ]
   return (

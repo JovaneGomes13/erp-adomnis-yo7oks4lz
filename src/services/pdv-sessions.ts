@@ -190,7 +190,29 @@ export async function listOpenSessions(): Promise<PdvSession[]> {
     sort: '-created',
     expand: 'caixa',
   })
-  return res.items as unknown as PdvSession[]
+  const items = res.items as unknown as PdvSession[]
+  return Array.isArray(items) ? items : []
+}
+
+/**
+ * FONTE ÚNICA DE VERDADE da sessão ativa: sessões abertas dos caixas
+ * informados, INDEPENDENTE da data de abertura (sem filtro "só hoje" — uma
+ * sessão aberta ontem continua ativa hoje). Usada IGUAL pelo chip do PDV
+ * (carregamento da sessão atual) e pela pré-checagem do modal de abertura,
+ * para os dois nunca discordarem de novo.
+ */
+export async function listActiveSessionsByCaixa(caixaIds: string[]): Promise<PdvSession[]> {
+  const ids = (Array.isArray(caixaIds) ? caixaIds : []).filter(Boolean)
+  if (!ids.length) return []
+  const inList = `(${ids.map((id) => `caixa = "${id}"`).join(' || ')})`
+  const filter = withCompanyFilter(inList, `status = "aberta"`)
+  const res = await pb.collection('pdv_sessions').getList(1, 100, {
+    filter: filter || undefined,
+    sort: '-created',
+    expand: 'caixa,operador',
+  })
+  const items = res.items as unknown as PdvSession[]
+  return Array.isArray(items) ? items : []
 }
 
 /** Sessões fechadas de um dia local (YYYY-MM-DD), para o fechamento diário. */
@@ -199,13 +221,15 @@ export async function listSessionsOfDay(day: string): Promise<PdvSession[]> {
   const end = new Date(new Date(day + 'T00:00:00').getTime() + 86400000)
     .toISOString()
     .replace('T', ' ')
-  const filter = withCompanyFilter(`created >= "${start}" && created < "${end}"`)
+  const cond = `created >= "${start}" && created < "${end}"`
+  const filter = withCompanyFilter(cond) || undefined
   const res = await pb.collection('pdv_sessions').getFullList({
-    filter: filter || undefined,
+    filter,
     sort: 'created',
     expand: 'caixa',
   })
-  return res.items as unknown as PdvSession[]
+  const items = (res.items ?? []) as unknown as PdvSession[]
+  return Array.isArray(items) ? items : []
 }
 
 export async function createSession(input: {

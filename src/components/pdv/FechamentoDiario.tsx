@@ -14,6 +14,7 @@ import {
   createClosing,
   emptyTotals,
   fetchPdvSales,
+  fetchOpenSessions,
   fetchSessionsOfDay,
   getClosingForDay,
   listClosings,
@@ -54,7 +55,15 @@ export function FechamentoDiario() {
         setLoading(false)
       }
       try {
-        setSessions(await fetchSessionsOfDay(d))
+        const [ofDay, open] = await Promise.all([fetchSessionsOfDay(d), fetchOpenSessions()])
+        // Sessões ABERTAS de qualquer dia (fonte da verdade de "sessão ativa")
+        // entram sempre na tabela, mesmo abertas em dia anterior — senão uma
+        // sessão aberta ontem e ainda não fechada sumiria daqui.
+        const merged = [...(Array.isArray(ofDay) ? ofDay : [])]
+        for (const o of Array.isArray(open) ? open : []) {
+          if (!merged.some((s) => s.id === o.id)) merged.push(o)
+        }
+        setSessions(merged)
         setSessionsError(null)
       } catch (e) {
         setSessions([])
@@ -175,6 +184,9 @@ export function FechamentoDiario() {
           <h2 id="sessoes-do-dia" className="text-lg font-semibold text-[#024756]">
             Sessões de caixa do dia
           </h2>
+          <p className="text-xs text-muted-foreground">
+            Inclui sessões abertas de dias anteriores, ainda não fechadas.
+          </p>
           <div className="overflow-x-auto rounded-md border border-[#e6e6e6]">
             <table className="w-full text-sm">
               <thead className="bg-muted/30 text-left">
@@ -187,6 +199,12 @@ export function FechamentoDiario() {
                   </th>
                   <th scope="col" className="p-2">
                     Status
+                  </th>
+                  <th scope="col" className="p-2">
+                    Abertura
+                  </th>
+                  <th scope="col" className="p-2">
+                    Fechamento
                   </th>
                   <th scope="col" className="p-2 text-right">
                     Fundo de troco
@@ -224,6 +242,12 @@ export function FechamentoDiario() {
                         ) : (
                           <span className="text-muted-foreground">Fechada</span>
                         )}
+                      </td>
+                      <td className="p-2 whitespace-nowrap">
+                        {s.aberto_em ? when(s.aberto_em) : '—'}
+                      </td>
+                      <td className="p-2 whitespace-nowrap">
+                        {s.fechado_em ? when(s.fechado_em) : '—'}
                       </td>
                       <td className="p-2 text-right">{brl(s.fundo_troco)}</td>
                       {METHOD_KEYS.map((k) => (

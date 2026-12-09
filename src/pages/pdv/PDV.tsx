@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useLocation } from 'react-router-dom'
 import {
   ShoppingCart,
@@ -35,7 +35,7 @@ import { useRealtime } from '@/hooks/use-realtime'
 import { useAuth } from '@/hooks/use-auth'
 import {
   listCaixas,
-  listOpenSessions,
+  listActiveSessionsByCaixa,
   createSession,
   listMovesOf,
   closeSession,
@@ -159,11 +159,7 @@ export default function PDV() {
     }
   }
 
-  useEffect(() => {
-    loadProducts()
-    loadBankAccounts()
-    loadSalesCategory()
-  }, [])
+  const caixasRef = useRef<PdvCaixa[]>([])
 
   // ---- Sessão de caixa: caixas e sessão aberta carregam em promessas
   // SEPARADAS (com catch próprio) — se uma falhar, a outra ainda alimenta a
@@ -171,7 +167,9 @@ export default function PDV() {
   const loadCaixas = useCallback(async () => {
     try {
       const loadedCaixas = await listCaixas()
-      setCaixas(Array.isArray(loadedCaixas) ? loadedCaixas : [])
+      const arr = Array.isArray(loadedCaixas) ? loadedCaixas : []
+      caixasRef.current = arr
+      setCaixas(arr)
     } catch (e) {
       console.error('Erro ao carregar caixas (pdv_caixas):', e)
       toast({
@@ -182,10 +180,18 @@ export default function PDV() {
     }
   }, [])
 
-  const loadSession = useCallback(async () => {
+  // FONTE ÚNICA DE VERDADE: qualquer sessão com status='aberta' dos caixas
+  // da empresa, INDEPENDENTE da data de abertura — uma sessão aberta ontem
+  // e ainda não fechada aparece aqui com chip + "Fechar sessão", igual à
+  // pré-checagem do modal de abertura (mesma consulta, nunca mais discordam).
+  // Deps [] com caixasRef: recriar este callback a cada setCaixas encadeava
+  // efeito → loadCaixas → setCaixas → efeito… (loop de refetch infinito).
+  const loadSession = useCallback(async (caixasList?: PdvCaixa[]) => {
+    const base = Array.isArray(caixasList) ? caixasList : caixasRef.current
     try {
-      const openSessions = await listOpenSessions()
-      setSession((Array.isArray(openSessions) ? openSessions : [])[0] ?? null)
+      const ids = (Array.isArray(base) ? base : []).map((c) => c.id).filter(Boolean)
+      const active = ids.length ? await listActiveSessionsByCaixa(ids) : await listOpenSessions()
+      setSession((Array.isArray(active) ? active : [])[0] ?? null)
     } catch (e) {
       console.error('Erro ao carregar sessão aberta (pdv_sessions):', e)
       setSession(null)
@@ -195,9 +201,11 @@ export default function PDV() {
   }, [])
 
   useEffect(() => {
-    void loadCaixas()
-    void loadSession()
-  }, [loadCaixas, loadSession])
+    void (async () => {
+      await loadCaixas()
+      await loadSession()
+    })()
+  }, [loadCaixas, loadSession, caixasRef])
 
   // Mantém o chip/estado vivo se outro terminal abrir ou fechar uma sessão.
   useRealtime('pdv_sessions', () => {
@@ -241,12 +249,20 @@ export default function PDV() {
     user?.name ||
     user?.email ||
     'operador'
-  const abertoAs = session?.aberto_em
-    ? new Date(String(session.aberto_em).replace(' ', 'T')).toLocaleTimeString('pt-BR', {
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-    : ''
+  // Abertura no chip: só a hora quando é de hoje; com a data quando a sessão
+  // é de dia anterior (senão "às 22:23" de ontem parece abertura de agora).
+  const abertoAs = (() => {
+    if (!session?.aberto_em) return ''
+    const d = new Date(String(session.aberto_em).replace(' ', 'T'))
+    if (Number.isNaN(d.getTime())) return ''
+    const hoje = new Date()
+    const mesmoDia =
+      d.getFullYear() === hoje.getFullYear() &&
+      d.getMonth() === hoje.getMonth() &&
+      d.getDate() === hoje.getDate()
+    const hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+    return mesmoDia ? hora : `em ${d.toLocaleDateString('pt-BR')} às ${hora}`
+  })()
 
   // Clonar venda (vinda de /servicos/vendas): pré-carrega o carrinho com os
   // itens da venda original assim que os produtos do banco estiverem disponíveis.
@@ -1042,6 +1058,12 @@ export default function PDV() {
           // Recarrega sessão (chip do topo) e caixas (para o próximo uso).
           void loadSession()
           void loadCaixas()
+        }}
+        onCloseExisting={() => {
+          // Destrava o fluxo: em vez de só avisar, abre o fechamento da sessão
+          // presa (esperado/contado/diferença) direto daqui.
+          setShowAbertura(false)
+          void abrirFechamentoSessao()
         }}
       />
 

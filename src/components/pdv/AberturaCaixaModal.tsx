@@ -21,7 +21,7 @@ import {
 import {
   createSession,
   brl,
-  listOpenSessions,
+  listActiveSessionsByCaixa,
   type PdvCaixa,
   type PdvSession,
 } from '@/services/pdv-sessions'
@@ -30,33 +30,42 @@ import { getErrorMessage } from '@/lib/pocketbase/errors'
 /**
  * Abertura de caixa: operador escolhe o caixa (terminal) e informa o fundo
  * de troco. Cria a sessão (pdv_sessions, status aberta).
+ * Se o caixa já tem sessão aberta (qualquer data), além do aviso mostra o
+ * botão "Fechar sessão existente" — o PDV abre o modal de fechamento da
+ * sessão presa, destravando o fluxo (nunca mais "não abre e não fecha").
  */
 export function AberturaCaixaModal({
   open,
   onOpenChange,
   caixas,
   onOpened,
+  onCloseExisting,
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
   caixas: PdvCaixa[]
   onOpened: () => void
+  onCloseExisting?: () => void
 }) {
   const [caixaId, setCaixaId] = useState('')
   const [fundo, setFundo] = useState('0')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // Sessões abertas da empresa: permite avisar "sessão já aberta" ANTES de
-  // esbarrar no 400 do índice único (caixa) WHERE status='aberta'.
+  // Sessões abertas dos caixas (MESMA consulta do chip do PDV — fonte única
+  // de verdade, listActiveSessionsByCaixa): permite avisar "sessão já aberta"
+  // ANTES de esbarrar no 400 do índice único (caixa) WHERE status='aberta' e
+  // garante que o aviso e o chip nunca discordem.
   const [openSessions, setOpenSessions] = useState<PdvSession[]>([])
 
   useEffect(() => {
     if (!open) return
     setError(null)
     setOpenSessions([])
-    listOpenSessions()
+    const ids = (Array.isArray(caixas) ? caixas : []).map((c) => c.id).filter(Boolean)
+    listActiveSessionsByCaixa(ids)
       .then((rows) => setOpenSessions(Array.isArray(rows) ? rows : []))
       .catch(() => setOpenSessions([]))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -134,9 +143,23 @@ export function AberturaCaixaModal({
           </div>
           {error && <p className="text-sm text-red-600">{error}</p>}
           {sessaoAbertaDoCaixa && (
-            <p className="text-sm text-red-600">
-              Este caixa já possui uma sessão aberta. Feche a sessão antes de abrir novamente.
-            </p>
+            <div className="rounded-md border border-red-200 bg-red-50 p-3 space-y-2">
+              <p className="text-sm text-red-600">
+                Este caixa já possui uma sessão aberta
+                {sessaoAbertaDoCaixa.aberto_em
+                  ? ` (desde ${new Date(String(sessaoAbertaDoCaixa.aberto_em).replace(' ', 'T')).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })})`
+                  : ''}
+                . Feche a sessão antes de abrir novamente.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                className="bg-[#C4510A] text-white hover:bg-[#D96B27]"
+                onClick={onCloseExisting}
+              >
+                Fechar sessão existente
+              </Button>
+            </div>
           )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
@@ -144,7 +167,7 @@ export function AberturaCaixaModal({
             </Button>
             <Button
               type="submit"
-              disabled={saving}
+              disabled={saving || !!sessaoAbertaDoCaixa}
               className="bg-[#C4510A] text-white hover:bg-[#C4510A]/90"
             >
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Abrir caixa'}
