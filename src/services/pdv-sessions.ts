@@ -1,5 +1,5 @@
 import pb from '@/lib/pocketbase/client'
-import { companyFilter, withCompany } from '@/lib/company'
+import { companyFilter, withCompany, withCompanyFilter } from '@/lib/company'
 import { getErrorMessage, extractFieldErrors } from '@/lib/pocketbase/errors'
 
 /**
