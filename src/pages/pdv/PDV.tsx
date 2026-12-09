@@ -133,7 +133,8 @@ export default function PDV() {
   }
   const loadBankAccounts = async () => {
     try {
-      const accs = await getBankAccounts()
+      const loaded = await getBankAccounts()
+      const accs = Array.isArray(loaded) ? loaded : []
       setBankAccounts(accs)
       // Conta "Caixa Geral" do PDV (bank_accounts.kind = 'caixa_geral'):
       // destino das entradas/saídas de caixa e da entrada à vista da venda.
@@ -169,7 +170,8 @@ export default function PDV() {
   // tela e o combo "Abertura de caixa" nunca nasce vazio por engano.
   const loadCaixas = useCallback(async () => {
     try {
-      setCaixas(await listCaixas())
+      const loadedCaixas = await listCaixas()
+      setCaixas(Array.isArray(loadedCaixas) ? loadedCaixas : [])
     } catch (e) {
       console.error('Erro ao carregar caixas (pdv_caixas):', e)
       toast({
@@ -182,7 +184,8 @@ export default function PDV() {
 
   const loadSession = useCallback(async () => {
     try {
-      setSession((await listOpenSessions())[0] ?? null)
+      const openSessions = await listOpenSessions()
+      setSession((Array.isArray(openSessions) ? openSessions : [])[0] ?? null)
     } catch (e) {
       console.error('Erro ao carregar sessão aberta (pdv_sessions):', e)
       setSession(null)
@@ -203,7 +206,8 @@ export default function PDV() {
 
   const refreshMoves = useCallback(async (sessionId: string) => {
     try {
-      setMovesList(await listMovesOf(sessionId))
+      const moves = await listMovesOf(sessionId)
+      setMovesList(Array.isArray(moves) ? moves : [])
     } catch (e) {
       console.error(e)
     }

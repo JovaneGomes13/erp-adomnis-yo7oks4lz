@@ -55,7 +55,7 @@ export function AberturaCaixaModal({
     setError(null)
     setOpenSessions([])
     listOpenSessions()
-      .then(setOpenSessions)
+      .then((rows) => setOpenSessions(Array.isArray(rows) ? rows : []))
       .catch(() => setOpenSessions([]))
   }, [open])
 
@@ -65,7 +65,7 @@ export function AberturaCaixaModal({
       setError('Escolha o caixa (terminal).')
       return
     }
-    if (openSessions.some((s) => s.caixa === caixaId)) {
+    if (sessoesAbertas.some((s) => s.caixa === caixaId)) {
       setError('Este caixa já possui uma sessão aberta. Feche a sessão antes de abrir novamente.')
       return
     }
@@ -89,7 +89,10 @@ export function AberturaCaixaModal({
     }
   }
 
-  const sessaoAbertaDoCaixa = openSessions.find((s) => s.caixa === caixaId)
+  // Array.isArray: se o serviço algum dia resolver undefined, o render do
+  // modal não pode quebrar (erro "reading 'find'" derrubava o modal no clique).
+  const sessoesAbertas = Array.isArray(openSessions) ? openSessions : []
+  const sessaoAbertaDoCaixa = sessoesAbertas.find((s) => s.caixa === caixaId)
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
