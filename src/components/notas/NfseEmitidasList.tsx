@@ -12,6 +12,7 @@ import {
   Send,
   Search,
   XCircle,
+  FileSignature,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -45,6 +46,7 @@ import {
   type NfseNote,
 } from '@/services/nfse'
 import { brl, fmtDate } from '@/lib/format'
+import { downloadNfseDpsXml } from '@/services/nfse-dps-xml'
 import NfseViewDialog from './NfseViewDialog'
 import NfseCancelDialog from './NfseCancelDialog'
 import NfseTransmissaoDialog from './NfseTransmissaoDialog'
@@ -162,6 +164,7 @@ export default function NfseEmitidasList() {
   const [cancelTarget, setCancelTarget] = useState<NfseNote | null>(null)
   const [transmitTarget, setTransmitTarget] = useState<NfseNote | null>(null)
   const [cancelling, setCancelling] = useState(false)
+  const [downloadingDpsId, setDownloadingDpsId] = useState('')
 
   const load = useCallback(async () => {
     try {
@@ -249,6 +252,28 @@ export default function NfseEmitidasList() {
   const handleOpenSale = (note: NfseNote) => {
     const saleId = note.expand?.receivable_id?.sale_id
     navigate('/servicos/vendas', saleId ? { state: { highlightSaleId: saleId } } : undefined)
+  }
+
+  // Re-baixa o XML do DPS (não assinado) direto da lista — para assinar fora do
+  // sistema sem refazer o diálogo de transmissão.
+  const handleDownloadDps = async (note: NfseNote) => {
+    setDownloadingDpsId(note.id)
+    try {
+      const nomeArquivo = await downloadNfseDpsXml(note)
+      toast({
+        title: 'XML baixado',
+        description: `Arquivo ${nomeArquivo} pronto para assinatura.`,
+        className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+      })
+    } catch (err: any) {
+      toast({
+        title: 'Não foi possível baixar o XML',
+        description: err?.message || 'Falha ao gerar o XML do DPS. Tente novamente.',
+        variant: 'destructive',
+      })
+    } finally {
+      setDownloadingDpsId('')
+    }
   }
 
   const exportCsv = () => {
@@ -451,6 +476,19 @@ export default function NfseEmitidasList() {
                           <DropdownMenuItem onSelect={() => downloadXml(n)}>
                             <Download className="mr-2 size-4" /> Download do XML
                           </DropdownMenuItem>
+                          {!isNfseAutorizada(n) && (
+                            <DropdownMenuItem
+                              onSelect={() => void handleDownloadDps(n)}
+                              disabled={downloadingDpsId === n.id}
+                            >
+                              {downloadingDpsId === n.id ? (
+                                <Loader2 className="mr-2 size-4 animate-spin" />
+                              ) : (
+                                <FileSignature className="mr-2 size-4" />
+                              )}
+                              Baixar XML do DPS (assinatura)
+                            </DropdownMenuItem>
+                          )}
                           <DropdownMenuSeparator />
                           {n.status === 'pronta_para_transmissao' && (
                             <DropdownMenuItem onSelect={() => setTransmitTarget(n)}>

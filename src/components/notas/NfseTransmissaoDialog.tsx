@@ -14,7 +14,7 @@ import {
   Sparkles,
   ClipboardCheck,
 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -50,6 +50,9 @@ const fmtDateTime = (d?: string) => {
 }
 
 const EMISSOR_NACIONAL_URL = 'https://www.nfse.gov.br/EmissorNacional'
+// Assinador gratuito SignatureKit: roda no navegador, com o Certificado A1.
+// A senha do certificado NUNCA sai do computador do usuário (nenhum upload).
+const SIGNATURE_KIT_URL = 'https://signature-kit.dev/assinar-xml-com-certificado-a1'
 
 // Blocos de dados exatamente como o Emissor Web do portal nacional pede. Cada
 // valor tem botão de copiar (o portal não tem importação — o usuário cola campo
@@ -432,10 +435,11 @@ export default function NfseTransmissaoDialog({
                 <li className="flex gap-2 text-sm">
                   <span className="font-semibold text-[#024756]">2.</span>
                   <p>
-                    <span className="font-medium">Assine e transmita fora do sistema.</span>{' '}
+                    <span className="font-medium">Assine o XML no SignatureKit.</span>{' '}
                     <span className="text-muted-foreground">
-                      No seu computador, com o certificado digital A1 da empresa, assine o XML e
-                      envie-o ao Emissor Nacional.
+                      Abra o assinador com o botão abaixo — ele roda no navegador e a senha do
+                      certificado A1 não sai do seu computador. Com o XML assinado, envie-o ao
+                      Emissor Nacional.
                     </span>
                   </p>
                 </li>
@@ -464,18 +468,31 @@ export default function NfseTransmissaoDialog({
                 </div>
               )}
 
-              <Button
-                className="bg-[#024756] hover:bg-[#024756]/90 text-white"
-                disabled={downloading}
-                onClick={handleDownloadXml}
-              >
-                {downloading ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                ) : (
-                  <Download className="mr-2 h-4 w-4" />
-                )}
-                {downloading ? 'Gerando XML…' : 'Baixar XML para assinatura'}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  className="bg-[#024756] hover:bg-[#024756]/90 text-white"
+                  disabled={downloading}
+                  onClick={handleDownloadXml}
+                >
+                  {downloading ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="mr-2 h-4 w-4" />
+                  )}
+                  {downloading ? 'Gerando XML…' : 'Baixar XML para assinatura'}
+                </Button>
+                <a
+                  href={SIGNATURE_KIT_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={buttonVariants({
+                    className: 'bg-[#C4510A] hover:bg-[#C4510A]/90 text-white',
+                  })}
+                >
+                  <ExternalLink className="mr-2 h-4 w-4" />
+                  Assinar XML — SignatureKit
+                </a>
+              </div>
             </div>
 
             {/* ---------- Emissão manual no portal (copiar/colar) ---------- */}

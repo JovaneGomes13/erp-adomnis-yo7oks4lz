@@ -17,6 +17,7 @@ import {
   Loader2,
   Receipt,
   Send,
+  FileSignature,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -56,6 +57,7 @@ import {
   type SaleRecord,
 } from '@/services/sales'
 import { getNfseEmitter, getNfseNote, findNoteByReceivableId, type NfseNote } from '@/services/nfse'
+import { downloadNfseDpsXml } from '@/services/nfse-dps-xml'
 import NfseForm, { type NfseFromReceivable } from '@/components/notas/NfseForm'
 import type { NfseEmitter } from '@/services/nfse'
 import NfseTransmissaoDialog from '@/components/notas/NfseTransmissaoDialog'
@@ -132,6 +134,7 @@ export default function VendasServicos() {
   const [transmitOpen, setTransmitOpen] = useState(false)
   const [nfseEmitter, setNfseEmitterState] = useState<NfseEmitter | null>(null)
   const [nfseEmitterForTransmit, setNfseEmitterForTransmit] = useState<NfseEmitter | null>(null)
+  const [downloadingDpsId, setDownloadingDpsId] = useState('')
 
   const loadData = useCallback(async () => {
     try {
@@ -330,6 +333,30 @@ export default function VendasServicos() {
         description: err?.message || 'Falha ao abrir a emissão.',
         variant: 'destructive',
       })
+    }
+  }
+
+  // Re-baixa o XML do DPS (não assinado) direto da lista de vendas — para assinar
+  // fora do sistema sem refazer o diálogo de transmissão.
+  const handleDownloadDps = async (row: SaleRow) => {
+    if (!row.nfse?.id) return
+    setDownloadingDpsId(row.nfse.id)
+    try {
+      const note = await getNfseNote(row.nfse.id)
+      const nomeArquivo = await downloadNfseDpsXml(note)
+      toast({
+        title: 'XML baixado',
+        description: `Arquivo ${nomeArquivo} pronto para assinatura.`,
+        className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+      })
+    } catch (err: any) {
+      toast({
+        title: 'Não foi possível baixar o XML',
+        description: err?.message || 'Falha ao gerar o XML do DPS. Tente novamente.',
+        variant: 'destructive',
+      })
+    } finally {
+      setDownloadingDpsId('')
     }
   }
 
@@ -681,6 +708,19 @@ export default function VendasServicos() {
                       {row.nfse && !isNfseAutorizadaStatus(row.nfse.status) && (
                         <DropdownMenuItem onClick={() => openTransmission(row)}>
                           <Send className="w-4 h-4 mr-2" /> Transmitir
+                        </DropdownMenuItem>
+                      )}
+                      {row.nfse && !isNfseAutorizadaStatus(row.nfse.status) && (
+                        <DropdownMenuItem
+                          onClick={() => void handleDownloadDps(row)}
+                          disabled={downloadingDpsId === row.nfse.id}
+                        >
+                          {downloadingDpsId === row.nfse.id ? (
+                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                          ) : (
+                            <FileSignature className="w-4 h-4 mr-2" />
+                          )}
+                          Baixar XML do DPS (assinatura)
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuItem onClick={() => window.print()}>
