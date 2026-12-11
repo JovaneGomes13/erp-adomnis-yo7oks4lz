@@ -172,6 +172,7 @@ const meiPdvChildren: NavItem[] = [
 
 const meiCadastros: NavItem[] = [
   { label: 'Clientes', to: '/cadastros/clientes', icon: Users },
+  { label: 'Fornecedores', to: '/cadastros/fornecedores', icon: Truck },
   { label: 'Produtos', to: '/cadastros/produtos', icon: Package },
 ]
 

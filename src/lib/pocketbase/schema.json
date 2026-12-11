@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-11T20:49:07.553Z",
+  "generatedAt": "2026-12-11T23:39:55.820Z",
   "collections": [
     {
       "name": "users",
@@ -461,10 +461,35 @@
           "required": false,
           "system": false,
           "collectionRef": "companies"
+        },
+        {
+          "name": "contact_name",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "address",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["Ativo", "Inativo"]
         }
       ],
       "indexes": [
-        "CREATE UNIQUE INDEX idx_suppliers_document_user ON suppliers (document, user_id)"
+        "CREATE UNIQUE INDEX `idx_suppliers_company_document` ON `suppliers` (company, document) WHERE coalesce(company, '') <> ''"
       ]
     },
     {
