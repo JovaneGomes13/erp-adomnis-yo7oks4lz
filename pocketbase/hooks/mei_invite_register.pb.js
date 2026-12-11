@@ -74,6 +74,8 @@ routerAdd(
         .toLowerCase()
       const password = String(body.password || '')
       const cnpj = String(body.cnpj || '').trim()
+      // Nome da PESSOA (opcional) — separado do nome do negócio/empresa.
+      const personName = String(body.person_name || '').trim()
 
       if (!token) return fail(400, 'NO_TOKEN', 'Link de convite inválido.')
       if (!name || name.length < 2)
@@ -127,7 +129,7 @@ routerAdd(
       const usersCol = $app.findCollectionByNameOrId('users')
       const user = new Record(usersCol)
       user.set('email', email)
-      user.set('name', name)
+      user.set('name', personName || name)
       user.set('password', password)
       user.set('company', company.id)
       $app.save(user)
@@ -160,6 +162,9 @@ routerAdd(
       // ---- 6) Marca o convite como usado ----------------------------------
       invite.set('used_count', Number(invite.get('used_count') || 0) + 1)
       invite.set('used_at', new Date().toISOString().replace('T', ' ').slice(0, 19) + 'Z')
+      // Guarda no convite qual empresa nasceu dele (painel do dono do ERP).
+      invite.set('company_name', name)
+      invite.set('company', company.id)
       $app.save(invite)
 
       return e.json(200, {

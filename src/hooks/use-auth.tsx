@@ -10,6 +10,10 @@ export type CompanyInfo = {
   phone?: string
   endereco?: string
   im?: string
+  /** MODO MEI: 'completa' (padrão/legado) | 'mei' — controla o menu enxuto. */
+  profile?: 'completa' | 'mei'
+  /** Início do trial de 30 dias (só empresas profile='mei'). */
+  trial_started_at?: string
 }
 
 interface AuthContextType {
@@ -49,6 +53,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           phone: c.phone || undefined,
           endereco: c.endereco || undefined,
           im: c.im || undefined,
+          profile: c.profile === 'mei' ? 'mei' : 'completa',
+          trial_started_at: c.trial_started_at || undefined,
         })
       } else {
         setCompany(null)

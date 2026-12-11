@@ -39,6 +39,7 @@ import ImportarXML from './pages/compras/ImportarXML'
 import VendasServicos from './pages/servicos/VendasServicos'
 import NotasFiscaisServicos from './pages/notas/NotasFiscaisServicos'
 import MinhaEmpresa from './pages/configuracoes/MinhaEmpresa'
+import ConvitePage from './pages/Convite'
 import NotFound from './pages/NotFound'
 import {
   OrcamentosPage,
@@ -109,6 +110,9 @@ const App = () => (
         <Routes>
           {/* Rota pública de login */}
           <Route path="/login" element={<Login />} />
+          {/* MODO MEI — página PÚBLICA de aceite do link de convite (fora do
+              RequireAuth): o convidado chega sem sessão, geralmente por celular. */}
+          <Route path="/convite/:token" element={<ConvitePage />} />
           {/* Demais rotas: protegidas por sessão válida */}
           <Route element={<RequireAuth />}>
             {/* /onboarding: renderizada direto pelo guard (sem Layout/menu),

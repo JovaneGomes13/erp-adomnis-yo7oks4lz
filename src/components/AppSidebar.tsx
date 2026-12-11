@@ -47,6 +47,8 @@ import {
   SidebarMenuItem,
 } from '@/components/ui/sidebar'
 import { cn } from '@/lib/utils'
+import { useAuth } from '@/hooks/use-auth'
+import { companyProfileOf } from '@/services/mei'
 
 type NavItem = {
   label: string
@@ -153,6 +155,56 @@ const collapsibleGroups: NavGroup[] = [
 ]
 
 export const sidebarGroups = collapsibleGroups
+
+/**
+ * MODO MEI — regra de visibilidade por perfil da empresa. NÃO muda nada para
+ * empresas 'completa' (incluindo a S2 Contabilidade): elas continuam com o
+ * menu de hoje. Para profile='mei' o menu é enxuto por decisão do usuário:
+ * Dashboard + PDV/Vendas/Estoque + Financeiro básico. NFS-e, Serviços,
+ * Conciliação, Bancos avançados e relatórios fiscais ficam OCULTOS.
+ * O PDV em si (rotas/internos) não é alterado — só o menu.
+ */
+const meiPdvChildren: NavItem[] = [
+  { label: 'Vendas por Vendedor', to: '/pdv/vendas-vendedor', icon: ShoppingCart },
+  { label: 'Estoque', to: '/estoque', icon: Package },
+  { label: 'Fechamento de Caixa', to: '/pdv/fechamento', icon: Calculator },
+]
+
+const meiCadastros: NavItem[] = [
+  { label: 'Clientes', to: '/cadastros/clientes', icon: Users },
+  { label: 'Produtos', to: '/cadastros/produtos', icon: Package },
+]
+
+const meiOperacao: NavItem[] = [
+  {
+    label: 'Financeiro',
+    to: '/financeiro/receber',
+    icon: ArrowUpToLine,
+    children: [
+      { label: 'Contas a Receber', to: '/financeiro/receber', icon: ArrowUpToLine },
+      { label: 'Contas a Pagar', to: '/financeiro/pagar', icon: Receipt },
+    ],
+  },
+]
+
+// MODO MEI: "Frente de Loja" enxuto — sem caixas múltiplos, notas de PDV ou
+// relatórios avançados. O PDV em si não muda (decisão fixa do usuário).
+const meiPdvItem: NavItem = {
+  label: 'Frente de Loja',
+  to: '/pdv',
+  icon: Terminal,
+  children: meiPdvChildren,
+}
+
+const meiConfiguracoes: NavItem[] = [
+  { label: 'Minha empresa', to: '/configuracoes/minha-empresa', icon: Building2 },
+]
+
+const meiGroups: NavGroup[] = [
+  { title: 'Cadastros', items: meiCadastros, defaultOpen: true },
+  { title: 'Operação', items: meiOperacao, defaultOpen: true },
+  { title: 'Configurações', items: meiConfiguracoes, defaultOpen: true },
+]
 
 function NavItemLink({ item, pathname }: { item: NavItem; pathname: string }) {
   const isActive = item.to !== undefined && pathname === item.to
@@ -265,6 +317,11 @@ function CollapsibleNavGroup({
 
 export function AppSidebar() {
   const location = useLocation()
+  const { user, company } = useAuth()
+  const isMei = companyProfileOf(company) === 'mei'
+  const groups = isMei ? meiGroups : collapsibleGroups
+
+  const pdv = isMei ? meiPdvItem : pdvItem
 
   // Persiste durante a sessão quais grupos estão abertos/fechados.
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
@@ -274,7 +331,7 @@ export function AppSidebar() {
     } catch {
       // sessionStorage indisponível — cai para o default abaixo
     }
-    return Object.fromEntries(collapsibleGroups.map((g) => [g.title, g.defaultOpen ?? false]))
+    return Object.fromEntries(groups.map((g) => [g.title, g.defaultOpen ?? false]))
   })
 
   useEffect(() => {
@@ -308,13 +365,13 @@ export function AppSidebar() {
         <div className="mx-2 my-1 border-t border-sidebar-border" />
 
         <SidebarMenu className="p-2 pt-0">
-          <CollapsibleNavItem item={pdvItem} pathname={location.pathname} />
+          <CollapsibleNavItem item={pdv} pathname={location.pathname} />
         </SidebarMenu>
 
         <div className="mx-2 my-1 border-t border-sidebar-border" />
 
         <SidebarMenu className="gap-1 p-2 pt-0">
-          {collapsibleGroups.map((group) => (
+          {groups.map((group) => (
             <CollapsibleNavGroup
               key={group.title}
               group={group}

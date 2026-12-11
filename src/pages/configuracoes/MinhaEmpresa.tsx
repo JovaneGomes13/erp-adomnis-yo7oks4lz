@@ -8,6 +8,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/hooks/use-toast'
 import NfseCertificadoA1Section from '@/components/configuracoes/NfseCertificadoA1Section'
+import MeiInvitesSection from '@/components/configuracoes/MeiInvitesSection'
+import { companyProfileOf } from '@/services/mei'
 import { Building2, AlertTriangle } from 'lucide-react'
 
 const fmtCnpj = (v: string) => {
@@ -234,6 +236,15 @@ export default function MinhaEmpresa() {
         <section id="nfse-certificado-a1" aria-label="NFS-e — Certificado Digital A1">
           <h2 className="mb-2 text-lg font-semibold">NFS-e</h2>
           <NfseCertificadoA1Section companyId={companyId} />
+        </section>
+      )}
+
+      {/* MODO MEI — Convites: visível SOMENTE para empresa perfil 'completa'
+          (o dono do ERP convida clientes MEI). Empresa MEI não convida. */}
+      {companyId && companyProfileOf(form) === 'completa' && (
+        <section aria-label="Convites MEI">
+          <h2 className="mb-2 text-lg font-semibold">Convites MEI</h2>
+          <MeiInvitesSection />
         </section>
       )}
     </div>

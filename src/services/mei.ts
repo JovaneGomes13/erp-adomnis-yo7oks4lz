@@ -21,6 +21,10 @@ export type MeiInvite = {
   used_count: number
   used_at: string
   created: string
+  /** Relation companies: id da empresa criada pelo convite ('' se pendente). */
+  company: string
+  /** Nome da empresa criada (via expand.company na listagem). */
+  company_created_name: string
 }
 
 export type TrialStatus = {
@@ -42,6 +46,9 @@ const toInvite = (r: any): MeiInvite => ({
   used_count: Number(r.used_count || 0),
   used_at: String(r.used_at || ''),
   created: String(r.created || ''),
+  // Empresa criada pelo convite (relation companies — expandida quando pedida).
+  company: r?.company?.id ?? r?.company ?? '',
+  company_created_name: String(r?.expand?.company?.name || ''),
 })
 
 /** Token aleatório URL-safe (código do convite no link /convite/<token>). */
@@ -59,6 +66,7 @@ export const getMyInvites = async (): Promise<MeiInvite[]> => {
   const list = await pb.collection('mei_invites').getFullList({
     sort: '-created',
     filter: "created_by = '" + (pb.authStore.record?.id || '') + "'",
+    expand: 'company',
   })
   return list.map(toInvite)
 }
@@ -118,3 +126,23 @@ export const getTrialStatus = (company: any): TrialStatus => {
 export const companyProfileOf = (company: any): 'completa' | 'mei' => {
   return String(company?.profile || '') === 'mei' ? 'mei' : 'completa'
 }
+
+/**
+ * Perfil da empresa do usuário LOGADO, lido direto do registro companies
+ * (users.company). 'completa' quando não há empresa ou falha de leitura —
+ * nunca esconde menu por erro de rede.
+ */
+export const getMyCompanyProfile = async (): Promise<'completa' | 'mei'> => {
+  const companyId = pb.authStore.record?.company
+  if (!companyId || typeof companyId !== 'string') return 'completa'
+  try {
+    const r = await pb.collection('companies').getOne(companyId)
+    return companyProfileOf(r)
+  } catch {
+    return 'completa'
+  }
+}
+
+/** Link absoluto de convite (domínio atual do app + /convite/<token>). */
+export const inviteUrlOf = (token: string): string =>
+  `${window.location.origin}/convite/${encodeURIComponent(token)}`

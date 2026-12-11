@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-11T16:10:15.489Z",
+  "generatedAt": "2026-12-11T16:26:27.636Z",
   "collections": [
     {
       "name": "users",
@@ -1540,6 +1540,19 @@
           "required": false,
           "system": false,
           "selectValues": ["comercio", "servicos", "ambos"]
+        },
+        {
+          "name": "profile",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["completa", "mei"]
+        },
+        {
+          "name": "trial_started_at",
+          "type": "date",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": []
@@ -2221,6 +2234,90 @@
         }
       ],
       "indexes": ["CREATE INDEX `idx_pdv_session_moves_session` ON `pdv_session_moves` (session)"]
+    },
+    {
+      "name": "mei_invites",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != '' && (created_by = @request.auth.id || company = @request.auth.company)",
+        "view": "@request.auth.id != '' && (created_by = @request.auth.id || company = @request.auth.company)",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != '' && (created_by = @request.auth.id || company = @request.auth.company)",
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "token",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "company_name",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "note",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "active",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "expires_at",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "used_count",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "used_at",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created_by",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": ["CREATE UNIQUE INDEX `idx_mei_invites_token` ON `mei_invites` (token)"]
     }
   ]
 }
