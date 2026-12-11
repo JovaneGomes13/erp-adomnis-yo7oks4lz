@@ -21,6 +21,7 @@ import {
 import { useToast } from '@/hooks/use-toast'
 import { createCustomer, updateCustomer, CustomerRecord } from '@/services/customers'
 import { extractFieldErrors } from '@/lib/pocketbase/errors'
+import { formatBrazilianField, formatCep, formatPhone, withBrMasks } from '@/lib/br-format'
 
 type Props = {
   customer?: CustomerRecord
@@ -38,6 +39,7 @@ const emptyForm: Partial<CustomerRecord> = {
   street: '',
   number: '',
   complement: '',
+  neighborhood: '',
   city: '',
   state: '',
   status: 'Ativo',
@@ -58,7 +60,7 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
 
   useEffect(() => {
     if (customer && open) {
-      setFormData(customer)
+      setFormData(withBrMasks(customer))
       setFieldErrors({})
     } else if (!customer && open) {
       setFormData(emptyForm)
@@ -67,10 +69,18 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
   }, [customer, open])
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }))
-    if (fieldErrors[e.target.name]) {
-      setFieldErrors((prev) => ({ ...prev, [e.target.name]: '' }))
+    const { name } = e.target
+    const value = formatBrazilianField(name, e.target.value)
+    // CEP recém-completado (8 dígitos) dispara a busca automática do endereço
+    const completesCep =
+      name === 'zip_code' &&
+      value.replace(/\D/g, '').length === 8 &&
+      (formData.zip_code ?? '').replace(/\D/g, '').length !== 8
+    setFormData((prev) => ({ ...prev, [name]: value }))
+    if (fieldErrors[name]) {
+      setFieldErrors((prev) => ({ ...prev, [name]: '' }))
     }
+    if (completesCep) void lookupCep(value)
   }
 
   const lookupDocument = async () => {
@@ -86,13 +96,14 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
           setFormData((prev) => ({
             ...prev,
             name: data.razao_social || data.nome_fantasia || prev.name,
-            zip_code: data.cep ? data.cep.replace(/^(\d{5})(\d{3})$/, '$1-$2') : prev.zip_code,
+            zip_code: data.cep ? formatCep(data.cep) : prev.zip_code,
             street: data.logradouro || prev.street,
             number: data.numero || prev.number,
             complement: data.complemento || prev.complement,
+            neighborhood: data.bairro || prev.neighborhood,
             city: data.municipio || prev.city,
             state: data.uf || prev.state,
-            phone: data.ddd_telefone_1 || prev.phone,
+            phone: formatPhone(data.ddd_telefone_1 || '') || prev.phone,
           }))
           toast({ title: 'Dados encontrados', description: 'Informações preenchidas com sucesso.' })
         } else {
@@ -115,8 +126,8 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
     }
   }
 
-  const lookupCep = async () => {
-    const cep = formData.zip_code?.replace(/\D/g, '')
+  const lookupCep = async (rawCep?: string) => {
+    const cep = (rawCep ?? formData.zip_code ?? '').replace(/\D/g, '')
     if (!cep || cep.length !== 8) return
 
     setIsLookingUpCep(true)
@@ -130,6 +141,7 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
           setFormData((prev) => ({
             ...prev,
             street: data.logradouro || prev.street,
+            neighborhood: data.bairro || prev.neighborhood,
             city: data.localidade || prev.city,
             state: data.uf || prev.state,
           }))
@@ -267,14 +279,14 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
                   name="zip_code"
                   value={formData.zip_code || ''}
                   onChange={handleChange}
-                  onBlur={lookupCep}
                   placeholder="00000-000"
                 />
                 <Button
                   type="button"
                   variant="outline"
                   size="icon"
-                  onClick={lookupCep}
+                  aria-label="Buscar endereço pelo CEP"
+                  onClick={() => lookupCep()}
                   disabled={isLookingUpCep}
                 >
                   {isLookingUpCep ? (
@@ -313,6 +325,16 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
                 value={formData.complement || ''}
                 onChange={handleChange}
                 placeholder="Sala, Apto, Bloco"
+              />
+            </div>
+
+            <div className="col-span-2 sm:col-span-1 space-y-2">
+              <Label>Bairro</Label>
+              <Input
+                name="neighborhood"
+                value={formData.neighborhood || ''}
+                onChange={handleChange}
+                placeholder="Ex: Centro"
               />
             </div>
 

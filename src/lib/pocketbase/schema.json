@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-11T23:46:40.073Z",
+  "generatedAt": "2026-12-11T23:54:39.352Z",
   "collections": [
     {
       "name": "users",
@@ -156,6 +156,12 @@
           "required": false,
           "system": false,
           "collectionRef": "companies"
+        },
+        {
+          "name": "neighborhood",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -486,6 +492,12 @@
           "required": false,
           "system": false,
           "selectValues": ["Ativo", "Inativo"]
+        },
+        {
+          "name": "neighborhood",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [

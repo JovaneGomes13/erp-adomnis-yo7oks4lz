@@ -22,6 +22,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/hooks/use-toast'
 import { createSupplier, updateSupplier, emptySupplier, SupplierRecord } from '@/services/suppliers'
 import { extractFieldErrors } from '@/lib/pocketbase/errors'
+import { formatBrazilianField, formatCep, formatPhone, withBrMasks } from '@/lib/br-format'
 
 type Props = {
   supplier?: SupplierRecord
@@ -53,7 +54,7 @@ export function FornecedorFormModal({
 
   useEffect(() => {
     if (supplier && open) {
-      setFormData(supplier)
+      setFormData(withBrMasks(supplier))
       setFieldErrors({})
     } else if (!supplier && open) {
       setFormData(emptySupplier)
@@ -62,10 +63,18 @@ export function FornecedorFormModal({
   }, [supplier, open])
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }))
-    if (fieldErrors[e.target.name]) {
-      setFieldErrors((prev) => ({ ...prev, [e.target.name]: '' }))
+    const { name } = e.target
+    const value = formatBrazilianField(name, e.target.value)
+    // CEP recém-completado (8 dígitos) dispara a busca automática do endereço
+    const completesCep =
+      name === 'zip_code' &&
+      value.replace(/\D/g, '').length === 8 &&
+      (formData.zip_code ?? '').replace(/\D/g, '').length !== 8
+    setFormData((prev) => ({ ...prev, [name]: value }))
+    if (fieldErrors[name]) {
+      setFieldErrors((prev) => ({ ...prev, [name]: '' }))
     }
+    if (completesCep) void lookupCep(value)
   }
 
   const lookupDocument = async () => {
@@ -81,13 +90,14 @@ export function FornecedorFormModal({
           setFormData((prev) => ({
             ...prev,
             name: data.razao_social || data.nome_fantasia || prev.name,
-            zip_code: data.cep ? data.cep.replace(/^(\d{5})(\d{3})$/, '$1-$2') : prev.zip_code,
+            zip_code: data.cep ? formatCep(data.cep) : prev.zip_code,
             street: data.logradouro || prev.street,
             number: data.numero || prev.number,
             complement: data.complemento || prev.complement,
+            neighborhood: data.bairro || prev.neighborhood,
             city: data.municipio || prev.city,
             state: data.uf || prev.state,
-            phone: data.ddd_telefone_1 || prev.phone,
+            phone: formatPhone(data.ddd_telefone_1 || '') || prev.phone,
             email: data.email || prev.email,
           }))
           toast({ title: 'Dados encontrados', description: 'Informações preenchidas com sucesso.' })
@@ -111,8 +121,8 @@ export function FornecedorFormModal({
     }
   }
 
-  const lookupCep = async () => {
-    const cep = formData.zip_code?.replace(/\D/g, '')
+  const lookupCep = async (rawCep?: string) => {
+    const cep = (rawCep ?? formData.zip_code ?? '').replace(/\D/g, '')
     if (!cep || cep.length !== 8) return
 
     setIsLookingUpCep(true)
@@ -126,6 +136,7 @@ export function FornecedorFormModal({
           setFormData((prev) => ({
             ...prev,
             street: data.logradouro || prev.street,
+            neighborhood: data.bairro || prev.neighborhood,
             city: data.localidade || prev.city,
             state: data.uf || prev.state,
           }))
@@ -286,7 +297,6 @@ export function FornecedorFormModal({
                   name="zip_code"
                   value={formData.zip_code || ''}
                   onChange={handleChange}
-                  onBlur={lookupCep}
                   placeholder="00000-000"
                 />
                 <Button
@@ -294,7 +304,7 @@ export function FornecedorFormModal({
                   variant="outline"
                   size="icon"
                   aria-label="Buscar endereço pelo CEP"
-                  onClick={lookupCep}
+                  onClick={() => lookupCep()}
                   disabled={isLookingUpCep}
                 >
                   {isLookingUpCep ? (
@@ -336,6 +346,17 @@ export function FornecedorFormModal({
                 value={formData.complement || ''}
                 onChange={handleChange}
                 placeholder="Sala, Apto, Bloco"
+              />
+            </div>
+
+            <div className="col-span-2 sm:col-span-1 space-y-2">
+              <Label htmlFor="fornecedor-neighborhood">Bairro</Label>
+              <Input
+                id="fornecedor-neighborhood"
+                name="neighborhood"
+                value={formData.neighborhood || ''}
+                onChange={handleChange}
+                placeholder="Ex: Centro"
               />
             </div>
 

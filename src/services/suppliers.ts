@@ -18,6 +18,7 @@ export type SupplierRecord = {
   street: string
   number: string
   complement: string
+  neighborhood: string
   city: string
   state: string
   address: string
@@ -37,6 +38,7 @@ export const emptySupplier: Partial<SupplierRecord> = {
   street: '',
   number: '',
   complement: '',
+  neighborhood: '',
   city: '',
   state: '',
   address: '',

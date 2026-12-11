@@ -12,6 +12,7 @@ export type CustomerRecord = {
   street: string
   number: string
   complement: string
+  neighborhood: string
   city: string
   state: string
   status: 'Ativo' | 'Inativo'
