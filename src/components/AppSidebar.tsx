@@ -183,6 +183,10 @@ const meiOperacao: NavItem[] = [
     children: [
       { label: 'Contas a Receber', to: '/financeiro/receber', icon: ArrowUpToLine },
       { label: 'Contas a Pagar', to: '/financeiro/pagar', icon: Receipt },
+      // Cadastros básicos pedidos pelo usuário MEI: contas bancárias e plano
+      // de contas — MESMAS telas/rotas do ERP completo, sem mudar comportamento.
+      { label: 'Contas', to: '/financeiro/contas', icon: Landmark },
+      { label: 'Plano de Contas', to: '/financeiro/categorias', icon: FolderTree },
     ],
   },
 ]

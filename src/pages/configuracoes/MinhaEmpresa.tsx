@@ -239,12 +239,18 @@ export default function MinhaEmpresa() {
         </section>
       )}
 
-      {/* MODO MEI — Convites: visível SOMENTE para empresa perfil 'completa'
-          (o dono do ERP convida clientes MEI). Empresa MEI não convida. */}
-      {companyId && companyProfileOf(form) === 'completa' && (
-        <section aria-label="Convites MEI">
-          <h2 className="mb-2 text-lg font-semibold">Convites MEI</h2>
-          <MeiInvitesSection />
+      {/* MODO MEI — Convites visíveis para os DOIS perfis (decisão do usuário:
+          o MEI também indica o ERP a um amigo via link). Muda só a apresentação:
+          'completa' = "Convites MEI" (dono convida clientes); 'mei' =
+          "Convide um amigo". Mesma coleção mei_invites, mesma lógica. */}
+      {companyId && form && (
+        <section
+          aria-label={companyProfileOf(form) === 'mei' ? 'Convide um amigo' : 'Convites MEI'}
+        >
+          <h2 className="mb-2 text-lg font-semibold">
+            {companyProfileOf(form) === 'mei' ? 'Convide um amigo' : 'Convites MEI'}
+          </h2>
+          <MeiInvitesSection variant={companyProfileOf(form)} />
         </section>
       )}
     </div>

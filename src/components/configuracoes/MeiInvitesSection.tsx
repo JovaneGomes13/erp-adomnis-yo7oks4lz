@@ -16,12 +16,27 @@ import { brl } from '@/lib/format'
 import { Check, Copy, Link2, Loader2, MailPlus, Trash2 } from 'lucide-react'
 
 /**
- * MODO MEI — seção "Convites MEI" da tela Minha Empresa. Visível SOMENTE para
- * empresa perfil 'completa' (o dono do ERP convida clientes MEI). Gera link
- * público /convite/<token>, lista convites (token, data, status, empresa
- * criada) e copia o link. Cobrança pós-trial é MANUAL (R$ 49,70/mês
- * combinado fora do app — sem gateway).
+ * MODO MEI — seção de convites da tela Minha Empresa, com APRESENTAÇÃO por
+ * perfil (a lógica de convite/coleção mei_invites é a mesma para os dois):
+ * - variant='completa' (padrão, dono do ERP/S2): título "Convites MEI" —
+ *   convida clientes MEI e combina a cobrança manual (R$ 49,70/mês).
+ * - variant='mei' (empresa MEI logada): título "Convide um amigo" — o amigo
+ *   ganha conta própria MEI com 30 dias grátis (empresa nova independente).
+ * Gera link público /convite/<token>, lista convites e copia o link. Sem
+ * gateway: a cobrança pós-trial segue manual, fora do app.
  */
+const VARIANT_COPY = {
+  completa: {
+    title: 'Convites MEI',
+    description:
+      'Gere um link de convite e envie a um cliente MEI. Quem acessar cria a conta com 30 dias grátis e depois paga R$ {preco}/mês — cobrança combinada manualmente com você, sem pagamento pelo app.',
+  },
+  mei: {
+    title: 'Convide um amigo',
+    description:
+      'Conhece algum amigo que também é MEI? Mande este link: ele cria a própria conta MEI com 30 dias grátis — uma empresa nova e independente, separada da sua.',
+  },
+} as const
 
 const fmtDateTime = (iso: string) => {
   if (!iso) return '—'
@@ -30,7 +45,11 @@ const fmtDateTime = (iso: string) => {
   return d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 }
 
-export default function MeiInvitesSection() {
+export default function MeiInvitesSection({
+  variant = 'completa',
+}: {
+  variant?: 'completa' | 'mei'
+}) {
   const { toast } = useToast()
   const [invites, setInvites] = useState<MeiInvite[] | null>(null)
   const [note, setNote] = useState('')
@@ -122,16 +141,18 @@ export default function MeiInvitesSection() {
     }
   }
 
+  const copy = VARIANT_COPY[variant]
+
   return (
     <Card className="max-w-xl">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <MailPlus className="h-5 w-5 text-[#C4510A]" aria-hidden="true" /> Convites MEI
+          <MailPlus className="h-5 w-5 text-[#C4510A]" aria-hidden="true" /> {copy.title}
         </CardTitle>
         <CardDescription>
-          Gere um link de convite e envie a um cliente MEI. Quem acessar cria a conta com 30 dias
-          grátis e depois paga R$ {brl(49.7).replace('R$', 'R$ ').trim()}/mês — cobrança combinada
-          manualmente com você, sem pagamento pelo app.
+          {variant === 'completa'
+            ? copy.description.replace('{preco}', brl(49.7).replace('R$', 'R$ ').trim())
+            : copy.description}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

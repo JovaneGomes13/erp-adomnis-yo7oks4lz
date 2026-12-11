@@ -76,6 +76,9 @@ export default function ContasReceber() {
   // Fluxo venda de serviços -> cobrança -> NFS-e: emissão de nota VINCULADA a um
   // título existente (sem criar segundo título).
   const [nfseEmitter, setNfseEmitter] = useState<NfseEmitter | null>(null)
+  // Referência a busy usada no DropdownMenuItem — o setter era chamado sem
+  // declarar o state (ReferenceError derrubava o clique em "Emitir NFS-e").
+  const [nfseCheckBusy, setNfseCheckBusy] = useState(false)
   const [nfseFrom, setNfseFrom] = useState<NfseFromReceivable | null>(null)
   const [nfseOpen, setNfseOpen] = useState(false)
   const [nfseBlockMsg, setNfseBlockMsg] = useState('')
@@ -298,7 +301,10 @@ export default function ContasReceber() {
                     {new Date(conta.due_date).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}
                   </TableCell>
                   <TableCell className="text-right font-medium text-emerald-600">
-                    R$ {conta.amount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    R${' '}
+                    {(Number(conta.amount) || 0).toLocaleString('pt-BR', {
+                      minimumFractionDigits: 2,
+                    })}
                   </TableCell>
                   <TableCell>{getStatusBadge(conta.status)}</TableCell>
                   <TableCell className="text-right">
@@ -311,7 +317,10 @@ export default function ContasReceber() {
                       <DropdownMenuContent align="end">
                         {conta.status === 'Pendente' && (
                           <>
-                            <DropdownMenuItem onClick={() => handleEmitirNfse(conta)}>
+                            <DropdownMenuItem
+                              onClick={() => handleEmitirNfse(conta)}
+                              disabled={nfseCheckBusy}
+                            >
                               <ScrollText className="w-4 h-4 mr-2 text-[#024756]" /> Emitir NFS-e
                             </DropdownMenuItem>
                             <DropdownMenuItem
@@ -335,7 +344,10 @@ export default function ContasReceber() {
                         {/* Venda à vista gera título já Recebido — o usuário
                             precisa poder emitir a NFS-e dele também. */}
                         {conta.status === 'Recebido' && (
-                          <DropdownMenuItem onClick={() => handleEmitirNfse(conta)}>
+                          <DropdownMenuItem
+                            onClick={() => handleEmitirNfse(conta)}
+                            disabled={nfseCheckBusy}
+                          >
                             <ScrollText className="w-4 h-4 mr-2 text-[#024756]" /> Emitir NFS-e
                           </DropdownMenuItem>
                         )}
