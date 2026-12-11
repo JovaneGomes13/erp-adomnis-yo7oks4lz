@@ -31,8 +31,8 @@ import { getCashFlowData, getSalesChartData } from '@/services/dashboard-charts'
 import type { CashFlowPoint, SalesPoint } from '@/services/dashboard-charts'
 import { useRealtime } from '@/hooks/use-realtime'
 import { useAuth } from '@/hooks/use-auth'
-import { getTrialStatus } from '@/services/mei'
 import MeiTrialBanner from '@/components/dashboard/MeiTrialBanner'
+import { getTrialStatus } from '@/services/mei'
 
 // Converte qualquer formato de data (string 'YYYY-MM-DD HH:mm:ss', ISO com 'T',
 // ou Date já convertido pelo SDK) em 'YYYY-MM-DD', sem depender do fuso: datas
@@ -57,7 +57,7 @@ function todayLocal(): string {
 }
 
 export default function Index() {
-  const { company } = useAuth()
+  const { company, loading: companyLoading } = useAuth()
   const [cashFlowData, setCashFlowData] = useState<CashFlowPoint[]>([])
   const [salesData, setSalesChartData] = useState<SalesPoint[]>([])
   const [data, setData] = useState({
@@ -192,7 +192,7 @@ export default function Index() {
 
   return (
     <div className="space-y-6 animate-fade-in-up">
-      <MeiTrialBanner status={getTrialStatus(company)} />
+      <MeiTrialBanner status={company ? getTrialStatus(company) : null} loading={companyLoading} />
       <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 bg-white p-6 rounded-xl border border-[#e6e6e6] shadow-sm">
         <div>
           <h1 className="text-2xl font-bold text-[#024756] tracking-tight">Visão Geral</h1>

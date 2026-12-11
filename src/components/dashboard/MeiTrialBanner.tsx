@@ -1,21 +1,22 @@
 import { Loader2 } from 'lucide-react'
+import type { TrialStatus } from '@/services/mei'
 
 /**
  * MODO MEI — banner do trial de 30 dias no topo do dashboard.
  *
- * Mostrado SOMENTE para empresas com profile='mei'. Cores da paleta do
- * projeto (#C4510A). A cobrança pós-trial (R$ 49,70/mês) é MANUAL — sem
- * gateway, sem botão de pagamento aqui.
+ * Recebe o status pronto (services/mei.ts getTrialStatus(company)) e
+ * renderiza null para empresa 'completa' (inclui legado/perfil vazio) —
+ * nunca quebra o dashboard. Cores da paleta do projeto (#C4510A).
+ * A cobrança pós-trial (R$ 49,70/mês) é MANUAL — sem gateway, sem botão
+ * de pagamento aqui.
  */
 export default function MeiTrialBanner({
-  daysLeft,
-  totalDays,
-  expired,
+  status,
+  loading = false,
 }: {
-  daysLeft: number
-  totalDays: number
-  expired: boolean
-  /** Indica que o perfil/trial ainda está carregando — mostra um esqueleto. */
+  /** Estado do trial da empresa; null enquanto a empresa ainda não carregou. */
+  status: TrialStatus | null
+  /** True enquanto o auth context ainda resolve a empresa — mostra um esqueleto. */
   loading?: boolean
 }) {
   if (loading) {
@@ -29,6 +30,12 @@ export default function MeiTrialBanner({
       </div>
     )
   }
+
+  // Empresa 'completa' (ou perfil vazio/legado) OU empresa Mei fora do trial:
+  // nenhum banner — o dashboard segue normal, sem erro.
+  if (!status || !status.inTrial) return null
+
+  const { daysLeft, totalDays, expired } = status
 
   return (
     <div
