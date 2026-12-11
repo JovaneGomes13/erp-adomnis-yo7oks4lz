@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Search, Pencil, Trash2, Loader2 } from 'lucide-react'
+import { Search, Pencil, Trash2, Loader2, Plus } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
