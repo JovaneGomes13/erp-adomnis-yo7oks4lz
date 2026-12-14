@@ -42,12 +42,12 @@ import MinhaEmpresa from './pages/configuracoes/MinhaEmpresa'
 import ConvitePage from './pages/Convite'
 import NotFound from './pages/NotFound'
 import {
-  OrcamentosPage,
   ContratosPage,
   OrdensServicoPage,
   ConsultaSerasaPage,
   TransportadorasPage,
 } from './pages/coming-soon'
+import Orcamentos from './pages/servicos/Orcamentos'
 
 /**
  * Proteção de rotas: sem sessão válida, REDIRECIONA para /login em vez de
@@ -384,7 +384,14 @@ const App = () => (
                   </ErrorBoundary>
                 }
               />
-              <Route path="/servicos/orcamentos" element={<OrcamentosPage />} />
+              <Route
+                path="/servicos/orcamentos"
+                element={
+                  <ErrorBoundary>
+                    <Orcamentos />
+                  </ErrorBoundary>
+                }
+              />
               <Route path="/servicos/contratos" element={<ContratosPage />} />
               <Route path="/servicos/ordens-de-servico" element={<OrdensServicoPage />} />
               <Route path="/servicos/consulta-serasa" element={<ConsultaSerasaPage />} />
