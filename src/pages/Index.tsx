@@ -74,13 +74,21 @@ export default function Index() {
 
   const loadData = async () => {
     try {
-      const [ap, ar, banks, sales, products] = await Promise.all([
+      const [ap, ar, banks, sales, products, quotesConverted] = await Promise.all([
         getAccountsPayable(),
         getAccountsReceivable(),
         getBankAccounts(),
         getSales(),
         pb.collection('products').getFullList({ filter: withCompanyFilter() }),
+        // Vendas nascidas de orçamento aparecem em "A Receber" (título), não no KPI de vendas.
+        pb.collection('quotes').getFullList({
+          filter: withCompanyFilter('converted_sale_id != ""'),
+          fields: 'converted_sale_id',
+        }),
       ])
+      const saleIdsDeOrcamento = new Set(
+        (quotesConverted || []).map((q: any) => String(q.converted_sale_id || '')),
+      )
 
       const todayStr = todayLocal()
       let pT = 0,
@@ -122,6 +130,10 @@ export default function Index() {
 
       sales.forEach((s) => {
         try {
+          // KPI "Vendas de hoje": vendas canceladas e vendas geradas por orçamento
+          // não entram (o recebível delas aparece em "A Receber", não aqui).
+          if (/cancel/i.test(String(s.status ?? ''))) return
+          if (saleIdsDeOrcamento.has(s.id)) return
           if (dayOf(s.created) === todayStr) sT += Number(s.total) || 0
         } catch (e) {
           console.error('Venda com dados inválidos', s?.id, e)
@@ -202,7 +214,7 @@ export default function Index() {
         </div>
         <div className="flex flex-wrap items-center gap-3 w-full xl:w-auto">
           <div className="flex-1 sm:flex-none flex items-center bg-[#D96B27]/10 text-[#024756] px-4 py-2 rounded-lg font-medium shadow-sm border border-[#D96B27]/30">
-            <Store className="w-4 h-4 mr-2" /> Vendas PDV Hoje: R${' '}
+            <Store className="w-4 h-4 mr-2" /> Vendas de hoje: R${' '}
             {data.salesToday.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
           </div>
           <Button

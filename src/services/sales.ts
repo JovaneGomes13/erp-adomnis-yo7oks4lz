@@ -69,6 +69,15 @@ export async function deleteSaleCascade(
 ): Promise<void> {
   const progress = opts?.onProgress ?? (() => {})
 
+  // 1b) orçamentos que apontavam para esta venda voltam a 'aprovado' (sem link
+  // para venda apagada; podem ser reconvertidos)
+  const orcamentos = await pb.collection('quotes').getFullList({
+    filter: withCompanyFilter(`converted_sale_id = "${saleId}"`),
+  })
+  for (const q of orcamentos) {
+    await pb.collection('quotes').update(q.id, { status: 'aprovado', converted_sale_id: '' })
+  }
+
   // 2) títulos vinculados à venda (e notas NFS-e deles)
   const receivables = await pb.collection('accounts_receivable').getFullList({
     filter: withCompanyFilter(`sale_id = "${saleId}"`),

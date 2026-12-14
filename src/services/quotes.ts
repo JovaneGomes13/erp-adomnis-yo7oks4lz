@@ -1,5 +1,6 @@
 import pb from '@/lib/pocketbase/client'
 import { withCompanyFilter, strictCompanyFilter, withCompany } from '@/lib/company'
+import { deleteSaleCascade } from '@/services/sales'
 
 /**
  * ORÇAMENTOS DE PRODUTOS (estilo Conta Azul) — serviço de leitura/escrita.
@@ -165,8 +166,45 @@ export async function updateQuote(
   return normalizeQuote(record)
 }
 
-/** Exclusão em cascata manual: itens primeiro, depois o orçamento. */
+/**
+ * Exclusão de orçamento. Se já virou venda, a venda sai junto (título a receber,
+ * itens) para não sobrar venda órfã em Vendas de Serviços. Bloqueia, sem apagar
+ * nada, se o título já foi RECEBIDO ou se a NFS-e vinculada está emitida: aí o
+ * dinheiro/fiscal já se moveu e precisa ser estornado antes.
+ */
 export async function deleteQuote(id: string): Promise<void> {
+  const quote = await pb.collection('quotes').getOne(id)
+  const saleId = String(quote.converted_sale_id || '')
+  if (saleId) {
+    const saleExiste = await pb
+      .collection('sales')
+      .getOne(saleId)
+      .then(
+        () => true,
+        () => false,
+      )
+    if (saleExiste) {
+      const titulos = await pb.collection('accounts_receivable').getFullList({
+        filter: withCompanyFilter(`sale_id = "${saleId}"`),
+      })
+      if (titulos.some((t) => t.status === 'Recebido')) {
+        throw new Error(
+          'Este orçamento já tem recebimento registrado. Estorne o recebimento no Contas a Receber antes de excluir.',
+        )
+      }
+      for (const t of titulos) {
+        const notas = await pb.collection('nfse_notes').getFullList({
+          filter: withCompanyFilter(`receivable_id = "${t.id}"`),
+        })
+        if (notas.some((n) => n.status === 'autorizada' || n.status === 'transmitida')) {
+          throw new Error(
+            'Este orçamento tem NFS-e emitida vinculada. Cancele a nota antes de excluir o orçamento.',
+          )
+        }
+      }
+      await deleteSaleCascade(saleId)
+    }
+  }
   const existing = await pb.collection('quote_items').getFullList({
     filter: strictCompanyFilter(`quote_id="${id}"`),
   })

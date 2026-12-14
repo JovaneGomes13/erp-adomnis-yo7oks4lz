@@ -1,6 +1,7 @@
 import pb from '@/lib/pocketbase/client'
 import { withCompany, withCompanyFilter, strictCompanyFilter } from '@/lib/company'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
+import { deleteSaleCascade } from '@/services/sales'
 
 /**
  * Conversão de orçamento em venda de serviço — espelha o caminho da venda
@@ -71,77 +72,84 @@ export async function createQuoteSale(quote: {
       throw new Error('Falha ao criar a venda: ' + getErrorMessage(err))
     })
 
-  // 2) Título a receber EM ABERTO (status 'Pendente', SEM bank_account_id e SEM
-  // receipt_date) — mesma forma do título da venda manual parcelada. O
-  // recebimento é um passo explícito do usuário no Contas a Receber: lá ele
-  // escolhe a conta bancária/caixa e a data, e o hook on_receivable_update cria
-  // a movimentação bancária de Entrada (o caixa/banco se move só nesse momento).
-  // Nenhum bank_transaction nasce aqui — conciliação e saldos ficam limpos.
-  await pb
-    .collection('accounts_receivable')
-    .create(
-      withCompany({
-        user_id,
-        customer_id: quote.customer_id || undefined,
-        sale_id: sale.id,
-        category_id,
-        description: 'Venda de serviço (orçamento nº ' + (Number(quote.number) || 0) + ')',
-        amount: total,
-        status: 'Pendente',
-        competence_date: toDateTime(quote.issue_date),
-        due_date: toDateTime(datePlus30(quote.issue_date) || quote.issue_date),
-      }),
-    )
-    .catch((err) => {
-      throw new Error('Falha ao criar o título a receber: ' + getErrorMessage(err))
-    })
-
-  // 3) Itens da venda — item_kind='servico' + product_id (mesmo padrão da
-  // venda manual sem "Detalhar itens": sale_items via servicoSelecionadoId).
-  const items = await getQuoteItems(quote.id)
-  const itensValidos = items.filter(
-    (it) => (it.description || '').trim() !== '' || (Number(it.total_price) || 0) > 0,
-  )
-  // Fallback: orçamento sem itens gravados (não deveria ocorrer — o formulário
-  // exige pelo menos um) vira um único item com o total do orçamento.
-  if (!itensValidos.length) {
-    itensValidos.push({
-      product_id: '',
-      description: 'Serviço (orçamento nº ' + (Number(quote.number) || 0) + ')',
-      quantity: 1,
-      unit_price: total,
-      discount: 0,
-      total_price: total,
-    })
-  }
-  for (const it of itensValidos) {
-    if (!it.product_id && !(it.description || '').trim()) continue
+  // Se qualquer passo abaixo falhar, a venda já criada é desfeita (sem venda
+  // órfã em Vendas de Serviços para um orçamento que não foi convertido).
+  try {
+    // 2) Título a receber EM ABERTO (status 'Pendente', SEM bank_account_id e SEM
+    // receipt_date) — mesma forma do título da venda manual parcelada. O
+    // recebimento é um passo explícito do usuário no Contas a Receber: lá ele
+    // escolhe a conta bancária/caixa e a data, e o hook on_receivable_update cria
+    // a movimentação bancária de Entrada (o caixa/banco se move só nesse momento).
+    // Nenhum bank_transaction nasce aqui — conciliação e saldos ficam limpos.
     await pb
-      .collection('sale_items')
+      .collection('accounts_receivable')
       .create(
         withCompany({
           user_id,
+          customer_id: quote.customer_id || undefined,
           sale_id: sale.id,
-          product_id: it.product_id || undefined,
-          description: it.description || 'Serviço',
-          item_kind: 'servico',
-          quantity: Number(it.quantity) || 1,
-          unit_price: Number(it.unit_price) || 0,
-          total_price: Number(it.total_price) || 0,
+          category_id,
+          description: 'Venda de serviço (orçamento nº ' + (Number(quote.number) || 0) + ')',
+          amount: total,
+          status: 'Pendente',
+          competence_date: toDateTime(quote.issue_date),
+          due_date: toDateTime(datePlus30(quote.issue_date) || quote.issue_date),
         }),
       )
       .catch((err) => {
-        throw new Error('Falha ao gravar os itens da venda: ' + getErrorMessage(err))
+        throw new Error('Falha ao criar o título a receber: ' + getErrorMessage(err))
       })
-  }
 
-  // 4) Orçamento vira 'convertido' e guarda a venda gerada.
-  await pb
-    .collection('quotes')
-    .update(quote.id, { status: 'convertido', converted_sale_id: sale.id })
-    .catch((err) => {
-      throw new Error('Falha ao atualizar o orçamento: ' + getErrorMessage(err))
-    })
+    // 3) Itens da venda — item_kind='servico' + product_id (mesmo padrão da
+    // venda manual sem "Detalhar itens": sale_items via servicoSelecionadoId).
+    const items = await getQuoteItems(quote.id)
+    const itensValidos = items.filter(
+      (it) => (it.description || '').trim() !== '' || (Number(it.total_price) || 0) > 0,
+    )
+    // Fallback: orçamento sem itens gravados (não deveria ocorrer — o formulário
+    // exige pelo menos um) vira um único item com o total do orçamento.
+    if (!itensValidos.length) {
+      itensValidos.push({
+        product_id: '',
+        description: 'Serviço (orçamento nº ' + (Number(quote.number) || 0) + ')',
+        quantity: 1,
+        unit_price: total,
+        discount: 0,
+        total_price: total,
+      })
+    }
+    for (const it of itensValidos) {
+      if (!it.product_id && !(it.description || '').trim()) continue
+      await pb
+        .collection('sale_items')
+        .create(
+          withCompany({
+            user_id,
+            sale_id: sale.id,
+            product_id: it.product_id || undefined,
+            description: it.description || 'Serviço',
+            item_kind: 'servico',
+            quantity: Number(it.quantity) || 1,
+            unit_price: Number(it.unit_price) || 0,
+            total_price: Number(it.total_price) || 0,
+          }),
+        )
+        .catch((err) => {
+          throw new Error('Falha ao gravar os itens da venda: ' + getErrorMessage(err))
+        })
+    }
+
+    // 4) Orçamento vira 'convertido' e guarda a venda gerada.
+    await pb
+      .collection('quotes')
+      .update(quote.id, { status: 'convertido', converted_sale_id: sale.id })
+      .catch((err) => {
+        throw new Error('Falha ao atualizar o orçamento: ' + getErrorMessage(err))
+      })
+  } catch (err) {
+    await deleteSaleCascade(sale.id).catch(() => undefined)
+    throw err
+  }
 
   return sale.id
 }
