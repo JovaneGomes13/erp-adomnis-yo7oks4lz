@@ -141,7 +141,8 @@ export function Orcamentos() {
       await updateQuoteStatus(converting.id, 'convertido', { converted_sale_id: saleId })
       toast({
         title: 'Orçamento convertido em venda!',
-        description: `Venda criada com itens e título a receber. Nº do orçamento ${converting.number}.`,
+        description:
+          'Venda criada e título a receber em aberto gerado — receba-o em Financeiro > Contas a Receber para registrar a entrada no caixa.',
         className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
       })
       setConverting(null)
@@ -416,10 +417,12 @@ export function Orcamentos() {
               Converter orçamento nº {converting?.number} em venda?
             </AlertDialogTitle>
             <AlertDialogDescription>
-              Será criada uma venda de serviço com os itens e valores do orçamento, um título a
-              receber no valor de <strong>{brl(Number(converting?.total) || 0)}</strong> (vencimento
-              hoje) e o status do orçamento passará a ser <strong>Convertido</strong>. Esta ação não
-              pode ser desfeita pelo orçamento.
+              Será criada uma venda de serviço com os itens e valores do orçamento e um título a
+              receber EM ABERTO no valor de <strong>{brl(Number(converting?.total) || 0)}</strong>{' '}
+              (vencimento em 30 dias). Depois, receba o título em{' '}
+              <strong>Financeiro &gt; Contas a Receber</strong> (escolha a conta bancária/caixa e a
+              data) — é isso que registra a entrada no caixa. O status do orçamento passará a ser{' '}
+              <strong>Convertido</strong>. Esta ação não pode ser desfeita pelo orçamento.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

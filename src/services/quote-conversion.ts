@@ -1,19 +1,24 @@
 import pb from '@/lib/pocketbase/client'
-import { withCompany, withCompanyFilter, strictCompanyFilter } from '@/lib/company'
+import { withCompany, strictCompanyFilter } from '@/lib/company'
 import { getErrorMessage } from '@/lib/pocketbase/errors'
 
 /**
- * Conversão de orçamento em venda de serviço — reproduz EXATAMENTE o caminho
- * da venda manual (NovaVendaServicoModal):
- *   1. sales (status 'Aprovado', customer_id, category_id, due_date, totals)
- *   2. accounts_receivable (status 'Recebido' + bank_account_id + category_id →
- *      hook on_title_settlement cria a movimentação bancária de Entrada; hook
- *      on_receivable_update EXIGE bank_account_id quando status='Recebido')
+ * Conversão de orçamento em venda de serviço — espelha o caminho da venda
+ * manual PARCELADA (NovaVendaServicoModal):
+ *   1. sales (status 'Aprovado', payment_method, total)
+ *   2. accounts_receivable — título EM ABERTO (status 'Pendente' + category_id,
+ *      SEM bank_account_id e SEM receipt_date): igual ao título da venda
+ *      manual parcelada. O recebimento é um passo EXPLÍCITO do usuário no
+ *      Contas a Receber (escolha da conta + data) → hook on_receivable_update
+ *      cria a movimentação bancária de Entrada e on_bank_transaction_balance
+ *      sobe o saldo. A DRE soma o título pelo regime de competência
+ *      (competence_date/due_date), então continua refletindo a receita.
  *   3. sale_items (item_kind='servico', product_id + description + valores)
  *
- * Causa do bug "Failed to create record": o título ia com status 'Recebido'
- * SEM bank_account_id e SEM category_id — o hook on_receivable_update
- * rejeitava o create (400 "Failed to create record").
+ * Histórico: numa rodada anterior o título ia pré-recebido ('Recebido' +
+ * bank_account_id na 1ª conta) para disparar o settlement de uma vez — o
+ * usuário reportou que isso pulava o fluxo de recebimento e o caixa nunca se
+ * movia. Agora o título nasce em aberto (padrão Conta Azul).
  */
 export async function createQuoteSale(quote: {
   id: string
@@ -27,28 +32,6 @@ export async function createQuoteSale(quote: {
   if (!user_id) throw new Error('Usuário não autenticado')
 
   const total = Math.round((Number(quote.total) || 0) * 100) / 100
-
-  // Mesma escolha de conta da venda manual: primeira conta da empresa (a
-  // coleção bank_accounts não tem campo active/is_active no schema — a venda
-  // manual usa a primeira da lista). O hook on_receivable_update rejeita título
-  // 'Recebido' sem bank_account_id.
-  let bank_account_id = ''
-  try {
-    const contas = await pb.collection('bank_accounts').getFullList({
-      filter: withCompanyFilter(),
-      sort: 'created',
-      fields: 'id',
-    })
-    bank_account_id = contas[0]?.id || ''
-  } catch (err) {
-    console.error('quote-conversion: falha ao buscar contas financeiras', err)
-    throw new Error(
-      'Não foi possível carregar suas contas financeiras. Verifique a conexão e tente novamente.',
-    )
-  }
-  if (!bank_account_id) {
-    throw new Error('Cadastre uma conta financeira/bancária antes de converter o orçamento.')
-  }
 
   // Mesma escolha de categoria da venda manual: primeira categoria de Receita
   // (campo type, select Receita|Despesa — não existe "group"/"code" no schema).
@@ -88,9 +71,12 @@ export async function createQuoteSale(quote: {
       throw new Error('Falha ao criar a venda: ' + getErrorMessage(err))
     })
 
-  // 2) Título a receber — mesmo payload da venda manual (Recebido + conta +
-  // categoria). hook on_title_settlement / on_receivable_update criam a
-  // movimentação bancária de Entrada na data do recebimento.
+  // 2) Título a receber EM ABERTO (status 'Pendente', SEM bank_account_id e SEM
+  // receipt_date) — mesma forma do título da venda manual parcelada. O
+  // recebimento é um passo explícito do usuário no Contas a Receber: lá ele
+  // escolhe a conta bancária/caixa e a data, e o hook on_receivable_update cria
+  // a movimentação bancária de Entrada (o caixa/banco se move só nesse momento).
+  // Nenhum bank_transaction nasce aqui — conciliação e saldos ficam limpos.
   await pb
     .collection('accounts_receivable')
     .create(
@@ -99,13 +85,11 @@ export async function createQuoteSale(quote: {
         customer_id: quote.customer_id || undefined,
         sale_id: sale.id,
         category_id,
-        bank_account_id,
         description: 'Venda de serviço (orçamento nº ' + (Number(quote.number) || 0) + ')',
         amount: total,
-        status: 'Recebido',
+        status: 'Pendente',
         competence_date: toDateTime(quote.issue_date),
         due_date: toDateTime(datePlus30(quote.issue_date) || quote.issue_date),
-        receipt_date: toDateTime(quote.issue_date),
       }),
     )
     .catch((err) => {
