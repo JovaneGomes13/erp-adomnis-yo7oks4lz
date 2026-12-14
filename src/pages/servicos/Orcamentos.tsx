@@ -61,6 +61,8 @@ export function Orcamentos() {
   const [busca, setBusca] = useState('')
   const [statusFiltro, setStatusFiltro] = useState('todos')
   const [clienteFiltro, setClienteFiltro] = useState('todos')
+  const [dataDe, setDataDe] = useState('')
+  const [dataAte, setDataAte] = useState('')
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<QuoteRecord | null>(null)
   const [converting, setConverting] = useState<QuoteRecord | null>(null)
@@ -99,6 +101,10 @@ export function Orcamentos() {
     return quotes.filter((q) => {
       if (statusFiltro !== 'todos' && q.status !== statusFiltro) return false
       if (clienteFiltro !== 'todos' && q.customer_id !== clienteFiltro) return false
+      // Período sobre a data de emissão do orçamento.
+      const data = (q.issue_date || '').slice(0, 10)
+      if (dataDe && (!data || data < dataDe)) return false
+      if (dataAte && (!data || data > dataAte)) return false
       if (busca.trim()) {
         const termo = busca.trim().toLowerCase()
         const num = String(q.number || '')
@@ -107,7 +113,7 @@ export function Orcamentos() {
       }
       return true
     })
-  }, [quotes, statusFiltro, clienteFiltro, busca])
+  }, [quotes, statusFiltro, clienteFiltro, busca, dataDe, dataAte])
 
   const kpis = useMemo(() => {
     const total = quotes.length
@@ -244,6 +250,24 @@ export function Orcamentos() {
                 ))}
               </SelectContent>
             </Select>
+          </div>
+          <div className="space-y-1 w-full sm:w-36">
+            <Label htmlFor="filtro-data-de">Período de</Label>
+            <Input
+              id="filtro-data-de"
+              type="date"
+              value={dataDe}
+              onChange={(e) => setDataDe(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1 w-full sm:w-36">
+            <Label htmlFor="filtro-data-ate">até</Label>
+            <Input
+              id="filtro-data-ate"
+              type="date"
+              value={dataAte}
+              onChange={(e) => setDataAte(e.target.value)}
+            />
           </div>
           <div className="space-y-1 w-full sm:w-56">
             <Label>Cliente</Label>

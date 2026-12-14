@@ -30,7 +30,7 @@ export async function createQuoteSale(quote: QuoteRecord): Promise<string> {
     withCompany({
       total: Number(quote.total) || 0,
       payment_method: 'Dinheiro',
-      status: 'Finalizado',
+      status: 'Aprovado',
       user_id: userId,
       observacoes_fiscais: quote.notes || undefined,
     }),

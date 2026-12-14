@@ -52,7 +52,6 @@ function emptyItem(): ItemLinha {
 }
 
 export function OrcamentoFormModal({ open, onOpenChange, onSaved, editing }: Props) {
-  const { user } = useAuth()
   const { toast } = useToast()
 
   const [clientes, setClientes] = useState<ClienteOption[]>([])
