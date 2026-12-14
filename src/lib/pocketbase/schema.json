@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-11T23:54:39.352Z",
+  "generatedAt": "2026-12-14T01:26:59.633Z",
   "collections": [
     {
       "name": "users",
@@ -362,6 +362,33 @@
         },
         {
           "name": "fiscal_operation_indicator",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "nfe_origem",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["0", "1", "2", "3", "4", "5", "6", "7", "8"]
+        },
+        {
+          "name": "nfe_csosn",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["101", "102", "103", "201", "202", "203", "300", "400", "500", "900"]
+        },
+        {
+          "name": "nfe_cst",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["00", "10", "20", "30", "40", "41", "50", "51", "60", "70", "90"]
+        },
+        {
+          "name": "nfe_cfop",
           "type": "text",
           "required": false,
           "system": false
@@ -2355,6 +2382,307 @@
         }
       ],
       "indexes": ["CREATE UNIQUE INDEX `idx_mei_invites_token` ON `mei_invites` (token)"]
+    },
+    {
+      "name": "quotes",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
+      },
+      "fields": [
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "user_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "number",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["aberto", "aprovado", "rejeitado", "convertido"]
+        },
+        {
+          "name": "customer_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "customers"
+        },
+        {
+          "name": "customer_name",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "issue_date",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valid_until",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "discount",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "notes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "converted_sale_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "sales"
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "quote_items",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
+      },
+      "fields": [
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "user_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "quote_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "quotes"
+        },
+        {
+          "name": "product_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "products"
+        },
+        {
+          "name": "description",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "quantity",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "unit_price",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "discount",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_price",
+          "type": "number",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "nfe_notes",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)",
+        "delete": "@request.auth.id != '' && (@request.auth.company = company || company = '' || user_id = @request.auth.id)"
+      },
+      "fields": [
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "user_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "company",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "companies"
+        },
+        {
+          "name": "sale_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "sales"
+        },
+        {
+          "name": "number",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "series",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "access_key",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["autorizada", "cancelada"]
+        },
+        {
+          "name": "issued_at",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_products",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "items_data",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "dest_data",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "xml_autorizado",
+          "type": "text",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": []
     }
   ]
 }
