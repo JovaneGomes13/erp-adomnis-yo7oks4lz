@@ -48,6 +48,9 @@ import {
   TransportadorasPage,
 } from './pages/coming-soon'
 import Orcamentos from './pages/servicos/Orcamentos'
+import OrcamentosProdutos from './pages/vendas-produtos/OrcamentosProdutos'
+import VendasProdutos from './pages/vendas-produtos/VendasProdutos'
+import NotasProdutosNFe from './pages/vendas-produtos/NotasProdutosNFe'
 
 /**
  * Proteção de rotas: sem sessão válida, REDIRECIONA para /login em vez de
@@ -395,6 +398,32 @@ const App = () => (
               <Route path="/servicos/contratos" element={<ContratosPage />} />
               <Route path="/servicos/ordens-de-servico" element={<OrdensServicoPage />} />
               <Route path="/servicos/consulta-serasa" element={<ConsultaSerasaPage />} />
+              {/* Vendas de Produtos (modelo Conta Azul) — orçamento de PRODUTO
+                  é distinto do orçamento de SERVIÇOS acima. PDV intocado. */}
+              <Route
+                path="/vendas-produtos/orcamentos"
+                element={
+                  <ErrorBoundary>
+                    <OrcamentosProdutos />
+                  </ErrorBoundary>
+                }
+              />
+              <Route
+                path="/vendas-produtos/vendas"
+                element={
+                  <ErrorBoundary>
+                    <VendasProdutos />
+                  </ErrorBoundary>
+                }
+              />
+              <Route
+                path="/vendas-produtos/notas"
+                element={
+                  <ErrorBoundary>
+                    <NotasProdutosNFe />
+                  </ErrorBoundary>
+                }
+              />
             </Route>
           </Route>
           {/* Rota catch-all fora da área protegida */}
