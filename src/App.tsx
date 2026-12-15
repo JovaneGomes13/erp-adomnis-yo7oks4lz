@@ -48,9 +48,9 @@ import {
   TransportadorasPage,
 } from './pages/coming-soon'
 import Orcamentos from './pages/servicos/Orcamentos'
-import OrcamentosProdutos from './pages/vendas-produtos/OrcamentosProdutos'
-import VendasProdutos from './pages/vendas-produtos/VendasProdutos'
-import NotasProdutosNFe from './pages/vendas-produtos/NotasProdutosNFe'
+import ProdutoOrcamentos from './pages/vendas-produtos/ProdutoOrcamentos'
+import ProdutoVendas from './pages/vendas-produtos/ProdutoVendas'
+import ProdutoNfe from './pages/vendas-produtos/ProdutoNfe'
 
 /**
  * Proteção de rotas: sem sessão válida, REDIRECIONA para /login em vez de
@@ -404,7 +404,7 @@ const App = () => (
                 path="/vendas-produtos/orcamentos"
                 element={
                   <ErrorBoundary>
-                    <OrcamentosProdutos />
+                    <ProdutoOrcamentos />
                   </ErrorBoundary>
                 }
               />
@@ -412,15 +412,15 @@ const App = () => (
                 path="/vendas-produtos/vendas"
                 element={
                   <ErrorBoundary>
-                    <VendasProdutos />
+                    <ProdutoVendas />
                   </ErrorBoundary>
                 }
               />
               <Route
-                path="/vendas-produtos/notas"
+                path="/vendas-produtos/nfe"
                 element={
                   <ErrorBoundary>
-                    <NotasProdutosNFe />
+                    <ProdutoNfe />
                   </ErrorBoundary>
                 }
               />
