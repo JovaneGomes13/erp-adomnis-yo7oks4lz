@@ -86,7 +86,10 @@ export function ConversaoVendaModal({
       })
       .then((cats: any) => {
         if (!alive) return
-        const lista = (cats.items || []).map((c: any) => ({
+        // getFullList devolve ARRAY direto no SDK pocketbase ~0.26 (não {items}):
+        // ler `.items` de um array dá undefined e a lista fica vazia.
+        const arr = Array.isArray(cats) ? cats : ((cats?.items ?? []) as any[])
+        const lista = arr.map((c: any) => ({
           id: String(c.id),
           name: String(c.name || ''),
         }))
