@@ -33,9 +33,19 @@ export function useProductSaleData() {
           filter: strictCompanyFilter("type = 'Receita'"),
         }),
       ])
-      setProdutos(prods.items as unknown as ProductRecord[])
-      setClientes(custs.items as unknown as CustomerRecord[])
-      setCategoriasReceita(cats.items.map((c: any) => ({ id: c.id, name: c.name })))
+      // Normaliza a resposta do SDK: getFullList devolve ARRAY direto na versão
+      // atual do pocketbase (0.26) — ler `.items` de um array dá undefined e o
+      // `.map` do render derruba a página inteira no ErrorBoundary.
+      const asArray = <T>(r: T[] | { items?: T[] } | undefined): T[] =>
+        Array.isArray(r) ? r : ((r as { items?: T[] })?.items ?? [])
+      setProdutos(asArray<ProductRecord>(prods as never))
+      setClientes(asArray<CustomerRecord>(custs as never))
+      setCategoriasReceita(
+        asArray<Record<string, unknown>>(cats as never).map((c) => ({
+          id: String(c.id ?? ''),
+          name: String(c.name ?? ''),
+        })),
+      )
       setErro('')
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Falha ao carregar dados.')
