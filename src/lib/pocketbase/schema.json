@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-15T00:44:04.456Z",
+  "generatedAt": "2026-12-15T01:29:06.952Z",
   "collections": [
     {
       "name": "users",
@@ -2678,6 +2678,30 @@
         {
           "name": "xml_autorizado",
           "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "natureza_operacao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "cfop",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "emit_data",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "total_icms",
+          "type": "number",
           "required": false,
           "system": false
         }
