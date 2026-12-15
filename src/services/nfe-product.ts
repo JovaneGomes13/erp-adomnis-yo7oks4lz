@@ -63,7 +63,14 @@ export async function getNfeProductNotes(saleId?: string): Promise<NfeProductNot
     sort: '-created',
     expand: 'sale_id',
   })
-  return (list.items || []).map(normalizeNote)
+  // SDK 0.26 devolve array direto do getFullList/getList normalizado no client —
+  // mas leitura defensiva cobre respostas antigas em cache/service worker.
+  const rows: any[] = Array.isArray(list)
+    ? list
+    : Array.isArray((list as any)?.items)
+      ? (list as any).items
+      : []
+  return rows.map(normalizeNote)
 }
 
 export async function findNfeNoteBySaleId(saleId: string): Promise<NfeProductNote | null> {

@@ -104,7 +104,12 @@ export default function ImportarXML() {
         ),
       })
 
-      if (existing.items.length > 0) {
+      const existingRows: any[] = Array.isArray(existing)
+        ? existing
+        : Array.isArray((existing as any)?.items)
+          ? (existing as any).items
+          : []
+      if (existingRows.length > 0) {
         toast({
           title: 'Importação Duplicada',
           description: 'Esta NFe já foi importada anteriormente.',
@@ -121,7 +126,12 @@ export default function ImportarXML() {
             `document = '${parsedData.emitente.cnpj}' && user_id = '${user.id}'`,
           ),
         })
-        if (records.items.length > 0) supplier = records.items[0]
+        const supRows: any[] = Array.isArray(records)
+          ? records
+          : Array.isArray((records as any)?.items)
+            ? (records as any).items
+            : []
+        if (supRows.length > 0) supplier = supRows[0]
       } catch {
         // ignore error
       }
@@ -156,7 +166,12 @@ export default function ImportarXML() {
                 `(sku = '${safeSku}' || name = '${safeName}') && user_id = '${user.id}'`,
               ),
             })
-            if (pRecords.items.length > 0) product = pRecords.items[0]
+            const prodRows: any[] = Array.isArray(pRecords)
+              ? pRecords
+              : Array.isArray((pRecords as any)?.items)
+                ? (pRecords as any).items
+                : []
+            if (prodRows.length > 0) product = prodRows[0]
           } catch {
             // ignore error
           }

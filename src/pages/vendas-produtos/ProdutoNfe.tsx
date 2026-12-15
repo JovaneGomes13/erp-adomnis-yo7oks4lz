@@ -98,7 +98,6 @@ function parseNfeImport(xml: string): ImportPreview | null {
   }
 
   const totalProducts = num(firstText(tot, 'vProd'))
-  const total = num(firstText(tot, 'vNF'))
   const discount = num(firstText(tot, 'vDesc'))
   const shipping = num(firstText(tot, 'vFrete'))
 

@@ -1166,7 +1166,12 @@ export function NovaVendaServicoModal({
         filter: strictCompanyFilter("item_kind = 'servico'"),
         sort: 'name',
       })
-      const lista = res.items.map((p: any) => ({
+      const resRows: any[] = Array.isArray(res)
+        ? res
+        : Array.isArray((res as any)?.items)
+          ? (res as any).items
+          : []
+      const lista = resRows.map((p: any) => ({
         id: p.id,
         name: String(p.name ?? ''),
         price: Number(p.price) || 0,
@@ -1236,7 +1241,7 @@ export function NovaVendaServicoModal({
       })
       .then((res) =>
         setServicos(
-          res.items.map((p: any) => ({
+          (Array.isArray(res) ? res : ((res as any)?.items ?? [])).map((p: any) => ({
             id: p.id,
             name: p.name,
             price: Number(p.price) || 0,

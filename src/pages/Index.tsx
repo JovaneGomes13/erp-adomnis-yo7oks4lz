@@ -32,7 +32,17 @@ import type { CashFlowPoint, SalesPoint } from '@/services/dashboard-charts'
 import { useRealtime } from '@/hooks/use-realtime'
 import { useAuth } from '@/hooks/use-auth'
 import MeiTrialBanner from '@/components/dashboard/MeiTrialBanner'
+import { DashboardPeriodPicker } from '@/components/dashboard/DashboardPeriodPicker'
 import { getTrialStatus } from '@/services/mei'
+import {
+  type DashboardPeriodState,
+  dashboardRangeOf,
+  loadDashboardPeriod,
+  saveDashboardPeriod,
+} from '@/services/dashboard-period'
+import { dashboardPeriodLabel } from '@/services/dashboard-period'
+import type { DateRange } from '@/services/period-filter'
+import { dayInRange } from '@/services/period-filter'
 
 // Converte qualquer formato de data (string 'YYYY-MM-DD HH:mm:ss', ISO com 'T',
 // ou Date já convertido pelo SDK) em 'YYYY-MM-DD', sem depender do fuso: datas
@@ -60,6 +70,13 @@ export default function Index() {
   const { company, loading: companyLoading } = useAuth()
   const [cashFlowData, setCashFlowData] = useState<CashFlowPoint[]>([])
   const [salesData, setSalesChartData] = useState<SalesPoint[]>([])
+  // Filtro de período (somente leitura): muda a janela de datas do KPI de
+  // vendas e dos gráficos. Persistido em localStorage pelo serviço.
+  const [period, setPeriod] = useState<DashboardPeriodState>(() => loadDashboardPeriod())
+  const changePeriod = (next: DashboardPeriodState) => {
+    setPeriod(next)
+    saveDashboardPeriod(next)
+  }
   const [data, setData] = useState({
     payablesToday: 0,
     payablesOverdue: 0,
@@ -74,6 +91,7 @@ export default function Index() {
 
   const loadData = async () => {
     try {
+      const range = dashboardRangeOf(period)
       const [ap, ar, banks, sales, products, quotesConverted] = await Promise.all([
         getAccountsPayable(),
         getAccountsReceivable(),
@@ -134,7 +152,8 @@ export default function Index() {
           // não entram (o recebível delas aparece em "A Receber", não aqui).
           if (/cancel/i.test(String(s.status ?? ''))) return
           if (saleIdsDeOrcamento.has(s.id)) return
-          if (dayOf(s.created) === todayStr) sT += Number(s.total) || 0
+          const dia = dayOf(s.created)
+          if (dia && dayInRange(dia, range)) sT += Number(s.total) || 0
         } catch (e) {
           console.error('Venda com dados inválidos', s?.id, e)
         }
@@ -169,7 +188,11 @@ export default function Index() {
 
   const loadCharts = async () => {
     try {
-      const [cashFlow, salesChart] = await Promise.all([getCashFlowData(), getSalesChartData()])
+      const range = dashboardRangeOf(period)
+      const [cashFlow, salesChart] = await Promise.all([
+        getCashFlowData(range),
+        getSalesChartData(range),
+      ])
       setCashFlowData(cashFlow)
       setSalesChartData(salesChart)
     } catch (e) {
@@ -180,7 +203,8 @@ export default function Index() {
   useEffect(() => {
     loadData()
     loadCharts()
-  }, [])
+    // Recarrega quando o período muda (muda a janela de vendas/gráficos).
+  }, [period])
   useRealtime('accounts_payable', loadData)
   useRealtime('accounts_receivable', loadData)
   useRealtime('bank_accounts', loadData)
@@ -214,9 +238,10 @@ export default function Index() {
         </div>
         <div className="flex flex-wrap items-center gap-3 w-full xl:w-auto">
           <div className="flex-1 sm:flex-none flex items-center bg-[#D96B27]/10 text-[#024756] px-4 py-2 rounded-lg font-medium shadow-sm border border-[#D96B27]/30">
-            <Store className="w-4 h-4 mr-2" /> Vendas de hoje: R${' '}
+            <Store className="w-4 h-4 mr-2" /> Vendas ({dashboardPeriodLabel(period)}): R${' '}
             {data.salesToday.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
           </div>
+          <DashboardPeriodPicker value={period} onChange={changePeriod} />
           <Button
             asChild
             className="flex-1 sm:flex-none bg-[#C4510A] text-white hover:bg-[#A84507] shadow-sm"

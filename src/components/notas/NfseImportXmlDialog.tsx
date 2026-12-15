@@ -401,7 +401,12 @@ export default function NfseImportXmlDialog({ open, onOpenChange, onImported }: 
         const emitters = await pb
           .collection('nfse_emitters')
           .getList(1, 1, { filter: withCompanyFilter() })
-        const em = emitters.items[0]
+        const emRows: any[] = Array.isArray(emitters)
+          ? emitters
+          : Array.isArray((emitters as any)?.items)
+            ? (emitters as any).items
+            : []
+        const em = emRows[0]
         if (em && Number(em.last_note_number || 0) < maxImported) {
           await pb.collection('nfse_emitters').update(em.id, { last_note_number: maxImported })
         }

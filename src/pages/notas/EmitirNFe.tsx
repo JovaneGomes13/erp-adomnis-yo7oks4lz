@@ -104,7 +104,12 @@ export default function EmitirNFe() {
           filter: withCompanyFilter(filter),
           sort: 'name',
         })
-        setCustomers(res.items)
+        const custRows: any[] = Array.isArray(res)
+          ? res
+          : Array.isArray((res as any)?.items)
+            ? (res as any).items
+            : []
+        setCustomers(custRows)
       } catch (err) {
         console.error(err)
       } finally {
@@ -133,7 +138,12 @@ export default function EmitirNFe() {
           filter: withCompanyFilter(filter),
           sort: 'name',
         })
-        setDbProducts(res.items)
+        const prodRows: any[] = Array.isArray(res)
+          ? res
+          : Array.isArray((res as any)?.items)
+            ? (res as any).items
+            : []
+        setDbProducts(prodRows)
       } catch (err) {
         console.error(err)
       } finally {

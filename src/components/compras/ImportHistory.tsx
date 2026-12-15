@@ -29,7 +29,12 @@ export function ImportHistory() {
           expand: 'supplier_id',
           filter: withCompanyFilter(),
         })
-        setHistory(records.items)
+        const rows: any[] = Array.isArray(records)
+          ? records
+          : Array.isArray((records as any)?.items)
+            ? (records as any).items
+            : []
+        setHistory(rows)
       } catch (error) {
         console.error('Error fetching history:', error)
       } finally {

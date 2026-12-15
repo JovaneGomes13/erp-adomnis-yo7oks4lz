@@ -1,5 +1,6 @@
 import pb from '@/lib/pocketbase/client'
 import { withCompanyFilter } from '@/lib/company'
+import type { DateRange } from '@/services/period-filter'
 
 export type BankTxRecord = {
   id: string
@@ -19,6 +20,13 @@ function ymd(d: Date): string {
   return d.toISOString().split('T')[0]
 }
 
+/** Dia "YYYY-MM-DD" dentro do intervalo (limites opcionais, fuso local). */
+function dayInRange(day: string, range?: DateRange | null): boolean {
+  if (range?.from && day < range.from) return false
+  if (range?.to && day > range.to) return false
+  return true
+}
+
 /**
  * Dados do gráfico "Fluxo de Caixa" a partir das movimentações bancárias REAIS
  * (bank_transactions: date, type 'Entrada'/'Saída', amount). Agrupa por dia
@@ -27,11 +35,12 @@ function ymd(d: Date): string {
  * Transações internas de transferência (transfer_pair_id) são excluídas de
  * ambos os lados para não duplicar entradas/saídas.
  */
-export async function getCashFlowData(): Promise<CashFlowPoint[]> {
-  const all = (await pb.collection('bank_transactions').getFullList({
+export async function getCashFlowData(range?: DateRange | null): Promise<CashFlowPoint[]> {
+  const rows = (await pb.collection('bank_transactions').getFullList({
     sort: 'date',
     filter: withCompanyFilter(),
   })) as unknown as BankTxRecord[]
+  const all = rows.filter((t) => dayInRange(t.date.split(' ')[0], range))
 
   if (all.length === 0) {
     // Sem movimentações: mostra o mês corrente zerado (não um gráfico vazio).
@@ -115,7 +124,7 @@ export async function getCashFlowData(): Promise<CashFlowPoint[]> {
  * Somente LEITURA: nenhuma coleção é criada ou alterada; nada muda em
  * Financeiro, Bancos, Conciliação, PDV ou estoque.
  */
-export async function getSalesChartData(): Promise<SalesPoint[]> {
+export async function getSalesChartData(range?: DateRange | null): Promise<SalesPoint[]> {
   const [sales, notes] = await Promise.all([
     pb.collection('sales').getFullList({
       filter: withCompanyFilter(),
@@ -138,6 +147,7 @@ export async function getSalesChartData(): Promise<SalesPoint[]> {
   for (const s of sales) {
     if (s.status === 'Cancelado' || s.status === 'Cancelada') continue
     const d = s.created.split(' ')[0]
+    if (!dayInRange(d, range)) continue
     const key = `${d.slice(0, 4)}-${d.slice(5, 7)}`
     monthlySales.set(key, (monthlySales.get(key) ?? 0) + (Number(s.total) || 0))
   }
@@ -163,6 +173,7 @@ export async function getSalesChartData(): Promise<SalesPoint[]> {
     const base = n.competence_date || n.authorized_at || n.created
     const d = String(base ?? '').slice(0, 10)
     if (!/^\d{4}-\d{2}/.test(d)) continue
+    if (!dayInRange(d, range)) continue
     const key = d.slice(0, 7)
     monthlyImported.set(key, (monthlyImported.get(key) ?? 0) + (Number(n.gross_value) || 0))
   }
