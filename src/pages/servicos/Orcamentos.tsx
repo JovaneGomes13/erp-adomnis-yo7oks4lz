@@ -41,7 +41,8 @@ import {
   type QuoteRecord,
   type QuoteStatus,
 } from '@/services/quotes'
-import { createQuoteSale } from '@/services/quote-conversion'
+import { createQuoteSale, type QuoteSalePayment } from '@/services/quote-conversion'
+import { ConversaoVendaModal } from '@/components/orcamentos/ConversaoVendaModal'
 import { brl, fmtDate } from '@/lib/format'
 import { OrcamentoFormModal } from '@/components/orcamentos/OrcamentoFormModal'
 
@@ -132,17 +133,18 @@ export function Orcamentos() {
     setFormOpen(true)
   }
 
-  const handleConvert = async () => {
+  const handleConvert = async (pay: QuoteSalePayment) => {
     if (!converting) return
     setBusyId(converting.id)
     try {
-      const saleId = await createQuoteSale(converting)
+      const saleId = await createQuoteSale(converting, pay)
       // Marca o orçamento como convertido já com o id da venda gerada.
       await updateQuoteStatus(converting.id, 'convertido', { converted_sale_id: saleId })
       toast({
         title: 'Orçamento convertido em venda!',
-        description:
-          'Venda criada e título a receber em aberto gerado — receba-o em Financeiro > Contas a Receber para registrar a entrada no caixa.',
+        description: pay.parcelado
+          ? `Venda criada e ${pay.parcelas} títulos a receber em aberto gerados — receba-os em Financeiro > Contas a Receber para registrar as entradas no caixa.`
+          : 'Venda criada e título a receber em aberto gerado — receba-o em Financeiro > Contas a Receber para registrar a entrada no caixa.',
         className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
       })
       setConverting(null)
@@ -404,46 +406,16 @@ export function Orcamentos() {
         editing={editing}
       />
 
-      {/* Conversão em venda */}
-      <AlertDialog
+      {/* Conversão em venda — modal com as escolhas de recebimento */}
+      <ConversaoVendaModal
         open={!!converting}
         onOpenChange={(o) => {
           if (!o) setConverting(null)
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Converter orçamento nº {converting?.number} em venda?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              Será criada uma venda de serviço com os itens e valores do orçamento e um título a
-              receber EM ABERTO no valor de <strong>{brl(Number(converting?.total) || 0)}</strong>{' '}
-              (vencimento em 30 dias). Depois, receba o título em{' '}
-              <strong>Financeiro &gt; Contas a Receber</strong> (escolha a conta bancária/caixa e a
-              data) — é isso que registra a entrada no caixa. O status do orçamento passará a ser{' '}
-              <strong>Convertido</strong>. Esta ação não pode ser desfeita pelo orçamento.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-emerald-600 hover:bg-emerald-700 text-white"
-              onClick={(e) => {
-                e.preventDefault()
-                handleConvert()
-              }}
-            >
-              {busyId === converting?.id ? (
-                <Loader2 className="h-4 w-4 animate-spin mr-1" />
-              ) : (
-                <HandCoins className="h-4 w-4 mr-1" />
-              )}
-              Converter
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        quote={converting}
+        busy={busyId === converting?.id}
+        onConfirm={handleConvert}
+      />
 
       {/* Exclusão */}
       <AlertDialog
