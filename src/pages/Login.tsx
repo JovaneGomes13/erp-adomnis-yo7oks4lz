@@ -5,6 +5,7 @@ import pb from '@/lib/pocketbase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { ForgotPasswordDialog } from '@/components/auth/ForgotPasswordDialog'
 
 type LoginData = { email: string; password: string }
 type SignupData = { name: string; email: string; password: string; passwordConfirm: string }
@@ -60,6 +61,7 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false)
   const [showSignupPassword, setShowSignupPassword] = useState(false)
   const [mode, setMode] = useState<'login' | 'signup'>('login')
+  const [forgotOpen, setForgotOpen] = useState(false)
 
   const [loginData, setLoginData] = useState<LoginData>({ email: '', password: '' })
   const [signupData, setSignupData] = useState<SignupData>({
@@ -326,6 +328,17 @@ export default function Login() {
                 </p>
               )}
 
+              {/* Link "Esqueci minha senha": abre o modal de redefinição. */}
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  className="text-sm font-medium text-[#024756] underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#024756]"
+                  onClick={() => setForgotOpen(true)}
+                >
+                  Esqueci minha senha
+                </button>
+              </div>
+
               {/* CTA de ação principal: laranja queimado (identidade Adomnis). */}
               <Button
                 type="submit"
@@ -493,6 +506,7 @@ export default function Login() {
           )}
         </div>
       </div>
+      <ForgotPasswordDialog open={forgotOpen} onOpenChange={setForgotOpen} />
     </div>
   )
 }
