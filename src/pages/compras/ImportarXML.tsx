@@ -32,6 +32,7 @@ export default function ImportarXML() {
   const [isDragging, setIsDragging] = useState(false)
   const [importLogs, setImportLogs] = useState<ImportLog[]>([])
   const [importComplete, setImportComplete] = useState(false)
+  const [completedPartial, setCompletedPartial] = useState(false)
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const { toast } = useToast()
@@ -72,6 +73,7 @@ export default function ImportarXML() {
           setParsedData(parsed)
           setImportLogs([])
           setImportComplete(false)
+          setCompletedPartial(false)
         } else {
           toast({
             title: 'XML Inválido',
@@ -100,6 +102,7 @@ export default function ImportarXML() {
     setParsedData(null)
     setImportLogs([])
     setImportComplete(false)
+    setCompletedPartial(false)
     setCategory('')
   }
 
@@ -108,12 +111,19 @@ export default function ImportarXML() {
     setLoading(true)
     setImportLogs([])
     setImportComplete(false)
+    setCompletedPartial(false)
 
     try {
       const result = await runNfeImport(parsedData, category, user.id)
+      setCompletedPartial(!!result.completedFromPartial)
       setImportLogs(result.logs)
       setImportComplete(true)
-      if (result.logs.some((l) => l.status === 'error')) {
+      if (result.completedFromPartial) {
+        toast({
+          title: 'Importação anterior incompleta — complementada',
+          description: `Esta NFe já tinha lançamentos: nada foi duplicado. O que faltava foi completado — ${result.supplierOk ? 'fornecedor criado/vinculado' : 'fornecedor NÃO criado'} e parcelas sem fornecedor atualizadas. Confira o log abaixo.`,
+        })
+      } else if (result.logs.some((l) => l.status === 'error')) {
         toast({
           title: 'Importação concluída com ressalvas',
           description: `${result.processedItems} itens processados e ${result.financialsCreated} parcelas geradas (${formatCurrency(result.totalNF)}). Verifique o log abaixo para os itens com erro.`,
@@ -323,7 +333,9 @@ export default function ImportarXML() {
                       <div className="flex-1">
                         <h4 className="font-semibold text-emerald-700">Importação Concluída</h4>
                         <p className="text-sm text-muted-foreground">
-                          Todos os itens foram processados e os lançamentos financeiros gerados.
+                          {completedPartial
+                            ? 'Importação anterior incompleta foi complementada (fornecedor e vínculos). Nada foi duplicado.'
+                            : 'Todos os itens foram processados e os lançamentos financeiros gerados.'}
                         </p>
                       </div>
                       <Button onClick={resetImport} variant="outline" className="w-full md:w-auto">

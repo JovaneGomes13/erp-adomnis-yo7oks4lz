@@ -1,7 +1,7 @@
 import pb from '@/lib/pocketbase/client'
 import { withCompanyFilter, withCompany } from '@/lib/company'
 import type { ParsedXML } from '@/lib/xml-parser'
-import { normalizeText, sanitizeTextField } from '@/lib/normalize-text'
+import { normalizeText, sanitizeTextField, sanitizeNumberField } from '@/lib/normalize-text'
 
 /**
  * IMPORTAÇÃO DE XML DE NFe (Compras → Importar XML).
@@ -11,14 +11,28 @@ import { normalizeText, sanitizeTextField } from '@/lib/normalize-text'
  * - Campos REQUIRED das coleções (suppliers.document/name, accounts_payable
  *   .description/amount/due_date/user_id) recebem fallback garantidamente
  *   preenchido — XML malformado ou incompleto não pode estourar validação.
- * - TODO campo text enviado às coleções passa por sanitizeTextField
- *   (String(v ?? '').trim()), porque valores não-texto vindos do emitente do
- *   XML (objeto/array de tags repetidas, CPF+CNPJ juntos) são truthy e
- *   furavam o fallback `||`, estourando validação 400 do PocketBase.
+ * - TODO payload enviado às coleções é 100% primitivo: campos text passam por
+ *   sanitizeTextField, números por sanitizeNumberField (Number finito) — valores
+ *   não-texto vindos do emitente do XML (objeto/array de tags repetidas,
+ *   CPF+CNPJ juntos) são truthy e furavam o fallback `||`, estourando 400.
  * - Falha ao criar o fornecedor NÃO aborta a importação: vira linha de erro no
- *   log (com o motivo exato por campo via describeRecordCreateError) e as
- *   parcelas seguem sem supplier_id (relação opcional).
+ *   log (com o motivo exato por campo via describeImportError) e as parcelas
+ *   seguem sem supplier_id (relação opcional).
  * - Falha em um item não aborta os demais (log por item).
+ *
+ * REIMPORTAÇÃO DE NFe JÁ IMPORTADA (fix "fornecedor nunca criado"):
+ * quando a checagem por xml_reference encontra parcelas anteriores, em vez de
+ * abortar o fluxo verifica se a importação anterior ficou INCOMPLETA e
+ * completa só o que falta:
+ * - fornecedor ausente → cria com os mesmos fallbacks de document/name;
+ * - parcelas da mesma NFe sem supplier_id → vincula o fornecedor criado
+ *   (APENAS o campo supplier_id — nunca valores, status, datas ou
+ *   movimentações; parcelas já vinculadas não são tocadas);
+ * - parcelas que falharam na 1ª vez (ex.: descrição/parcela faltando na base)
+ *   e não existem na base → cria (idempotente por nDup);
+ * - produtos NUNCA são duplicados nem somados de novo (estoque não muda).
+ * Se tudo já estiver completo (fornecedor ok e todas as parcelas vinculadas),
+ * mantém o aviso "Esta NFe já foi importada anteriormente." sem gravar nada.
  */
 export type ImportLog = {
   name: string
@@ -32,19 +46,17 @@ export type ImportResult = {
   financialsCreated: number
   totalNF: number
   supplierOk: boolean
+  /** true quando a reimportação detectou importação anterior incompleta e a completou. */
+  completedFromPartial?: boolean
 }
 
 const esc = (s: unknown) => String(s ?? '').replace(/'/g, "\\'")
 
-const num = (v: unknown): number => {
-  const n = Number(v)
-  return Number.isFinite(n) ? n : 0
-}
-
-/** ISO válido ou fallback (datas vazias/malformadas do XML não podem quebrar). */
-const isoDateOf = (raw: string, fallbackIso: string): string => {
-  const d = new Date(raw)
-  return Number.isNaN(d.getTime()) ? fallbackIso : d.toISOString()
+/** Extrai rows de qualquer shape de resposta do SDK (array ou ListResult). */
+const rowsOf = (res: unknown): any[] => {
+  if (Array.isArray(res)) return res as any[]
+  const items = (res as { items?: unknown })?.items
+  return Array.isArray(items) ? (items as any[]) : []
 }
 
 /** Mensagem completa do PocketBase: erro genérico + validações por campo. */
@@ -59,6 +71,34 @@ export function describeImportError(e: any): string {
   return e?.response?.message || e?.message || 'Erro desconhecido'
 }
 
+/**
+ * Cria o fornecedor com payload 100% primitivo (sanitizeTextField em TODO
+ * campo text, inclusive os fallbacks dos required).
+ */
+async function createSupplierFromEmitente(
+  emitente: ParsedXML['emitente'],
+  userId: string,
+  nfSuffix: string,
+): Promise<any> {
+  const doc = sanitizeTextField(emitente.cnpj, `SEM-DOC-${nfSuffix}`)
+  return pb.collection('suppliers').create(
+    withCompany({
+      user_id: userId,
+      document: doc,
+      name: sanitizeTextField(emitente.nome, `Fornecedor NF ${nfSuffix}`),
+      phone: sanitizeTextField(emitente.fone),
+      zip_code: sanitizeTextField(emitente.cep),
+      street: sanitizeTextField(emitente.logradouro),
+      number: sanitizeTextField(emitente.numero),
+      complement: sanitizeTextField(emitente.complemento),
+      neighborhood: sanitizeTextField(emitente.bairro),
+      city: sanitizeTextField(emitente.municipio),
+      state: sanitizeTextField(emitente.uf),
+      status: 'Ativo',
+    }),
+  )
+}
+
 export async function runNfeImport(
   parsedData: ParsedXML,
   category: string,
@@ -69,58 +109,152 @@ export async function runNfeImport(
   const nfSuffix = nfeKey ? nfeKey.slice(-9) : parsedData.invoiceNumber || 'NFe'
   const nowIso = new Date().toISOString()
   const emitente = (parsedData?.emitente ?? {}) as ParsedXML['emitente']
+  const doc = sanitizeTextField(emitente.cnpj)
+  const nome = sanitizeTextField(emitente.nome)
 
   // 1) Duplicidade: mesma chave de NFe já importada para este usuário.
   const existing = await pb.collection('accounts_payable').getList(1, 1, {
     filter: withCompanyFilter(`xml_reference = '${esc(nfeKey)}' && user_id = '${esc(userId)}'`),
   })
-  const existingRows: any[] = Array.isArray(existing)
-    ? existing
-    : Array.isArray((existing as any)?.items)
-      ? (existing as any).items
-      : []
+  const existingRows = rowsOf(existing)
+
+  // Contas a pagar já criadas por esta NFe — só carregadas quando há
+  // duplicidade (caso da reimportação; na importação inédita não há nada).
+  let priorRows: any[] = []
+  let priorHadSupplier = false
   if (existingRows.length > 0) {
-    throw new Error('Esta NFe já foi importada anteriormente.')
+    const prior = await pb.collection('accounts_payable').getFullList({
+      filter: withCompanyFilter(`xml_reference = '${esc(nfeKey)}' && user_id = '${esc(userId)}'`),
+      sort: '-created',
+    })
+    priorRows = rowsOf(prior)
+    priorHadSupplier = priorRows.some((r) => !!r?.supplier_id)
   }
 
   // 2) Fornecedor: busca pelo documento; cria com fallbacks nos required.
   let supplier: any = null
-  const doc = normalizeText(emitente.cnpj)
-  const nome = normalizeText(emitente.nome)
   try {
     if (doc) {
       const records = await pb.collection('suppliers').getList(1, 1, {
         filter: withCompanyFilter(`document = '${esc(doc)}' && user_id = '${esc(userId)}'`),
       })
-      const supRows: any[] = Array.isArray(records)
-        ? records
-        : Array.isArray((records as any)?.items)
-          ? (records as any).items
-          : []
+      const supRows = rowsOf(records)
       if (supRows.length > 0) supplier = supRows[0]
     }
   } catch {
     // lookup falhou (ex.: filtro/empresa) — segue para o create
   }
 
+  // Parcelas esperadas do XML (idempotência da reimportação usa nDup).
+  const parcelas = parsedData.cobranca.length
+    ? parsedData.cobranca
+    : [{ nDup: '001', dVenc: parsedData.issueDate || '', vDup: parsedData.totalNF }]
+
+  // Caso 2 do fluxo: NFe já importada e COMPLETA → aviso, sem gravar nada.
+  if (existingRows.length > 0 && supplier && priorHadSupplier) {
+    throw new Error('Esta NFe já foi importada anteriormente.')
+  }
+
+  // Caso 1: importação anterior incompleta (fornecedor não criado e/ou
+  // parcelas sem supplier_id) → completa o que falta, sem duplicar nada.
+  let completedFromPartial = false
+  if (existingRows.length > 0) {
+    completedFromPartial = true
+
+    // 2a) Fornecedor faltando: cria com os mesmos fallbacks da 1ª importação.
+    if (!supplier) {
+      try {
+        supplier = await createSupplierFromEmitente(emitente, userId, nfSuffix)
+        logs.push({
+          name: nome || doc || 'Fornecedor',
+          status: 'success',
+          details: `Fornecedor criado ao completar a importação anterior (a 1ª tentativa não o criou).`,
+        })
+      } catch (e) {
+        logs.push({
+          name: nome || doc || 'Fornecedor',
+          status: 'error',
+          details: `Fornecedor não criado: ${describeImportError(e)}`,
+        })
+      }
+    }
+
+    // 2b) Parcelas da NFe sem supplier_id: vincula APENAS o supplier_id
+    //     (nunca valores, status, datas ou movimentações).
+    if (supplier) {
+      for (const row of priorRows) {
+        try {
+          if (row?.supplier_id) continue
+          await pb.collection('accounts_payable').update(row.id, { supplier_id: supplier.id })
+          logs.push({
+            name: row?.description || 'Parcela',
+            status: 'success',
+            details: 'Fornecedor vinculado à parcela existente.',
+          })
+        } catch (e) {
+          logs.push({
+            name: row?.description || 'Parcela',
+            status: 'error',
+            details: `Não foi possível vincular o fornecedor: ${describeImportError(e)}`,
+          })
+        }
+      }
+    }
+
+    // 2c) Parcela esperada no XML que não existe na base (ex.: create falhou
+    //     na 1ª importação): cria idempotente por nDup — nunca duplica.
+    const existingDups = new Set(
+      priorRows.map((r) =>
+        String(r?.description || '')
+          .trim()
+          .toLowerCase(),
+      ),
+    )
+    for (const dup of parcelas) {
+      const desc = `NF ${nfSuffix} - Parc ${dup.nDup || '001'}`
+      if (existingDups.has(desc.trim().toLowerCase())) continue
+      try {
+        await pb.collection('accounts_payable').create(
+          withCompany({
+            user_id: userId,
+            ...(supplier ? { supplier_id: supplier.id } : {}),
+            description: desc,
+            amount: sanitizeNumberField(dup.vDup, 0) || sanitizeNumberField(parsedData.totalNF, 0),
+            due_date: isoDateOf(dup.dVenc, nowIso),
+            status: 'Pendente',
+            category,
+            xml_reference: nfeKey,
+          }),
+        )
+        logs.push({
+          name: desc,
+          status: 'success',
+          details: 'Parcela faltante da importação anterior criada.',
+        })
+      } catch (e) {
+        logs.push({
+          name: desc,
+          status: 'error',
+          details: describeImportError(e),
+        })
+      }
+    }
+
+    return {
+      logs,
+      processedItems: 0,
+      financialsCreated: priorRows.length,
+      totalNF: sanitizeNumberField(parsedData.totalNF, 0),
+      supplierOk: !!supplier,
+      completedFromPartial,
+    }
+  }
+
+  // -------- Importação inédita (xml_reference novo) --------
+
   if (!supplier) {
     try {
-      supplier = await pb.collection('suppliers').create(
-        withCompany({
-          user_id: userId,
-          document: sanitizeTextField(doc, `SEM-DOC-${nfSuffix}`),
-          name: sanitizeTextField(nome, `Fornecedor NF ${nfSuffix}`),
-          phone: sanitizeTextField(emitente.fone),
-          zip_code: sanitizeTextField(emitente.cep),
-          street: sanitizeTextField(emitente.logradouro),
-          number: sanitizeTextField(emitente.numero),
-          complement: sanitizeTextField(emitente.complemento),
-          neighborhood: sanitizeTextField(emitente.bairro),
-          city: sanitizeTextField(emitente.municipio),
-          state: sanitizeTextField(emitente.uf),
-          status: 'Ativo',
-        }),
-      )
+      supplier = await createSupplierFromEmitente(emitente, userId, nfSuffix)
     } catch (e) {
       logs.push({
         name: nome || doc || 'Fornecedor',
@@ -134,8 +268,8 @@ export async function runNfeImport(
   let processedItemsCount = 0
   for (const prod of parsedData.produtos) {
     try {
-      const qCom = num(prod.qCom)
-      const vUnCom = num(prod.vUnCom)
+      const qCom = sanitizeNumberField(prod.qCom, 0)
+      const vUnCom = sanitizeNumberField(prod.vUnCom, 0)
       const safeSku = esc(prod.cProd)
       const safeName = esc(prod.xProd)
       let product: any = null
@@ -145,19 +279,15 @@ export async function runNfeImport(
             `(sku = '${safeSku}' || name = '${safeName}') && user_id = '${esc(userId)}'`,
           ),
         })
-        const prodRows: any[] = Array.isArray(pRecords)
-          ? pRecords
-          : Array.isArray((pRecords as any)?.items)
-            ? (pRecords as any).items
-            : []
+        const prodRows = rowsOf(pRecords)
         if (prodRows.length > 0) product = prodRows[0]
       } catch {
         // lookup falhou — segue para o create
       }
 
       if (product) {
-        const currentStock = num(product.stock)
-        const currentCost = num(product.cost_price)
+        const currentStock = sanitizeNumberField(product.stock, 0)
+        const currentCost = sanitizeNumberField(product.cost_price, 0)
         const newTotalQty = currentStock + qCom
         const newCost =
           newTotalQty > 0 ? (currentStock * currentCost + qCom * vUnCom) / newTotalQty : vUnCom
@@ -205,9 +335,6 @@ export async function runNfeImport(
 
   // 4) Contas a pagar: uma por parcela da cobrança (categoria escolhida).
   let financialsCreated = 0
-  const parcelas = parsedData.cobranca.length
-    ? parsedData.cobranca
-    : [{ nDup: '001', dVenc: parsedData.issueDate || '', vDup: parsedData.totalNF }]
   for (const dup of parcelas) {
     try {
       await pb.collection('accounts_payable').create(
@@ -215,7 +342,7 @@ export async function runNfeImport(
           user_id: userId,
           ...(supplier ? { supplier_id: supplier.id } : {}),
           description: `NF ${nfSuffix} - Parc ${dup.nDup || '001'}`,
-          amount: num(dup.vDup) || num(parsedData.totalNF),
+          amount: sanitizeNumberField(dup.vDup, 0) || sanitizeNumberField(parsedData.totalNF, 0),
           due_date: isoDateOf(dup.dVenc, nowIso),
           status: 'Pendente',
           category,
@@ -236,7 +363,14 @@ export async function runNfeImport(
     logs,
     processedItems: processedItemsCount,
     financialsCreated,
-    totalNF: num(parsedData.totalNF),
+    totalNF: sanitizeNumberField(parsedData.totalNF, 0),
     supplierOk: !!supplier,
+    completedFromPartial,
   }
+}
+
+/** ISO válido ou fallback (datas vazias/malformadas do XML não podem quebrar). */
+function isoDateOf(raw: string, fallbackIso: string): string {
+  const d = new Date(raw)
+  return Number.isNaN(d.getTime()) ? fallbackIso : d.toISOString()
 }
