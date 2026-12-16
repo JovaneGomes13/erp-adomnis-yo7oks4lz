@@ -10,7 +10,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { useLocation, Link } from 'react-router-dom'
+import { useLocation, useNavigate, Link } from 'react-router-dom'
+import pb from '@/lib/pocketbase/client'
 import { reportClientError } from '@/lib/report-client-error'
 import {
   Breadcrumb,
@@ -172,6 +173,7 @@ class HeaderBoundary extends Component<
 
 function HeaderContent() {
   const location = useLocation()
+  const navigate = useNavigate()
   const resolved = resolveRoute(location.pathname)
 
   const pageTitle = resolved?.name ?? (location.pathname === '/' ? 'Dashboard' : 'Página')
@@ -241,7 +243,19 @@ function HeaderContent() {
               </DropdownMenuItem>
               <DropdownMenuItem>Suporte</DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem className="text-rose-500">Sair do sistema</DropdownMenuItem>
+              <DropdownMenuItem
+                className="text-rose-500 focus-visible:text-rose-500"
+                onSelect={(e) => {
+                  e.preventDefault()
+                  try {
+                    pb.authStore.clear()
+                  } finally {
+                    navigate('/login', { replace: true })
+                  }
+                }}
+              >
+                Sair do sistema
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
