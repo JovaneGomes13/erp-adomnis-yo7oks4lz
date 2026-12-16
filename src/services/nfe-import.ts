@@ -1,6 +1,7 @@
 import pb from '@/lib/pocketbase/client'
 import { withCompanyFilter, withCompany } from '@/lib/company'
 import type { ParsedXML } from '@/lib/xml-parser'
+import { normalizeText, sanitizeTextField } from '@/lib/normalize-text'
 
 /**
  * IMPORTAÇÃO DE XML DE NFe (Compras → Importar XML).
@@ -10,8 +11,13 @@ import type { ParsedXML } from '@/lib/xml-parser'
  * - Campos REQUIRED das coleções (suppliers.document/name, accounts_payable
  *   .description/amount/due_date/user_id) recebem fallback garantidamente
  *   preenchido — XML malformado ou incompleto não pode estourar validação.
+ * - TODO campo text enviado às coleções passa por sanitizeTextField
+ *   (String(v ?? '').trim()), porque valores não-texto vindos do emitente do
+ *   XML (objeto/array de tags repetidas, CPF+CNPJ juntos) são truthy e
+ *   furavam o fallback `||`, estourando validação 400 do PocketBase.
  * - Falha ao criar o fornecedor NÃO aborta a importação: vira linha de erro no
- *   log e as parcelas seguem sem supplier_id (relação opcional).
+ *   log (com o motivo exato por campo via describeRecordCreateError) e as
+ *   parcelas seguem sem supplier_id (relação opcional).
  * - Falha em um item não aborta os demais (log por item).
  */
 export type ImportLog = {
@@ -62,6 +68,7 @@ export async function runNfeImport(
   const nfeKey = parsedData.nfeKey || ''
   const nfSuffix = nfeKey ? nfeKey.slice(-9) : parsedData.invoiceNumber || 'NFe'
   const nowIso = new Date().toISOString()
+  const emitente = (parsedData?.emitente ?? {}) as ParsedXML['emitente']
 
   // 1) Duplicidade: mesma chave de NFe já importada para este usuário.
   const existing = await pb.collection('accounts_payable').getList(1, 1, {
@@ -78,8 +85,8 @@ export async function runNfeImport(
 
   // 2) Fornecedor: busca pelo documento; cria com fallbacks nos required.
   let supplier: any = null
-  const doc = (parsedData.emitente.cnpj || '').trim()
-  const nome = (parsedData.emitente.nome || '').trim()
+  const doc = normalizeText(emitente.cnpj)
+  const nome = normalizeText(emitente.nome)
   try {
     if (doc) {
       const records = await pb.collection('suppliers').getList(1, 1, {
@@ -101,16 +108,16 @@ export async function runNfeImport(
       supplier = await pb.collection('suppliers').create(
         withCompany({
           user_id: userId,
-          document: doc || `SEM-DOC-${nfSuffix}`,
-          name: nome || `Fornecedor NF ${nfSuffix}`,
-          phone: parsedData.emitente.fone || '',
-          zip_code: parsedData.emitente.cep || '',
-          street: parsedData.emitente.logradouro || '',
-          number: parsedData.emitente.numero || '',
-          complement: parsedData.emitente.complemento || '',
-          neighborhood: parsedData.emitente.bairro || '',
-          city: parsedData.emitente.municipio || '',
-          state: parsedData.emitente.uf || '',
+          document: sanitizeTextField(doc, `SEM-DOC-${nfSuffix}`),
+          name: sanitizeTextField(nome, `Fornecedor NF ${nfSuffix}`),
+          phone: sanitizeTextField(emitente.fone),
+          zip_code: sanitizeTextField(emitente.cep),
+          street: sanitizeTextField(emitente.logradouro),
+          number: sanitizeTextField(emitente.numero),
+          complement: sanitizeTextField(emitente.complemento),
+          neighborhood: sanitizeTextField(emitente.bairro),
+          city: sanitizeTextField(emitente.municipio),
+          state: sanitizeTextField(emitente.uf),
           status: 'Ativo',
         }),
       )
@@ -157,7 +164,7 @@ export async function runNfeImport(
         await pb.collection('products').update(product.id, {
           stock: newTotalQty,
           cost_price: newCost,
-          ncm: prod.ncm || product.ncm || '',
+          ncm: sanitizeTextField(prod.ncm, sanitizeTextField(product.ncm)),
         })
         logs.push({
           name: prod.xProd,
@@ -169,13 +176,13 @@ export async function runNfeImport(
         await pb.collection('products').create(
           withCompany({
             user_id: userId,
-            name: prod.xProd || `Item ${safeSku || nfSuffix}`,
-            sku: prod.cProd || `IMP-${nfSuffix}-${processedItemsCount + 1}`,
+            name: sanitizeTextField(prod.xProd, `Item ${safeSku || nfSuffix}`),
+            sku: sanitizeTextField(prod.cProd, `IMP-${nfSuffix}-${processedItemsCount + 1}`),
             price: vUnCom * 1.5,
             cost_price: vUnCom,
             stock: qCom,
-            ncm: prod.ncm || '',
-            unit_of_measure: prod.uCom || 'UN',
+            ncm: sanitizeTextField(prod.ncm),
+            unit_of_measure: sanitizeTextField(prod.uCom, 'UN'),
             status: 'Ativo',
             item_kind: 'produto',
           }),
@@ -188,7 +195,11 @@ export async function runNfeImport(
         processedItemsCount++
       }
     } catch (e) {
-      logs.push({ name: prod.xProd, status: 'error', details: describeImportError(e) })
+      logs.push({
+        name: prod.xProd,
+        status: 'error',
+        details: describeImportError(e),
+      })
     }
   }
 

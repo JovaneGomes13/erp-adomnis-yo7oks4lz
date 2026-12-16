@@ -38,6 +38,21 @@ export default function ImportarXML() {
   const navigate = useNavigate()
   const { user } = useAuth()
 
+  // Guarda única para o emitente — XML de Sefaz sem a tag emit não pode
+  // estourar o render (crash → ErrorBoundary na rota inteira).
+  const emitente = parsedData?.emitente ?? {
+    cnpj: '',
+    nome: '',
+    fone: '',
+    cep: '',
+    logradouro: '',
+    numero: '',
+    complemento: '',
+    bairro: '',
+    municipio: '',
+    uf: '',
+  }
+
   const handleFile = (file: File) => {
     if (!file.name.toLowerCase().endsWith('.xml')) {
       toast({
@@ -51,12 +66,20 @@ export default function ImportarXML() {
     const reader = new FileReader()
     reader.onload = (e) => {
       const content = e.target?.result as string
-      const parsed = parseNFeXML(content)
-      if (parsed) {
-        setParsedData(parsed)
-        setImportLogs([])
-        setImportComplete(false)
-      } else {
+      try {
+        const parsed = parseNFeXML(content)
+        if (parsed) {
+          setParsedData(parsed)
+          setImportLogs([])
+          setImportComplete(false)
+        } else {
+          toast({
+            title: 'XML Inválido',
+            description: 'Não foi possível ler a NFe ou o arquivo está malformado.',
+            variant: 'destructive',
+          })
+        }
+      } catch {
         toast({
           title: 'XML Inválido',
           description: 'Não foi possível ler a NFe ou o arquivo está malformado.',
@@ -101,7 +124,7 @@ export default function ImportarXML() {
           description: `${result.processedItems} itens processados e ${result.financialsCreated} parcelas geradas no valor total de ${formatCurrency(result.totalNF)}.`,
         })
       }
-    } catch (error) {
+    } catch (error: unknown) {
       setImportLogs([
         {
           name: 'Importação',
@@ -175,16 +198,16 @@ export default function ImportarXML() {
                 <CardContent className="grid gap-3 pt-4 text-sm">
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Razão Social:</span>
-                    <span className="font-medium">{parsedData.emitente.nome || '—'}</span>
+                    <span className="font-medium">{emitente.nome || '—'}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">CNPJ:</span>
-                    <span className="font-medium">{parsedData.emitente.cnpj || '—'}</span>
+                    <span className="font-medium">{emitente.cnpj || '—'}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Cidade/UF:</span>
                     <span className="font-medium">
-                      {parsedData.emitente.municipio || '—'}/{parsedData.emitente.uf || '—'}
+                      {emitente.municipio || '—'}/{emitente.uf || '—'}
                     </span>
                   </div>
                 </CardContent>
