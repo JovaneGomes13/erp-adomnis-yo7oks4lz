@@ -121,6 +121,7 @@ export default function Fornecedores() {
       </div>
 
       <FornecedorFormModal
+        key={editingSupplier?.id || 'novo'}
         open={modalOpen}
         onOpenChange={handleOpenChange}
         supplier={editingSupplier}
