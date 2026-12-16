@@ -1,6 +1,7 @@
 import pb from '@/lib/pocketbase/client'
 import { withCompanyFilter } from '@/lib/company'
 import type { DateRange } from '@/services/period-filter'
+import { previousRangeOf } from '@/services/dashboard-period'
 
 export type BankTxRecord = {
   id: string
@@ -8,11 +9,27 @@ export type BankTxRecord = {
   amount: number
   type: string
   description: string
+  transfer_pair_id?: string
 }
 
 export type CashFlowPoint = { date: string; inflow: number; outflow: number }
 
+export type CashFlowBundle = {
+  /** Série do período selecionado, com os valores do anterior alinhados por posição. */
+  series: (CashFlowPoint & { prevInflow: number; prevOutflow: number })[]
+  /** Série fantasma do período anterior equivalente (rotulada com a data de CADA ponto). */
+  prevSeries: { date: string; prevInflow: number; prevOutflow: number }[]
+}
+
 export type SalesPoint = { month: string; sales: number; imported: number }
+
+export type SalesTotals = { total: number; sales: number; imported: number }
+
+export type SalesChartBundle = {
+  series: SalesPoint[]
+  totals: SalesTotals
+  previousTotals: SalesTotals
+}
 
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez']
 
@@ -27,39 +44,27 @@ function dayInRange(day: string, range?: DateRange | null): boolean {
   return true
 }
 
+type CashFlowAgg = {
+  points: CashFlowPoint[]
+  spanDays: number
+}
+
 /**
- * Dados do gráfico "Fluxo de Caixa" a partir das movimentações bancárias REAIS
- * (bank_transactions: date, type 'Entrada'/'Saída', amount). Agrupa por dia
- * (padrão visual do gráfico) nos últimos 30 dias; quando a movimentação mais
- * antiga for de outro mês, agrupa por mês desde então (máx. 12 meses).
- * Transações internas de transferência (transfer_pair_id) são excluídas de
- * ambos os lados para não duplicar entradas/saídas.
+ * Agrega movimentações bancárias de UM intervalo: grade diária (até 30 dias de
+ * vão) ou mensal. Mesma regra visual do gráfico original. transfer_pair_id é
+ * excluído (transferência interna entra e sai do mesmo caixa).
  */
-export async function getCashFlowData(range?: DateRange | null): Promise<CashFlowPoint[]> {
-  const rows = (await pb.collection('bank_transactions').getFullList({
-    sort: 'date',
-    filter: withCompanyFilter(),
-  })) as unknown as BankTxRecord[]
+function aggregateCashFlow(rows: BankTxRecord[], range: DateRange | null | undefined): CashFlowAgg {
   const all = rows.filter((t) => dayInRange(t.date.split(' ')[0], range))
 
-  if (all.length === 0) {
-    // Sem movimentações: mostra o mês corrente zerado (não um gráfico vazio).
-    const now = new Date()
-    return [
-      {
-        date: `${MESES[now.getUTCMonth()]}/${String(now.getUTCFullYear()).slice(2)}`,
-        inflow: 0,
-        outflow: 0,
-      },
-    ]
-  }
+  if (all.length === 0) return { points: [], spanDays: 0 }
 
   const dates = all.map((t) => t.date.split(' ')[0]).sort()
   const oldest = new Date(dates[0] + 'T00:00:00Z')
   const today = new Date()
   const todayUtc = new Date(today.toISOString().split('T')[0] + 'T00:00:00Z')
 
-  // A janela começa na 1ª movimentação da empresa e termina hoje.
+  // A janela começa na 1ª movimentação do intervalo e termina hoje.
   const spanDays = Math.round((todayUtc.getTime() - oldest.getTime()) / 86400000)
   const monthly = spanDays > 30
 
@@ -77,8 +82,8 @@ export async function getCashFlowData(range?: DateRange | null): Promise<CashFlo
     monthMap.set(mKey, (monthMap.get(mKey) ?? 0) + (Number(t.amount) || 0))
   }
 
+  const points: CashFlowPoint[] = []
   if (monthly) {
-    const points: CashFlowPoint[] = []
     const cursor = new Date(Date.UTC(oldest.getUTCFullYear(), oldest.getUTCMonth(), 1))
     const last = new Date(Date.UTC(todayUtc.getUTCFullYear(), todayUtc.getUTCMonth(), 1))
     while (cursor <= last) {
@@ -90,10 +95,9 @@ export async function getCashFlowData(range?: DateRange | null): Promise<CashFlo
       })
       cursor.setUTCMonth(cursor.getUTCMonth() + 1)
     }
-    return points
+    return { points, spanDays }
   }
 
-  const points: CashFlowPoint[] = []
   const cursor = new Date(oldest)
   while (cursor <= todayUtc) {
     const key = ymd(cursor)
@@ -102,7 +106,129 @@ export async function getCashFlowData(range?: DateRange | null): Promise<CashFlo
     points.push({ date: label, inflow: inflow.get(key) ?? 0, outflow: outflow.get(key) ?? 0 })
     cursor.setUTCDate(cursor.getUTCDate() + 1)
   }
+  return { points, spanDays }
+}
+
+/**
+ * Dados do gráfico "Fluxo de Caixa" a partir das movimentações bancárias REAIS
+ * (bank_transactions: date, type 'Entrada'/'Saída', amount). Agrupa por dia
+ * (padrão visual do gráfico) nos últimos 30 dias; quando a movimentação mais
+ * antiga for de outro mês, agrupa por mês desde então (máx. 12 meses).
+ * Somente LEITURA: nada é criado ou alterado.
+ */
+export async function getCashFlowData(range?: DateRange | null): Promise<CashFlowPoint[]> {
+  const rows = (await pb.collection('bank_transactions').getFullList({
+    sort: 'date',
+    filter: withCompanyFilter(),
+  })) as unknown as BankTxRecord[]
+
+  const { points } = aggregateCashFlow(rows, range)
+  if (points.length === 0) {
+    // Sem movimentações: mostra o mês corrente zerado (não um gráfico vazio).
+    const now = new Date()
+    return [
+      {
+        date: `${MESES[now.getUTCMonth()]}/${String(now.getUTCFullYear()).slice(2)}`,
+        inflow: 0,
+        outflow: 0,
+      },
+    ]
+  }
   return points
+}
+
+/**
+ * Fluxo de caixa do período selecionado + série do período anterior equivalente
+ * (mesma duração, imediatamente anterior), alinhada por POSIÇÃO (dia 1 contra
+ * dia 1, mês 1 contra mês 1) para comparação visual no mesmo eixo. As janelas
+ * são disjuntas — nenhum valor entra nas duas séries; nenhuma soma é duplicada.
+ */
+export async function getCashFlowBundle(range?: DateRange | null): Promise<CashFlowBundle> {
+  const safeRange: DateRange | null = range ?? { from: null, to: null }
+  const prevRange = previousRangeOf(safeRange)
+  const hasPrev = !!prevRange.from && !!prevRange.to
+
+  const rows = (await pb.collection('bank_transactions').getFullList({
+    sort: 'date',
+    filter: withCompanyFilter(),
+  })) as unknown as BankTxRecord[]
+
+  const cur = aggregateCashFlow(rows, safeRange)
+  const prev = hasPrev
+    ? aggregateCashFlow(rows, { from: prevRange.from, to: prevRange.to })
+    : { points: [] as CashFlowPoint[], spanDays: 0 }
+
+  let curPoints = cur.points
+  if (curPoints.length === 0) {
+    const now = new Date()
+    curPoints = [
+      {
+        date: `${MESES[now.getUTCMonth()]}/${String(now.getUTCFullYear()).slice(2)}`,
+        inflow: 0,
+        outflow: 0,
+      },
+    ]
+  }
+
+  const series = curPoints.map((p, i) => ({
+    ...p,
+    prevInflow: prev.points[i]?.inflow ?? 0,
+    prevOutflow: prev.points[i]?.outflow ?? 0,
+  }))
+  const prevSeries = prev.points.map((p) => ({
+    date: p.date,
+    prevInflow: p.inflow,
+    prevOutflow: p.outflow,
+  }))
+  return { series, prevSeries }
+}
+
+type SalesRow = { total: number; status: string; created: string }
+type NoteRow = {
+  status: string
+  competence_date: string
+  authorized_at: string
+  created: string
+  gross_value: number
+  dps_payload: unknown
+}
+
+async function fetchSalesSources(): Promise<{ sales: SalesRow[]; notes: NoteRow[] }> {
+  const [sales, notes] = await Promise.all([
+    pb.collection('sales').getFullList({
+      filter: withCompanyFilter(),
+    }) as unknown as SalesRow[],
+    pb.collection('nfse_notes').getFullList({
+      filter: withCompanyFilter(),
+      fields: 'status,competence_date,authorized_at,created,gross_value,dps_payload',
+    }) as unknown as NoteRow[],
+  ])
+  return { sales, notes }
+}
+
+/** Nota importada autorizada (emitida fora do sistema) — a única que entra como 'imported'. */
+function isImportedNote(n: NoteRow): boolean {
+  let payload: unknown = n.dps_payload
+  if (typeof payload === 'string') {
+    try {
+      payload = JSON.parse(payload)
+    } catch {
+      payload = null
+    }
+  }
+  return (
+    !!payload &&
+    typeof payload === 'object' &&
+    (payload as Record<string, unknown>).importado === true &&
+    (n.status === 'autorizada' || n.status === 'transmitida')
+  )
+}
+
+/** Dia de competência da nota importada ('YYYY-MM-DD', com fallbacks known). */
+function noteDay(n: NoteRow): string | null {
+  const base = n.competence_date || n.authorized_at || n.created
+  const d = String(base ?? '').slice(0, 10)
+  return /^\d{4}-\d{2}/.test(d) ? d : null
 }
 
 /**
@@ -113,67 +239,28 @@ export async function getCashFlowData(range?: DateRange | null): Promise<CashFlo
  *    XML (dps_payload.importado = true). Competência = competence_date, com
  *    fallback para authorized_at/created.
  *
- * Dupla contagem: uma venda do sistema pode ter tido sua NFS-e IMPORTADA (o
- * usuário emitiu fora e o XML caiu aqui) — nesse caso o título vinculado à nota
- * nasce com sale_id? NÃO: a importação cria título "NFS-e ..." SEM sale_id, e a
- * venda é um registro separado. O risco real é a MESMA nota importada já
- * estando refletida em sales — não há vínculo nfse_notes→sales no schema, e o
- * título da nota importada nunca tem sale_id, portanto cada R$ entra em UMA
- * origem só: venda no segmento 'sales', nota importada no segmento 'imported'.
- *
- * Somente LEITURA: nenhuma coleção é criada ou alterada; nada muda em
- * Financeiro, Bancos, Conciliação, PDV ou estoque.
+ * Dupla contagem: cada R$ entra em UMA origem só — venda no segmento 'sales',
+ * nota importada no segmento 'imported' (título de nota importada nunca tem
+ * sale_id; não há vínculo nfse_notes→sales no schema).
  */
 export async function getSalesChartData(range?: DateRange | null): Promise<SalesPoint[]> {
-  const [sales, notes] = await Promise.all([
-    pb.collection('sales').getFullList({
-      filter: withCompanyFilter(),
-    }) as unknown as { total: number; status: string; created: string }[],
-    pb.collection('nfse_notes').getFullList({
-      filter: withCompanyFilter(),
-      fields: 'status,competence_date,authorized_at,created,gross_value,dps_payload',
-    }) as unknown as {
-      status: string
-      competence_date: string
-      authorized_at: string
-      created: string
-      gross_value: number
-      dps_payload: unknown
-    }[],
-  ])
-
+  const { sales, notes } = await fetchSalesSources()
   const now = new Date()
+
   const monthlySales = new Map<string, number>()
   for (const s of sales) {
     if (s.status === 'Cancelado' || s.status === 'Cancelada') continue
     const d = s.created.split(' ')[0]
     if (!dayInRange(d, range)) continue
-    const key = `${d.slice(0, 4)}-${d.slice(5, 7)}`
+    const key = d.slice(0, 7)
     monthlySales.set(key, (monthlySales.get(key) ?? 0) + (Number(s.total) || 0))
   }
 
   const monthlyImported = new Map<string, number>()
   for (const n of notes) {
-    // Só notas importadas (emitidas fora do sistema) e efetivamente autorizadas
-    // — 'transmitida' é compatibilidade antiga e não consta em importação.
-    let payload: unknown = n.dps_payload
-    if (typeof payload === 'string') {
-      try {
-        payload = JSON.parse(payload)
-      } catch {
-        payload = null
-      }
-    }
-    const isImported =
-      !!payload &&
-      typeof payload === 'object' &&
-      (payload as Record<string, unknown>).importado === true
-    if (!isImported) continue
-    if (n.status !== 'autorizada' && n.status !== 'transmitida') continue
-    const base = n.competence_date || n.authorized_at || n.created
-    const d = String(base ?? '').slice(0, 10)
-    if (!/^\d{4}-\d{2}/.test(d)) continue
-    if (!dayInRange(d, range)) continue
+    if (!isImportedNote(n)) continue
+    const d = noteDay(n)
+    if (!d || !dayInRange(d, range)) continue
     const key = d.slice(0, 7)
     monthlyImported.set(key, (monthlyImported.get(key) ?? 0) + (Number(n.gross_value) || 0))
   }
@@ -189,4 +276,75 @@ export async function getSalesChartData(range?: DateRange | null): Promise<Sales
     })
   }
   return points
+}
+
+/**
+ * Gráfico de Vendas + totais do período selecionado E do período anterior
+ * equivalente (mesma duração imediatamente anterior). Uma única busca alimenta
+ * série e comparativo. Períodos disjuntos: cada venda/nota conta em UMA janela.
+ * Regras idênticas às da série do gráfico (canceladas fora; NFS-e importada só
+ * quando autorizada e marcada como importada) — nenhum valor é somado duas vezes.
+ */
+export async function getSalesChartBundle(range?: DateRange | null): Promise<SalesChartBundle> {
+  const safeRange: DateRange | null = range ?? { from: null, to: null }
+  const prevRange = previousRangeOf(safeRange)
+  const hasPrev = !!prevRange.from && !!prevRange.to
+
+  const { sales, notes } = await fetchSalesSources()
+  const now = new Date()
+
+  const monthlySales = new Map<string, number>()
+  let curSales = 0
+  let prevSales = 0
+  for (const s of sales) {
+    if (s.status === 'Cancelado' || s.status === 'Cancelada') continue
+    const d = s.created.split(' ')[0]
+    if (!d) continue
+    const key = d.slice(0, 7)
+    if (dayInRange(d, safeRange)) {
+      const v = Number(s.total) || 0
+      curSales += v
+      monthlySales.set(key, (monthlySales.get(key) ?? 0) + v)
+    } else if (hasPrev && dayInRange(d, prevRange)) {
+      prevSales += Number(s.total) || 0
+    }
+  }
+
+  const monthlyImported = new Map<string, number>()
+  let curImported = 0
+  let prevImported = 0
+  for (const n of notes) {
+    if (!isImportedNote(n)) continue
+    const d = noteDay(n)
+    if (!d) continue
+    const key = d.slice(0, 7)
+    if (dayInRange(d, safeRange)) {
+      const v = Number(n.gross_value) || 0
+      curImported += v
+      monthlyImported.set(key, (monthlyImported.get(key) ?? 0) + v)
+    } else if (hasPrev && dayInRange(d, prevRange)) {
+      prevImported += Number(n.gross_value) || 0
+    }
+  }
+
+  const points: SalesPoint[] = []
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1))
+    const key = ymd(d).slice(0, 7)
+    points.push({
+      month: MESES[d.getUTCMonth()],
+      sales: monthlySales.get(key) ?? 0,
+      imported: monthlyImported.get(key) ?? 0,
+    })
+  }
+
+  return {
+    series: points,
+    totals: { total: curSales + curImported, sales: curSales, imported: curImported },
+    previousTotals: {
+      total: prevSales + prevImported,
+      sales: prevSales,
+      imported: prevImported,
+    },
+  }
 }

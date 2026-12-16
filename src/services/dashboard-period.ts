@@ -100,6 +100,52 @@ export function dashboardRangeOf(state: DashboardPeriodState): DateRange {
   }
 }
 
+/**
+ * Período anterior equivalente: MESMA duração imediatamente anterior ao
+ * período selecionado. Ex.: 01–15/06 ⇒ 16/05–31/05; 01–30/06 ⇒ 01–30/05
+ * (ajustado ao fim do mês anterior). Somente leitura — nenhum dado é alterado.
+ */
+export function previousRangeOf(range: DateRange): DateRange {
+  const { from, to } = range
+  if (!from || !to || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+    // Sem limites: não há como definir o "anterior equivalente".
+    return { from: null, to: null }
+  }
+  const [y1, m1, d1] = from.split('-').map(Number)
+  const [y2, m2, d2] = to.split('-').map(Number)
+  const start = new Date(y1, m1 - 1, d1)
+  const end = new Date(y2, m2 - 1, d2)
+  const spanDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86400000) + 1)
+  // Fim do anterior = um dia antes do início do período atual.
+  const prevEnd = new Date(y1, m1 - 1, d1 - 1)
+  // Início do anterior = mesmo span, terminando em prevEnd (clamped no mês).
+  const prevStart = new Date(
+    prevEnd.getFullYear(),
+    prevEnd.getMonth(),
+    prevEnd.getDate() - spanDays + 1,
+  )
+  return { from: ymdLocal(prevStart), to: ymdLocal(prevEnd) }
+}
+
+/** Label do comparativo: como o período anterior equivalente é chamado. */
+export function dashboardPreviousLabel(state: DashboardPeriodState): string {
+  switch (state.preset) {
+    case 'hoje':
+      return 'ontem'
+    case 'ultimos_7':
+      return '7 dias anteriores'
+    case 'este_mes':
+      return 'mês anterior'
+    default:
+      break
+  }
+  if (state.preset === 'personalizado' && state.from && /^\d{4}-\d{2}-\d{2}$/.test(state.from)) {
+    const [y, m, d] = state.from.split('-')
+    return `período anterior a ${d}/${m}/${y}`
+  }
+  return 'período anterior'
+}
+
 /** Label do seletor: nome do atalho ou o intervalo digitado. */
 export function dashboardPeriodLabel(state: DashboardPeriodState): string {
   if (state.preset === 'personalizado') {

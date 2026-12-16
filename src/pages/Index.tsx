@@ -23,12 +23,17 @@ import {
 } from '@/components/ui/table'
 import { CashFlowChart } from '@/components/dashboard/CashFlowChart'
 import { SalesChart } from '@/components/dashboard/SalesChart'
+import { TrendBadge, trendOf } from '@/components/dashboard/TrendBadge'
 import pb from '@/lib/pocketbase/client'
 import { withCompanyFilter } from '@/lib/company'
 import { getAccountsPayable, getAccountsReceivable, getBankAccounts } from '@/services/financial'
 import { getSales } from '@/services/sales'
-import { getCashFlowData, getSalesChartData } from '@/services/dashboard-charts'
-import type { CashFlowPoint, SalesPoint } from '@/services/dashboard-charts'
+import {
+  getCashFlowBundle,
+  getSalesChartBundle,
+  type CashFlowBundle,
+  type SalesChartBundle,
+} from '@/services/dashboard-charts'
 import { useRealtime } from '@/hooks/use-realtime'
 import { useAuth } from '@/hooks/use-auth'
 import MeiTrialBanner from '@/components/dashboard/MeiTrialBanner'
@@ -37,6 +42,8 @@ import { getTrialStatus } from '@/services/mei'
 import {
   type DashboardPeriodState,
   dashboardRangeOf,
+  dashboardPreviousLabel,
+  previousRangeOf,
   loadDashboardPeriod,
   saveDashboardPeriod,
 } from '@/services/dashboard-period'
@@ -68,8 +75,8 @@ function todayLocal(): string {
 
 export default function Index() {
   const { company, loading: companyLoading } = useAuth()
-  const [cashFlowData, setCashFlowData] = useState<CashFlowPoint[]>([])
-  const [salesData, setSalesChartData] = useState<SalesPoint[]>([])
+  const [cashFlowData, setCashFlowData] = useState<CashFlowBundle | null>(null)
+  const [salesData, setSalesChartData] = useState<SalesChartBundle | null>(null)
   // Filtro de período (somente leitura): muda a janela de datas do KPI de
   // vendas e dos gráficos. Persistido em localStorage pelo serviço.
   const [period, setPeriod] = useState<DashboardPeriodState>(() => loadDashboardPeriod())
@@ -77,6 +84,7 @@ export default function Index() {
     setPeriod(next)
     saveDashboardPeriod(next)
   }
+  const [salesPrevKpi, setSalesPrevKpi] = useState(0)
   const [data, setData] = useState({
     payablesToday: 0,
     payablesOverdue: 0,
@@ -146,6 +154,11 @@ export default function Index() {
         }
       })
 
+      // Comparativo do KPI de vendas: MESMAS regras do KPI atual (canceladas e
+      // vendas de orçamento fora), sobre o período anterior equivalente — assim
+      // a variação % compara igual com igual (e não igual com gráfico).
+      const prevRange = previousRangeOf(range)
+      let sPrev = 0
       sales.forEach((s) => {
         try {
           // KPI "Vendas de hoje": vendas canceladas e vendas geradas por orçamento
@@ -154,10 +167,12 @@ export default function Index() {
           if (saleIdsDeOrcamento.has(s.id)) return
           const dia = dayOf(s.created)
           if (dia && dayInRange(dia, range)) sT += Number(s.total) || 0
+          else if (dia && dayInRange(dia, prevRange)) sPrev += Number(s.total) || 0
         } catch (e) {
           console.error('Venda com dados inválidos', s?.id, e)
         }
       })
+      setSalesPrevKpi(sPrev)
 
       const lowStock = products.filter((p) => Number(p.stock) <= 5)
 
@@ -190,8 +205,8 @@ export default function Index() {
     try {
       const range = dashboardRangeOf(period)
       const [cashFlow, salesChart] = await Promise.all([
-        getCashFlowData(range),
-        getSalesChartData(range),
+        getCashFlowBundle(range),
+        getSalesChartBundle(range),
       ])
       setCashFlowData(cashFlow)
       setSalesChartData(salesChart)
@@ -240,6 +255,11 @@ export default function Index() {
           <div className="flex-1 sm:flex-none flex items-center bg-[#D96B27]/10 text-[#024756] px-4 py-2 rounded-lg font-medium shadow-sm border border-[#D96B27]/30">
             <Store className="w-4 h-4 mr-2" /> Vendas ({dashboardPeriodLabel(period)}): R${' '}
             {data.salesToday.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+            <TrendBadge
+              className="ml-2"
+              trend={trendOf(data.salesToday, data.salesPrevKpi)}
+              label={`vs. ${dashboardPreviousLabel(period)}`}
+            />
           </div>
           <DashboardPeriodPicker value={period} onChange={changePeriod} />
           <Button
@@ -337,8 +357,15 @@ export default function Index() {
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
         <div className="xl:col-span-2 grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <CashFlowChart data={cashFlowData} />
-          <SalesChart data={salesData} />
+          {cashFlowData && (
+            <CashFlowChart
+              data={cashFlowData}
+              prevLabel={`vs. ${dashboardPreviousLabel(period)}`}
+            />
+          )}
+          {salesData && (
+            <SalesChart data={salesData} prevLabel={`vs. ${dashboardPreviousLabel(period)}`} />
+          )}
         </div>
         <div className="xl:col-span-1 h-full">
           <Card className="flex flex-col h-full border-[#e6e6e6] shadow-sm overflow-hidden">
