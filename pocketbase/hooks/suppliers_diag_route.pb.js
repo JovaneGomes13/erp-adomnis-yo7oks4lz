@@ -4,22 +4,31 @@
 // Reproduz o create de fornecedor (coleção "suppliers") no SERVIDOR e devolve
 // JSON com o motivo exato de qualquer falha. Versão BLINDADA: nenhuma etapa
 // pode derrubar a rota — qualquer exceção vira campo no JSON de resposta
-// (sempre HTTP 200). Cada etapa também grava console.log imediato, para que
-// mesmo um crash abaixo do esperado deixe rastro no log de hooks.
+// (sempre HTTP 200). Cada etapa também grava console.log imediato (início e
+// resultado), para que mesmo um crash imprevisto deixe rastro no log de hooks.
+//
+// IMPORTANTE (JSVM v0.36): RecordUpsertForm.validate() NÃO EXISTE no JSVM
+// ("Object has no member 'validate'") — derrubava a rota com 500. A validação
+// campo a campo acontece no próprio SAVE: o erro devolvido por $app.save()
+// já traz status/message/data de cada campo. Por isso NÃO usamos nem
+// .validate() nem RecordUpsertForm aqui — só a API garantida do JSVM:
+// new Record(collection), record.set, $app.save, $app.delete.
 //
 // Etapas (cada uma isolada em try/catch próprio):
 //   0. auth    — token superuser é OPCIONAL e NUNCA aborta: tenta 'admin',
 //                depois 'auth' (o segredo da plataforma é token type "auth").
 //                O contexto de create usa a SESSÃO do request (e.auth).
 //   1. user    — usuário ERP alvo: e.auth → body.userId → e-mail fixo.
-//   2. debug   — form.validate() num record novo, SEM gravar: erro de
-//                validação campo a campo.
+//   2. debug   — monta o record com o payload mínimo, SEM gravar e SEM
+//                validate: só confirma que os sets funcionam e lista os
+//                campos required da coleção (para achar exigências faltando).
 //   3. rule    — $app.canAccessRecord com a createRule da coleção: mostra se a
 //                REGRA de API rejeita (regra rejeitada não devolve data).
-//   4. create  — create REAL via form.submit (mesmo caminho do app). Se
-//                falhar, tenta via $app.save (caminho de baixo nível, sem
-//                regras de API) para separar "erro de validação/DB" de "erro
-//                de regra/request". Ambos os erros brutos voltam no JSON.
+//   4. create  — create REAL via $app.save (caminho de baixo nível, o mesmo
+//                que o form usa por baixo). Se falhar, o erro completo
+//                (status, message, data campo a campo) volta no JSON — é o
+//                mesmo erro que o usuário recebe como 400 "Failed to create
+//                record." sem data.
 //   5. limpeza — apaga o registro de teste criado (delete server-side).
 //
 // TEMPORÁRIA: remover assim que a causa do 400 for identificada e corrigida.
@@ -45,11 +54,20 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
     }
   }
 
-  // Serialização defensiva: message, name, status, data (campo a campo),
-  // response (se existir no JSVM) e String() cru — nada pode estourar aqui.
+  // Marcador de início de etapa: se a rota morrer DENTRO de uma etapa antes
+  // do logStage dela, o log ainda mostra onde estava.
+  const markStage = (name) => {
+    try {
+      console.log('diag-create: inicio etapa ' + name)
+    } catch (_m) {}
+  }
+
+  // Serialização defensiva: name, message, status, code, data (campo a
+  // campo — como propriedade OU como função, o JSVM varia), response e
+  // String() cru — nada pode estourar aqui.
   const serializeErr = (err) => {
     if (!err) return null
-    const out = { name: '', message: '', raw: '', status: 0, data: null, response: null }
+    const out = { name: '', message: '', raw: '', status: 0, code: '', data: null, response: null }
     try {
       out.raw = String(err)
     } catch (_r) {}
@@ -63,20 +81,45 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
       out.status = Number(err.status || 0)
     } catch (_s) {}
     try {
-      const d = err.data
-      if (d && typeof d === 'object') {
-        const flat = {}
-        const keys = Object.keys(d)
-        for (let i = 0; i < keys.length; i++) {
-          const k = keys[i]
-          const v = d[k]
-          flat[k] = v && v.message ? String(v.message) : String(v)
+      out.code = String(err.code || '')
+    } catch (_c) {}
+
+    // data: pode vir como propriedade (objeto campo→{message}) ou como
+    // método err.data(). Tenta os dois, cada um no seu try/catch.
+    const flatData = (d) => {
+      if (!d || typeof d !== 'object')
+        return d === undefined || d === null ? null : { raw: String(d) }
+      const flat = {}
+      const keys = Object.keys(d)
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i]
+        const v = d[k]
+        try {
+          flat[k] =
+            v && v.message
+              ? String(v.message)
+              : v && typeof v === 'object'
+                ? JSON.stringify(v)
+                : String(v)
+        } catch (_fv) {
+          flat[k] = '(inacessivel)'
         }
-        out.data = flat
-      } else if (d !== undefined && d !== null) {
-        out.data = { raw: String(d) }
       }
-    } catch (_d) {}
+      return flat
+    }
+    try {
+      const d = err.data
+      if (typeof d === 'function') {
+        out.data = flatData(d())
+      } else if (d !== undefined && d !== null) {
+        out.data = flatData(d)
+      }
+    } catch (_dProp) {
+      try {
+        out.data = flatData(err.data())
+      } catch (_dFn) {}
+    }
+
     try {
       const r = err.response
       if (r) {
@@ -103,6 +146,7 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
 
   try {
     // ---- 0) REQUEST INFO + AUTH (superuser opcional, nunca aborta) --------
+    markStage('request')
     let info = null
     let body = {}
     let reqAuth = null
@@ -145,6 +189,7 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
     logStage('auth', { adminResolvido: !!admin, note: adminNote })
 
     // ---- 1) USUÁRIO ERP ALVO: sessão do request → body.userId → fixo ------
+    markStage('user')
     let targetUser = reqAuth
     let userSource = reqAuth ? 'request-auth' : ''
     if (!targetUser) {
@@ -195,9 +240,16 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
       name: name,
       status: 'Ativo',
     }
+    if (targetCompanyId) {
+      payload.company = targetCompanyId
+    }
 
-    // ---- 2) VALIDAÇÃO de collection (SEM gravar nada) ---------------------
-    const debugOut = { ok: null, err: null, documentDepoisDoSet: '' }
+    // ---- 2) MONTAGEM do record (SEM gravar, SEM validate) ----------------
+    // O JSVM não tem RecordUpsertForm.validate(); a validação real acontece
+    // no $app.save (etapa create). Aqui só confirmamos que o record aceita os
+    // sets e listamos os campos required da coleção.
+    markStage('debug')
+    const debugOut = { ok: null, camposRequired: null, documentDepoisDoSet: '', err: null }
     try {
       const collection = e.app.findCollectionByNameOrId('suppliers')
       const rec = new Record(collection)
@@ -205,17 +257,31 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
       rec.set('document', payload.document)
       rec.set('name', payload.name)
       rec.set('status', payload.status)
-      const form = new RecordUpsertForm(e.app, rec)
-      try {
-        form.validate()
-        debugOut.ok = true
-      } catch (errV) {
-        debugOut.ok = false
-        debugOut.err = serializeErr(errV)
+      if (targetCompanyId) {
+        rec.set('company', targetCompanyId)
       }
+      debugOut.ok = true
       try {
         debugOut.documentDepoisDoSet = String(rec.get('document') || '')
       } catch (_g) {}
+      // Lista de campos required: ajuda a apontar exigência faltando no
+      // payload. Se a introspecção não existir no JSVM, só anota e segue.
+      try {
+        const required = []
+        const fields = collection.fields
+        const total = Number(fields.length || 0)
+        for (let i = 0; i < total; i++) {
+          try {
+            const f = fields[i]
+            if (f && f.required) required.push(String(f.name || ''))
+          } catch (_fi) {
+            required.push('(campo ' + i + ' inacessivel)')
+          }
+        }
+        debugOut.camposRequired = required
+      } catch (errFields) {
+        debugOut.camposRequired = '(introspeccao indisponivel: ' + String(errFields) + ')'
+      }
     } catch (errForm) {
       debugOut.ok = false
       debugOut.err = serializeErr(errForm)
@@ -223,6 +289,7 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
     logStage('debug', debugOut)
 
     // ---- 3) REGRA de API: canAccessRecord com a sessão do request ---------
+    markStage('rule')
     const ruleOut = { createRule: '', allowed: null, err: null }
     try {
       const collection = e.app.findCollectionByNameOrId('suppliers')
@@ -234,6 +301,7 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
             document: payload.document,
             name: payload.name,
             status: payload.status,
+            company: targetCompanyId,
           },
           auth: targetUser,
         }
@@ -246,8 +314,9 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
     }
     logStage('rule', ruleOut)
 
-    // ---- 4) CREATE REAL — via form.submit (mesmo caminho do app) ----------
-    const createOut = { ok: false, via: '', id: '', err: null, saveErr: null, deleteErr: '' }
+    // ---- 4) CREATE REAL via $app.save (validação campo a campo no erro) ---
+    markStage('create')
+    const createOut = { ok: false, id: '', err: null, deleteErr: '' }
     let createdRecord = null
     try {
       const collection = e.app.findCollectionByNameOrId('suppliers')
@@ -259,10 +328,8 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
       if (targetCompanyId) {
         rec.set('company', targetCompanyId)
       }
-      const form = new RecordUpsertForm(e.app, rec)
-      form.submit()
+      $app.save(rec)
       createOut.ok = true
-      createOut.via = 'form.submit'
       createdRecord = rec
       try {
         createOut.id = String(rec.id || '')
@@ -273,48 +340,14 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
     }
     logStage('create', {
       ok: createOut.ok,
-      via: createOut.via,
       id: createOut.id,
       err: createOut.err,
       errRaw: createOut.errRaw || '',
     })
 
-    // ---- 4b) Fallback baixo nível: $app.save (sem regras de API) ----------
-    // Se o form.submit falhou, isola se o problema é validação/DB (aqui tb
-    // falha) ou camada de request/regra (aqui passa).
-    if (!createOut.ok) {
-      try {
-        const collection = e.app.findCollectionByNameOrId('suppliers')
-        const rec2 = new Record(collection)
-        rec2.set('user_id', payload.user_id)
-        rec2.set('document', payload.document)
-        rec2.set('name', payload.name)
-        rec2.set('status', payload.status)
-        if (targetCompanyId) {
-          rec2.set('company', targetCompanyId)
-        }
-        $app.save(rec2)
-        createdRecord = rec2
-        createOut.ok = true
-        createOut.via = '$app.save'
-        try {
-          createOut.id = String(rec2.id || '')
-        } catch (_i2) {}
-      } catch (errS) {
-        createOut.saveErr = serializeErr(errS)
-        createOut.saveErrRaw = String(errS)
-      }
-      logStage('create-save', {
-        ok: createOut.ok,
-        via: createOut.via,
-        id: createOut.id,
-        err: createOut.saveErr,
-        errRaw: createOut.saveErrRaw || '',
-      })
-    }
-
     // ---- 5) LIMPEZA: apaga o registro de teste (delete server-side) -------
     if (createOut.ok && createdRecord) {
+      markStage('limpeza')
       try {
         $app.delete(createdRecord)
         createOut.deleted = true
@@ -355,12 +388,9 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
       rule: ruleOut,
       create: {
         ok: createOut.ok,
-        via: createOut.via,
         id: createOut.id,
         err: createOut.err,
         errRaw: createOut.errRaw || '',
-        saveErr: createOut.saveErr,
-        saveErrRaw: createOut.saveErrRaw || '',
         deleted: !!createOut.deleted,
         deleteErr: createOut.deleteErr || '',
       },
