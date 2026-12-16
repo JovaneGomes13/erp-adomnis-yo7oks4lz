@@ -23,7 +23,7 @@ import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/hooks/use-toast'
 import { parseNFeXML, ParsedXML } from '@/lib/xml-parser'
 import { useAuth } from '@/hooks/use-auth'
-import { runNfeImport, describeImportError, ImportLog } from '@/services/nfe-import'
+import { runNfeImport, describeImportErrorFull, ImportLog } from '@/services/nfe-import'
 
 export default function ImportarXML() {
   const [parsedData, setParsedData] = useState<ParsedXML | null>(null)
@@ -135,16 +135,17 @@ export default function ImportarXML() {
         })
       }
     } catch (error: unknown) {
+      const fullMessage = describeImportErrorFull(error)
       setImportLogs([
         {
           name: 'Importação',
           status: 'error',
-          details: describeImportError(error),
+          details: fullMessage,
         },
       ])
       toast({
         title: 'Erro na importação',
-        description: describeImportError(error),
+        description: fullMessage,
         variant: 'destructive',
       })
     } finally {

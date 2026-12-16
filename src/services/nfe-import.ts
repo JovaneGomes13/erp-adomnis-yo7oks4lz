@@ -68,7 +68,50 @@ export function describeImportError(e: any): string {
     )
     if (parts.length) return parts.join(' | ')
   }
-  return e?.response?.message || e?.message || 'Erro desconhecido'
+  return describeImportErrorFull(e)
+}
+
+/**
+ * Erro COMPLETO e serializado, campo a campo (data), mais status/message —
+ * o 400 "Failed to create record." genérico nunca mais chega ao usuário sem
+ * o motivo real (o Log de Importação mostra esta linha quando a forma curta
+ * não revela nada de campo).
+ */
+export function describeImportErrorFull(e: any): string {
+  const base = e?.response?.message || e?.message || 'Erro desconhecido'
+  const parts: string[] = []
+  const status = e?.status ?? e?.response?.status
+  if (status !== undefined) parts.push(`HTTP ${status}`)
+  parts.push(base)
+  const data = e?.response?.data
+  if (data && typeof data === 'object') {
+    const fieldParts = Object.entries(data).map(
+      ([k, v]: [string, any]) => `${k}: ${v?.message || 'inválido'}`,
+    )
+    if (fieldParts.length) parts.push(`campos → ${fieldParts.join(' | ')}`)
+  } else if (data !== undefined && data !== null) {
+    parts.push(`data=${JSON.stringify(data)}`)
+  }
+  if (!e?.response?.data || Object.keys(e?.response?.data || {}).length === 0) {
+    // Sem validação de campo: serializa o contexto essencial do erro (NUNCA
+    // config/headers/request — o header Authorization do axios carrega o token
+    // de sessão e não pode vazar para o Log de Importação).
+    try {
+      const safe = {
+        status: e?.response?.status,
+        statusText: e?.response?.statusText,
+        message: e?.message,
+        url: e?.response?.config?.url,
+        method: e?.response?.config?.method,
+        cause: e?.cause ? String(e.cause) : undefined,
+      }
+      const full = JSON.stringify(safe)
+      if (full && full !== '{}') parts.push(full)
+    } catch {
+      /* serialização indisponível — mantém o que já há */
+    }
+  }
+  return parts.join(' — ')
 }
 
 /**
@@ -97,6 +140,38 @@ async function createSupplierFromEmitente(
       status: 'Ativo',
     }),
   )
+}
+
+/**
+ * Cria o fornecedor com RETRY de payload mínimo: se o create completo falhar
+ * com 400 sem detalhe de campo (causa fora da validação — ex.: campo não
+ * primitivo, texto gigante), tenta de novo só com os campos REQUIRED + status,
+ * garantindo que o fornecedor nasça e as parcelas possam ser vinculadas.
+ */
+async function createSupplierResilient(
+  emitente: ParsedXML['emitente'],
+  userId: string,
+  nfSuffix: string,
+): Promise<any> {
+  try {
+    return await createSupplierFromEmitente(emitente, userId, nfSuffix)
+  } catch (fullErr) {
+    const docMin = sanitizeTextField(emitente.cnpj, `SEM-DOC-${nfSuffix}`)
+    const nameMin = sanitizeTextField(emitente.nome, `Fornecedor NF ${nfSuffix}`)
+    try {
+      return await pb.collection('suppliers').create(
+        withCompany({
+          user_id: userId,
+          document: docMin,
+          name: nameMin,
+          status: 'Ativo',
+        }),
+      )
+    } catch {
+      // Mínimo também falhou: o erro real é o do payload completo (mais rico).
+      throw fullErr
+    }
+  }
 }
 
 export async function runNfeImport(
@@ -164,7 +239,7 @@ export async function runNfeImport(
     // 2a) Fornecedor faltando: cria com os mesmos fallbacks da 1ª importação.
     if (!supplier) {
       try {
-        supplier = await createSupplierFromEmitente(emitente, userId, nfSuffix)
+        supplier = await createSupplierResilient(emitente, userId, nfSuffix)
         logs.push({
           name: nome || doc || 'Fornecedor',
           status: 'success',
@@ -174,7 +249,7 @@ export async function runNfeImport(
         logs.push({
           name: nome || doc || 'Fornecedor',
           status: 'error',
-          details: `Fornecedor não criado: ${describeImportError(e)}`,
+          details: `Fornecedor não criado: ${describeImportErrorFull(e)}`,
         })
       }
     }
@@ -195,7 +270,7 @@ export async function runNfeImport(
           logs.push({
             name: row?.description || 'Parcela',
             status: 'error',
-            details: `Não foi possível vincular o fornecedor: ${describeImportError(e)}`,
+            details: `Não foi possível vincular o fornecedor: ${describeImportErrorFull(e)}`,
           })
         }
       }
@@ -235,7 +310,7 @@ export async function runNfeImport(
         logs.push({
           name: desc,
           status: 'error',
-          details: describeImportError(e),
+          details: describeImportErrorFull(e),
         })
       }
     }
@@ -254,12 +329,12 @@ export async function runNfeImport(
 
   if (!supplier) {
     try {
-      supplier = await createSupplierFromEmitente(emitente, userId, nfSuffix)
+      supplier = await createSupplierResilient(emitente, userId, nfSuffix)
     } catch (e) {
       logs.push({
         name: nome || doc || 'Fornecedor',
         status: 'error',
-        details: `Fornecedor não criado: ${describeImportError(e)}`,
+        details: `Fornecedor não criado: ${describeImportErrorFull(e)}`,
       })
     }
   }
@@ -328,7 +403,7 @@ export async function runNfeImport(
       logs.push({
         name: prod.xProd,
         status: 'error',
-        details: describeImportError(e),
+        details: describeImportErrorFull(e),
       })
     }
   }
@@ -354,7 +429,7 @@ export async function runNfeImport(
       logs.push({
         name: `Parcela ${dup.nDup || '001'}`,
         status: 'error',
-        details: describeImportError(e),
+        details: describeImportErrorFull(e),
       })
     }
   }
