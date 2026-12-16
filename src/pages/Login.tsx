@@ -1,40 +1,16 @@
-import { useEffect, useState } from 'react'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { useForm } from 'react-hook-form'
+import { useEffect, useId, useState } from 'react'
 import { Eye, EyeOff, Loader2, UserPlus } from 'lucide-react'
 import { Navigate, useNavigate } from 'react-router-dom'
-import { z } from 'zod'
 import pb from '@/lib/pocketbase/client'
 import { Button } from '@/components/ui/button'
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 
-const loginSchema = z.object({
-  email: z.string().email('Informe um e-mail válido (nome@exemplo.com)'),
-  password: z.string().min(1, 'Informe sua senha'),
-})
+type LoginData = { email: string; password: string }
+type SignupData = { name: string; email: string; password: string; passwordConfirm: string }
 
-const signupSchema = z
-  .object({
-    name: z.string().min(2, 'Informe seu nome completo'),
-    email: z.string().email('Informe um e-mail válido (nome@exemplo.com)'),
-    password: z.string().min(8, 'A senha deve ter no mínimo 8 caracteres'),
-    passwordConfirm: z.string().min(8, 'Confirme a senha'),
-  })
-  .refine((v) => v.password === v.passwordConfirm, {
-    message: 'As senhas não coincidem',
-    path: ['passwordConfirm'],
-  })
-
-type LoginForm = z.infer<typeof loginSchema>
-type SignupForm = z.infer<typeof signupSchema>
+type LoginErrors = Partial<Record<keyof LoginData, string>>
+type SignupErrors = Partial<Record<keyof SignupData, string>>
 
 /** Mensagem amigável para qualquer falha de autenticação (PocketBase 400 etc.). */
 const GENERIC_ERROR = 'E-mail ou senha incorretos. Verifique e tente novamente.'
@@ -42,10 +18,39 @@ const GENERIC_ERROR = 'E-mail ou senha incorretos. Verifique e tente novamente.'
 /** Erro amigável para falha de cadastro (PocketBase 400 etc.). */
 const SIGNUP_ERROR = 'Não foi possível criar a conta. Verifique os dados e tente novamente.'
 
+/** Validação do login. Mensagens dizem COMO corrigir. */
+function validateLogin(d: LoginData): LoginErrors {
+  const errors: LoginErrors = {}
+  if (!d.email.trim()) errors.email = 'Informe seu e-mail.'
+  else if (!/^\S+@\S+\.\S+$/.test(d.email.trim()))
+    errors.email = 'Informe um e-mail válido (nome@exemplo.com).'
+  if (!d.password) errors.password = 'Informe sua senha.'
+  return errors
+}
+
+/** Validação do cadastro. Mensagens dizem COMO corrigir. */
+function validateSignup(d: SignupData): SignupErrors {
+  const errors: SignupErrors = {}
+  if (d.name.trim().length < 2) errors.name = 'Informe seu nome (mínimo 2 letras).'
+  if (!d.email.trim()) errors.email = 'Informe seu e-mail.'
+  else if (!/^\S+@\S+\.\S+$/.test(d.email.trim()))
+    errors.email = 'Informe um e-mail válido (nome@exemplo.com).'
+  if (d.password.length < 8) errors.password = 'A senha deve ter no mínimo 8 caracteres.'
+  if (d.passwordConfirm.length < 8) errors.passwordConfirm = 'Confirme a senha.'
+  else if (d.password !== d.passwordConfirm) errors.passwordConfirm = 'As senhas não coincidem.'
+  return errors
+}
+
+const inputErrorClass = 'aria-[invalid=true]:border-destructive'
+
 /**
  * Tela pública de login. Com sessão válida (authRefresh ok) redireciona
  * para o dashboard; credenciais inválidas mostram erro e permanecem aqui.
  * Aba "Criar conta": cadastro self-service na coleção users (create público).
+ *
+ * Campos controlados por useState (mesmo padrão da página de convite, que
+ * funciona): react-hook-form/zodResolver não é usado em nenhuma outra tela do
+ * app e foi a suspeita da falha de digitação no campo Nome.
  */
 export default function Login() {
   const navigate = useNavigate()
@@ -56,19 +61,23 @@ export default function Login() {
   const [showSignupPassword, setShowSignupPassword] = useState(false)
   const [mode, setMode] = useState<'login' | 'signup'>('login')
 
-  const form = useForm<LoginForm>({
-    resolver: zodResolver(loginSchema),
-    mode: 'onTouched',
-    defaultValues: { email: '', password: '' },
+  const [loginData, setLoginData] = useState<LoginData>({ email: '', password: '' })
+  const [signupData, setSignupData] = useState<SignupData>({
+    name: '',
+    email: '',
+    password: '',
+    passwordConfirm: '',
   })
-  const { isSubmitting } = form.formState
+  const [loginErrors, setLoginErrors] = useState<LoginErrors>({})
+  const [signupErrors, setSignupErrors] = useState<SignupErrors>({})
+  const [submitting, setSubmitting] = useState(false)
 
-  const signupForm = useForm<SignupForm>({
-    resolver: zodResolver(signupSchema),
-    mode: 'onTouched',
-    defaultValues: { name: '', email: '', password: '', passwordConfirm: '' },
-  })
-  const { isSubmitting: isSigningUp } = signupForm.formState
+  const loginEmailId = useId()
+  const loginPasswordId = useId()
+  const signupNameId = useId()
+  const signupEmailId = useId()
+  const signupPasswordId = useId()
+  const signupPasswordConfirmId = useId()
 
   useEffect(() => {
     const check = async () => {
@@ -98,15 +107,28 @@ export default function Login() {
     return <Navigate to="/" replace />
   }
 
-  async function onSubmit(values: LoginForm) {
+  function switchMode(next: 'login' | 'signup') {
+    setMode(next)
     setFormError(null)
+  }
+
+  async function onLogin(e: React.FormEvent) {
+    e.preventDefault()
+    if (submitting) return
+    setFormError(null)
+    const errors = validateLogin(loginData)
+    setLoginErrors(errors)
+    if (Object.keys(errors).length > 0) return
+    setSubmitting(true)
     try {
-      await pb.collection('users').authWithPassword(values.email.trim(), values.password)
+      await pb.collection('users').authWithPassword(loginData.email.trim(), loginData.password)
       navigate('/', { replace: true })
-    } catch (e) {
-      console.error('Falha no login', e)
+    } catch (err) {
+      console.error('Falha no login', err)
       setFormError(GENERIC_ERROR)
-      form.setFocus('password')
+      document.getElementById(loginPasswordId)?.focus()
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -115,36 +137,54 @@ export default function Login() {
    * Redireciona para "/" — o guard RequireAuth leva ao /onboarding, pois o novo
    * usuário nasce sem empresa vinculada (users.company vazio).
    */
-  async function onSignup(values: SignupForm) {
+  async function onSignup(e: React.FormEvent) {
+    e.preventDefault()
+    if (submitting) return
     setFormError(null)
+    const errors = validateSignup(signupData)
+    setSignupErrors(errors)
+    if (Object.keys(errors).length > 0) {
+      const firstInvalid = ['name', 'email', 'password', 'passwordConfirm'].find(
+        (k) => errors[k as keyof SignupErrors],
+      )
+      if (firstInvalid) {
+        const idMap: Record<string, string> = {
+          name: signupNameId,
+          email: signupEmailId,
+          password: signupPasswordId,
+          passwordConfirm: signupPasswordConfirmId,
+        }
+        document.getElementById(idMap[firstInvalid])?.focus()
+      }
+      return
+    }
+    setSubmitting(true)
     try {
       await pb.collection('users').create({
-        name: values.name.trim(),
-        email: values.email.trim(),
-        password: values.password,
-        passwordConfirm: values.passwordConfirm,
+        name: signupData.name.trim(),
+        email: signupData.email.trim(),
+        password: signupData.password,
+        passwordConfirm: signupData.passwordConfirm,
       })
-      await pb.collection('users').authWithPassword(values.email.trim(), values.password)
+      await pb.collection('users').authWithPassword(signupData.email.trim(), signupData.password)
       navigate('/', { replace: true })
-    } catch (e) {
-      console.error('Falha no cadastro', e)
+    } catch (err: any) {
+      console.error('Falha no cadastro', err)
       // E-mail já cadastrado é o caso mais comum: mensagem específica.
       const msg =
-        e && typeof e === 'object' && 'response' in e
-          ? JSON.stringify((e as { response?: { data?: unknown } }).response?.data ?? {})
+        err && typeof err === 'object' && 'response' in err
+          ? JSON.stringify((err as { response?: { data?: unknown } }).response?.data ?? {})
           : ''
       if (msg.includes('email')) {
         setFormError('Este e-mail já está cadastrado. Faça login ou use outro e-mail.')
-        signupForm.setFocus('email')
+        setSignupErrors((prev) => ({ ...prev, email: 'Este e-mail já está cadastrado.' }))
+        document.getElementById(signupEmailId)?.focus()
       } else {
         setFormError(SIGNUP_ERROR)
       }
+    } finally {
+      setSubmitting(false)
     }
-  }
-
-  function switchMode(next: 'login' | 'signup') {
-    setMode(next)
-    setFormError(null)
   }
 
   return (
@@ -216,227 +256,240 @@ export default function Login() {
           </div>
 
           {mode === 'login' ? (
-            <Form {...form}>
-              <form
-                noValidate
-                onSubmit={(e) =>
-                  isSubmitting ? e.preventDefault() : form.handleSubmit(onSubmit)(e)
-                }
-                className="mt-6 space-y-4"
-              >
-                <FormField
-                  control={form.control}
-                  name="email"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>E-mail</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="email"
-                          autoComplete="username"
-                          spellCheck={false}
-                          enterKeyHint="next"
-                          required
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
+            <form noValidate onSubmit={onLogin} className="mt-6 space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor={loginEmailId}>E-mail</Label>
+                <Input
+                  id={loginEmailId}
+                  type="email"
+                  autoComplete="username"
+                  spellCheck={false}
+                  enterKeyHint="next"
+                  required
+                  aria-invalid={loginErrors.email ? true : undefined}
+                  aria-describedby={loginErrors.email ? `${loginEmailId}-erro` : undefined}
+                  value={loginData.email}
+                  onChange={(e) => {
+                    setLoginData((d) => ({ ...d, email: e.target.value }))
+                    setLoginErrors((prev) => (prev.email ? { ...prev, email: undefined } : prev))
+                  }}
+                  className={inputErrorClass}
                 />
-
-                <FormField
-                  control={form.control}
-                  name="password"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Senha</FormLabel>
-                      <div className="relative">
-                        <FormControl>
-                          <Input
-                            type={showPassword ? 'text' : 'password'}
-                            autoComplete="current-password"
-                            required
-                            className="pr-10"
-                            {...field}
-                          />
-                        </FormControl>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="absolute right-0 top-0"
-                          aria-label="Mostrar senha"
-                          aria-pressed={showPassword}
-                          onClick={() => setShowPassword((v) => !v)}
-                        >
-                          {showPassword ? (
-                            <EyeOff aria-hidden="true" />
-                          ) : (
-                            <Eye aria-hidden="true" />
-                          )}
-                        </Button>
-                      </div>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                {formError && (
-                  <p role="alert" className="text-sm font-medium text-destructive">
-                    {formError}
+                {loginErrors.email && (
+                  <p id={`${loginEmailId}-erro`} className="text-sm text-destructive">
+                    {loginErrors.email}
                   </p>
                 )}
+              </div>
 
-                {/* CTA de ação principal: laranja queimado (identidade Adomnis). */}
-                <Button
-                  type="submit"
-                  aria-disabled={isSubmitting}
-                  className="w-full bg-[#C4510A] text-white hover:bg-[#A84507]"
-                >
-                  {isSubmitting && <Loader2 className="animate-spin" aria-hidden="true" />}
-                  {isSubmitting ? 'Entrando…' : 'Entrar'}
-                </Button>
-              </form>
-            </Form>
-          ) : (
-            <Form {...signupForm}>
-              <form
-                noValidate
-                onSubmit={(e) =>
-                  isSigningUp ? e.preventDefault() : signupForm.handleSubmit(onSignup)(e)
-                }
-                className="mt-6 space-y-4"
-              >
-                <FormField
-                  control={signupForm.control}
-                  name="name"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Nome</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="text"
-                          autoComplete="name"
-                          placeholder="Seu nome completo"
-                          required
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={signupForm.control}
-                  name="email"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>E-mail</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="email"
-                          autoComplete="email"
-                          spellCheck={false}
-                          enterKeyHint="next"
-                          required
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={signupForm.control}
-                  name="password"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Senha</FormLabel>
-                      <div className="relative">
-                        <FormControl>
-                          <Input
-                            type={showSignupPassword ? 'text' : 'password'}
-                            autoComplete="new-password"
-                            required
-                            className="pr-10"
-                            {...field}
-                          />
-                        </FormControl>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="absolute right-0 top-0"
-                          aria-label="Mostrar senha"
-                          aria-pressed={showSignupPassword}
-                          onClick={() => setShowSignupPassword((v) => !v)}
-                        >
-                          {showSignupPassword ? (
-                            <EyeOff aria-hidden="true" />
-                          ) : (
-                            <Eye aria-hidden="true" />
-                          )}
-                        </Button>
-                      </div>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={signupForm.control}
-                  name="passwordConfirm"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Confirmar senha</FormLabel>
-                      <FormControl>
-                        <Input
-                          type={showSignupPassword ? 'text' : 'password'}
-                          autoComplete="new-password"
-                          required
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                {formError && (
-                  <p role="alert" className="text-sm font-medium text-destructive">
-                    {formError}
-                  </p>
-                )}
-
-                {/* CTA de ação principal: laranja queimado (identidade Adomnis). */}
-                <Button
-                  type="submit"
-                  aria-disabled={isSigningUp}
-                  className="w-full bg-[#C4510A] text-white hover:bg-[#A84507]"
-                >
-                  {isSigningUp ? (
-                    <Loader2 className="animate-spin" aria-hidden="true" />
-                  ) : (
-                    <UserPlus aria-hidden="true" />
-                  )}
-                  {isSigningUp ? 'Criando conta…' : 'Criar conta'}
-                </Button>
-
-                <p className="text-center text-xs text-muted-foreground">
-                  Já tem conta?{' '}
-                  <button
+              <div className="space-y-2">
+                <Label htmlFor={loginPasswordId}>Senha</Label>
+                <div className="relative">
+                  <Input
+                    id={loginPasswordId}
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    required
+                    aria-invalid={loginErrors.password ? true : undefined}
+                    aria-describedby={loginErrors.password ? `${loginPasswordId}-erro` : undefined}
+                    value={loginData.password}
+                    onChange={(e) => {
+                      setLoginData((d) => ({ ...d, password: e.target.value }))
+                      setLoginErrors((prev) =>
+                        prev.password ? { ...prev, password: undefined } : prev,
+                      )
+                    }}
+                    className={`pr-10 ${inputErrorClass}`}
+                  />
+                  <Button
                     type="button"
-                    className="font-medium text-[#024756] underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#024756]"
-                    onClick={() => switchMode('login')}
+                    variant="ghost"
+                    size="icon"
+                    className="absolute right-0 top-0"
+                    aria-label="Mostrar senha"
+                    aria-pressed={showPassword}
+                    onClick={() => setShowPassword((v) => !v)}
                   >
-                    Entrar
-                  </button>
+                    {showPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+                  </Button>
+                </div>
+                {loginErrors.password && (
+                  <p id={`${loginPasswordId}-erro`} className="text-sm text-destructive">
+                    {loginErrors.password}
+                  </p>
+                )}
+              </div>
+
+              {formError && (
+                <p role="alert" className="text-sm font-medium text-destructive">
+                  {formError}
                 </p>
-              </form>
-            </Form>
+              )}
+
+              {/* CTA de ação principal: laranja queimado (identidade Adomnis). */}
+              <Button
+                type="submit"
+                aria-disabled={submitting}
+                className="w-full bg-[#C4510A] text-white hover:bg-[#A84507]"
+              >
+                {submitting && <Loader2 className="animate-spin" aria-hidden="true" />}
+                {submitting ? 'Entrando…' : 'Entrar'}
+              </Button>
+            </form>
+          ) : (
+            <form noValidate onSubmit={onSignup} className="mt-6 space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor={signupNameId}>Nome</Label>
+                <Input
+                  id={signupNameId}
+                  type="text"
+                  autoComplete="name"
+                  placeholder="Seu nome completo"
+                  required
+                  aria-invalid={signupErrors.name ? true : undefined}
+                  aria-describedby={signupErrors.name ? `${signupNameId}-erro` : undefined}
+                  value={signupData.name}
+                  onChange={(e) => {
+                    setSignupData((d) => ({ ...d, name: e.target.value }))
+                    setSignupErrors((prev) => (prev.name ? { ...prev, name: undefined } : prev))
+                  }}
+                  className={inputErrorClass}
+                />
+                {signupErrors.name && (
+                  <p id={`${signupNameId}-erro`} className="text-sm text-destructive">
+                    {signupErrors.name}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor={signupEmailId}>E-mail</Label>
+                <Input
+                  id={signupEmailId}
+                  type="email"
+                  autoComplete="username"
+                  spellCheck={false}
+                  enterKeyHint="next"
+                  required
+                  aria-invalid={signupErrors.email ? true : undefined}
+                  aria-describedby={signupErrors.email ? `${signupEmailId}-erro` : undefined}
+                  value={signupData.email}
+                  onChange={(e) => {
+                    setSignupData((d) => ({ ...d, email: e.target.value }))
+                    setSignupErrors((prev) => (prev.email ? { ...prev, email: undefined } : prev))
+                  }}
+                  className={inputErrorClass}
+                />
+                {signupErrors.email && (
+                  <p id={`${signupEmailId}-erro`} className="text-sm text-destructive">
+                    {signupErrors.email}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor={signupPasswordId}>Senha</Label>
+                <div className="relative">
+                  <Input
+                    id={signupPasswordId}
+                    type={showSignupPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    required
+                    aria-invalid={signupErrors.password ? true : undefined}
+                    aria-describedby={
+                      signupErrors.password ? `${signupPasswordId}-erro` : undefined
+                    }
+                    value={signupData.password}
+                    onChange={(e) => {
+                      setSignupData((d) => ({ ...d, password: e.target.value }))
+                      setSignupErrors((prev) =>
+                        prev.password ? { ...prev, password: undefined } : prev,
+                      )
+                    }}
+                    className={`pr-10 ${inputErrorClass}`}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="absolute right-0 top-0"
+                    aria-label="Mostrar senha"
+                    aria-pressed={showSignupPassword}
+                    onClick={() => setShowSignupPassword((v) => !v)}
+                  >
+                    {showSignupPassword ? (
+                      <EyeOff aria-hidden="true" />
+                    ) : (
+                      <Eye aria-hidden="true" />
+                    )}
+                  </Button>
+                </div>
+                {signupErrors.password && (
+                  <p id={`${signupPasswordId}-erro`} className="text-sm text-destructive">
+                    {signupErrors.password}
+                  </p>
+                )}
+                <p className="text-xs text-muted-foreground">Mínimo de 8 caracteres.</p>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor={signupPasswordConfirmId}>Confirmar senha</Label>
+                <Input
+                  id={signupPasswordConfirmId}
+                  type={showSignupPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  aria-invalid={signupErrors.passwordConfirm ? true : undefined}
+                  aria-describedby={
+                    signupErrors.passwordConfirm ? `${signupPasswordConfirmId}-erro` : undefined
+                  }
+                  value={signupData.passwordConfirm}
+                  onChange={(e) => {
+                    setSignupData((d) => ({ ...d, passwordConfirm: e.target.value }))
+                    setSignupErrors((prev) =>
+                      prev.passwordConfirm ? { ...prev, passwordConfirm: undefined } : prev,
+                    )
+                  }}
+                  className={inputErrorClass}
+                />
+                {signupErrors.passwordConfirm && (
+                  <p id={`${signupPasswordConfirmId}-erro`} className="text-sm text-destructive">
+                    {signupErrors.passwordConfirm}
+                  </p>
+                )}
+              </div>
+
+              {formError && (
+                <p role="alert" className="text-sm font-medium text-destructive">
+                  {formError}
+                </p>
+              )}
+
+              {/* CTA de ação principal: laranja queimado (identidade Adomnis). */}
+              <Button
+                type="submit"
+                aria-disabled={submitting}
+                className="w-full bg-[#C4510A] text-white hover:bg-[#A84507]"
+              >
+                {submitting ? (
+                  <Loader2 className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <UserPlus aria-hidden="true" />
+                )}
+                {submitting ? 'Criando conta…' : 'Criar conta'}
+              </Button>
+
+              <p className="text-center text-xs text-muted-foreground">
+                Já tem conta?{' '}
+                <button
+                  type="button"
+                  className="font-medium text-[#024756] underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#024756]"
+                  onClick={() => switchMode('login')}
+                >
+                  Entrar
+                </button>
+              </p>
+            </form>
           )}
         </div>
       </div>
