@@ -7,13 +7,21 @@
 // record." SEM data de validação de campo (coleção VAZIA, sem duplicidade).
 //
 // Etapas (cada uma isolada em try/catch — a rota SEMPRE responde JSON):
+//   0. auth   — token superuser é OPCIONAL. Serve só para a limpeza. Se
+//     $os.getenv('PB_SUPERUSER_TOKEN') vier vazio ou o token for rejeitado,
+//     a rota NÃO aborta: segue com o auth do PRÓPRIO REQUEST (e.auth), que é
+//     exatamente o contexto do 400 real que o usuário recebe.
 //   1. debug  — form.validate() direto num record novo, SEM gravar: devolve
 //     o erro de validação COMPLETO (data campo a campo + cause serializado).
-//   2. create — o MESMO create de createSupplierResilient (user_id + document
-//     + name + status), via e.app.recordCreate: se gravar, devolve 200 com o
-//     record; se falhar, devolve { ok:false, err:{status,message,data,cause} }
-//     com o cause REAL (não mais "[object Object]").
-//   3. limpeza — remove o registro de teste criado na etapa 2.
+//   2. rule   — $app.canAccessRecord com a createRule da coleção e o auth do
+//     request: mostra se a REGRA de API rejeita (fonte provável do 400 sem
+//     data, já que regra rejeitada não devolve data de validação).
+//   3. create — o MESMO create de createSupplierResilient (user_id + document
+//     + name + status), via form.submit com user_id do usuário do request:
+//     se gravar, devolve 200 com o record; se falhar, devolve
+//     { ok:false, err:{status,message,data,cause} } com o cause REAL.
+//   4. limpeza — remove o registro de teste criado na etapa 3 (delete
+//     server-side não passa por regra; se falhar, reporta no JSON).
 //
 // TEMPORÁRIO: rota de diagnóstico — remover assim que a causa do 400 no
 // suppliers for identificada e corrigida. Requer usuário autenticado (a regra
@@ -27,31 +35,55 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
   const info = e.requestInfo()
   const body = (info && info.body) || {}
 
-  // ---- 0) AUTH SUPERUSER (rota temporária de diagnóstico, sem sessão) ----
+  // ---- 0) AUTH: superuser opcional + auth do request ----------------------
+  const reqAuth = (info && info.auth) || null
+
   let admin = null
+  let adminNote = ''
+  let adminTok = ''
   try {
-    const token = $os.getenv('PB_SUPERUSER_TOKEN')
-    admin = $app.findAuthRecordByToken(token, 'admin')
-  } catch (errTok) {
-    console.log('diag-create: token superuser falhou: ' + String(errTok))
+    adminTok = String($os.getenv('PB_SUPERUSER_TOKEN') || '')
+  } catch (errEnv) {
+    adminNote = 'getenv falhou: ' + String(errEnv)
   }
-  if (!admin) {
+  if (!adminTok) {
+    if (!adminNote) adminNote = 'PB_SUPERUSER_TOKEN vazio'
+  } else {
+    try {
+      admin = $app.findAuthRecordByToken(adminTok, 'admin')
+    } catch (errTok) {
+      // O segredo da plataforma pode ser um token de usuário (type "auth"), não
+      // de superuser — log 15:14 mostrou "invalid token type auth, expects admin".
+      try {
+        admin = $app.findAuthRecordByToken(adminTok, 'auth')
+        adminNote = adminNote ? adminNote + '; ok como auth' : 'resolvido como auth'
+      } catch (errTok2) {
+        adminNote = 'token rejeitado: ' + String(errTok) + ' | como auth: ' + String(errTok2)
+      }
+    }
+  }
+
+  // Sem superuser E sem auth do request: nada a diagnosticar, reporta ambos.
+  if (!admin && !reqAuth) {
     return e.json(401, {
       ok: false,
       etapa: 'auth',
-      err: 'Token superuser indisponivel no servidor.',
+      err: 'Sem superuser e sem sessao no request.',
+      superuser: { presente: false, note: adminNote || 'token nao resolvido' },
+      requestAuth: { presente: false },
     })
   }
-  const auth = admin
 
-  // ---- 0.1) Usuario ERP real: target do body OU fallback Jovane -----------
-  let targetUser = null
-  const targetId = String(body.userId || '').trim()
-  if (targetId) {
-    try {
-      targetUser = $app.findRecordById('users', targetId)
-    } catch (errT) {
-      console.log('diag-create: users.find ' + targetId + ' falhou: ' + String(errT))
+  // ---- 0.1) Usuario ERP real: auth do request OU fallbacks ----------------
+  let targetUser = reqAuth
+  if (!targetUser) {
+    const targetId = String(body.userId || '').trim()
+    if (targetId) {
+      try {
+        targetUser = $app.findRecordById('users', targetId)
+      } catch (errT) {
+        console.log('diag-create: users.find ' + targetId + ' falhou: ' + String(errT))
+      }
     }
   }
   if (!targetUser) {
@@ -108,7 +140,7 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
   }
 
   // ---- 1) VALIDAÇÃO de collection (SEM gravar nada) ----------------------
-  const debugOut = { err: null, data: null, cause: null }
+  const debugOut = { err: null, data: null }
   try {
     const collection = e.app.findCollectionByNameOrId('suppliers')
     const rec = new Record(collection)
@@ -129,7 +161,31 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
     debugOut.err = serializeErr(errForm)
   }
 
-  // ---- 2) CREATE real (mesmo payload do import), com limpeza -------------
+  // ---- 2) REGRA de API: canAccessRecord com o auth do request ------------
+  const ruleOut = { createRule: '', allowed: null, err: null }
+  try {
+    const collection = e.app.findCollectionByNameOrId('suppliers')
+    ruleOut.createRule = String(collection.createRule || '')
+    if (ruleOut.createRule) {
+      const infoAsUser = {
+        body: {
+          user_id: targetUser.id,
+          document: doc,
+          name: name,
+          status: 'Ativo',
+        },
+        auth: targetUser,
+      }
+      ruleOut.allowed = e.app.canAccessRecord(collection, infoAsUser, ruleOut.createRule)
+    } else {
+      ruleOut.allowed = null
+      ruleOut.err = 'createRule vazia (null = superuser only)'
+    }
+  } catch (errRule) {
+    ruleOut.err = serializeErr(errRule)
+  }
+
+  // ---- 3) CREATE real (mesmo payload do import), com limpeza -------------
   const createOut = { ok: false, id: '', err: null }
   const rawCreateErr = { raw: '' }
   try {
@@ -158,6 +214,8 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
     rawCreateErr.raw = String(errC)
     createOut.err = serializeErr(errC)
   }
+
+  // ---- 4) LIMPEZA: delete server-side (não passa por regra) --------------
   if (createOut.ok && createOut.id) {
     try {
       e.app.delete(e.app.findRecordById('suppliers', createOut.id))
@@ -173,6 +231,10 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
       String(targetUser.get('company') || '') +
       ' doc=' +
       doc +
+      ' admin=' +
+      (admin ? admin.id : 'ausente(' + (adminNote || 'sem token') + ')') +
+      ' rule=' +
+      JSON.stringify(ruleOut) +
       ' debug=' +
       JSON.stringify(debugOut) +
       ' create=' +
@@ -183,8 +245,21 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
 
   return e.json(200, {
     ok: createOut.ok,
+    etapa: 'create',
+    auth: {
+      requestAuth: reqAuth ? String(reqAuth.id || '') : '',
+      requestAuthEmail: reqAuth ? String(reqAuth.get('email') || '') : '',
+      superuser: admin ? String(admin.id || '') : '',
+      superuserNote: adminNote || (admin ? '' : 'token nao resolvido'),
+    },
     debug: debugOut,
-    create: { ok: createOut.ok, id: createOut.id, err: createOut.err },
+    rule: ruleOut,
+    create: {
+      ok: createOut.ok,
+      id: createOut.id,
+      err: createOut.err,
+      deleteErr: createOut.deleteErr || '',
+    },
     raw: rawCreateErr.raw,
     user: targetUser.id,
     company: String(targetUser.get('company') || ''),
