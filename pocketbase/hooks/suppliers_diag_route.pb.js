@@ -8,12 +8,12 @@
 // LIÇÕES APRENDIDAS (JSVM PocketBase v0.36, à custa de bugs reais):
 //   - RecordUpsertForm.validate() NÃO EXISTE ("Object has no member 'validate'")
 //     → validação campo a campo acontece no próprio $app.save().
-//   - $app.canAccessRecord ESTEVE EM CAUSA NUM CRASH REAL: na rodada anterior o
-//     log mostrou "inicio etapa rule" e NADA depois — a etapa rule crashou a
-//     rota inteira (panic que escapou do try/catch) e o create nunca rodou.
-//     Por isso a etapa rule agora é SÓ INFORMATIVA, roda POR ÚLTIMO (depois do
-//     create e da limpeza), com guarda de typeof, e um snapshot completo do
-//     diagnóstico é gravado no log de hooks ANTES dela (sobrevive a um panic).
+//   - $app.canAccessRecord CAUSOU PANIC REAL (500 na rodada 17:55): o log
+//     mostrou "inicio etapa rule" e NADA depois — o panic escapou do
+//     try/catch do JSVM. A etapa foi REMOVIDA: a rota agora é create +
+//     limpeza + um NOVO passo "schema" que mostra as COLUNAS FÍSICAS da
+//     tabela (via SQLite), que é onde morava o desync que causava o
+//     "no column named address".
 //   - JSVM: NADA de declarações top-level fora do callback (Hook scoping
 //     error); qualquer membro não garantido é tratado como OPCIONAL (typeof).
 //
@@ -23,16 +23,17 @@
 //   1. auth    — token superuser OPCIONAL: tenta 'admin', depois 'auth'
 //                (o segredo da plataforma é token type "auth").
 //   2. user    — usuário ERP alvo: e.auth → body.userId → e-mail fixo.
-//   3. debug   — monta o record com o payload mínimo, SEM gravar e SEM
+//   3. schema  — campos do schema da coleção + COLUNAS FÍSICAS da tabela
+//                (PRAGMA table_info via raw SQL) — revela desync.
+//   4. debug   — monta o record com o payload mínimo, SEM gravar e SEM
 //                validate; lista os campos required da coleção.
-//   4. create  — create REAL via $app.save. Se falhar, o erro completo
+//   5. create  — create REAL via $app.save. Se falhar, o erro completo
 //                (name, message, status, code, data campo a campo, response,
 //                raw) volta no JSON.
-//   5. limpeza — apaga o registro de teste (delete server-side; se falhar,
+//   6. limpeza — apaga o registro de teste (delete server-side; se falhar,
 //                vira deleteErr no JSON).
-//   6. rule    — SÓ INFORMATIVA, POR ÚLTIMO: canAccessRecord com a createRule.
 //
-// TEMPORÁRIA: remover assim que a causa do 400 for identificada e corrigida.
+// TEMPORÁRIA: remover assim que o usuário confirmar que a criação funciona.
 // ============================================================================
 
 routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
@@ -180,9 +181,9 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
   let userSource = ''
   let targetCompanyId = ''
   let payload = null
+  const schemaOut = { campos: null, colunasFisicas: null, err: null }
   const debugOut = { ok: null, camposRequired: null, documentDepoisDoSet: '', err: null }
   const createOut = { ok: false, id: '', err: null, errRaw: '', deleted: false, deleteErr: '' }
-  const ruleOut = { createRule: '', allowed: null, nota: '', err: null }
   let createdRecord = null
 
   try {
@@ -276,9 +277,50 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
       fonte: userSource,
     })
 
+    // ---- 3) SCHEMA vs TABELA FÍSICA (o desync que causava o 400) ----------
+    markStage('schema')
+    try {
+      const collection = appOf().findCollectionByNameOrId('suppliers')
+      const camposSchema = []
+      try {
+        const fields = collection.fields
+        const total = Number(fields.length || 0)
+        for (let i = 0; i < total; i++) {
+          try {
+            const f = fields[i]
+            camposSchema.push(String(f.name || '(sem nome)'))
+          } catch (_fi) {
+            camposSchema.push('(campo ' + i + ' inacessivel)')
+          }
+        }
+      } catch (errFields) {
+        camposSchema.push('(introspeccao indisponivel: ' + String(errFields) + ')')
+      }
+      schemaOut.campos = camposSchema
+
+      // Colunas FÍSICAS da tabela via PRAGMA (raw SQL, leitura).
+      try {
+        const rows = appOf().db().newQuery('PRAGMA table_info(suppliers)').all()
+        const colunas = []
+        for (let i = 0; i < rows.length; i++) {
+          try {
+            colunas.push(String(rows[i].name || ''))
+          } catch (_ri) {
+            colunas.push('(coluna ' + i + ' inacessivel)')
+          }
+        }
+        schemaOut.colunasFisicas = colunas
+      } catch (errPragma) {
+        schemaOut.colunasFisicas = '(pragma falhou: ' + String(errPragma) + ')'
+      }
+    } catch (errSchema) {
+      schemaOut.err = serializeErr(errSchema)
+    }
+    logStage('schema', schemaOut)
+
     // ---- payload mínimo (nunca aborta) ------------------------------------
     try {
-      const doc = String(body.document || '').trim() || 'DIAG-SEM-DOC'
+      const doc = String(body.document || '').trim() || 'DIAG123456'
       const name = String(body.name || '').trim() || 'DIAG Fornecedor'
       payload = {
         user_id: String(targetUser.id || ''),
@@ -302,7 +344,7 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
       })
     }
 
-    // ---- 3) MONTAGEM do record (SEM gravar, SEM validate) -----------------
+    // ---- 4) MONTAGEM do record (SEM gravar, SEM validate) -----------------
     markStage('debug')
     try {
       const collection = appOf().findCollectionByNameOrId('suppliers')
@@ -342,9 +384,7 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
     }
     logStage('debug', debugOut)
 
-    // ---- 4) CREATE REAL via $app.save (validação campo a campo no erro) ---
-    // RODA ANTES da etapa rule: a rule é só informativa e foi ela que
-    // crashou a rota na rodada anterior — o create não pode ficar atrás dela.
+    // ---- 5) CREATE REAL via $app.save (validação campo a campo no erro) ---
     markStage('create')
     try {
       const collection = appOf().findCollectionByNameOrId('suppliers')
@@ -375,7 +415,7 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
       errRaw: createOut.errRaw,
     })
 
-    // ---- 5) LIMPEZA: apaga o registro de teste (delete server-side) -------
+    // ---- 6) LIMPEZA: apaga o registro de teste (delete server-side) -------
     if (createOut.ok && createdRecord) {
       markStage('limpeza')
       try {
@@ -396,109 +436,24 @@ routerAdd('POST', '/backend/v1/suppliers/diag-create', (e) => {
       logStage('limpeza', { deleted: createOut.deleted, err: createOut.deleteErr })
     }
 
-    // ---- snapshot no log ANTES da etapa rule -------------------------------
-    // Se canAccessRecord causar panic (como na rodada anterior), o log de
-    // hooks já tem TODO o diagnóstico do create — a etapa rule nunca pode
-    // custar a informação principal.
-    const responseSemRule = {
-      ok: createOut.ok,
-      etapa: 'create',
-      auth: {
-        requestAuthPresente: !!reqAuth,
-        requestAuthId: reqAuth ? String(reqAuth.id || '') : '',
-        superuserResolvido: !!admin,
-        superuserNote: adminNote,
-        targetUser: String(targetUser.id || ''),
-        targetUserFonte: userSource,
-        company: targetCompanyId,
-      },
-      payload: payload,
-      debug: debugOut,
-      create: createOut,
-      stages: stages,
-    }
-    try {
-      console.log('diag-create[pre-rule]: ' + JSON.stringify(responseSemRule))
-    } catch (_snap) {
-      try {
-        console.log('diag-create[pre-rule]: createOk=' + createOut.ok + ' id=' + createOut.id)
-      } catch (_snap2) {}
-    }
-
-    // ---- 6) REGRA de API (SÓ INFORMATIVA, POR ÚLTIMO) ----------------------
-    // canAccessRecord é membro NÃO GARANTIDO: tratado como opcional (typeof).
-    // Se lançar (incluindo "Object has no member"), captura, registra e segue
-    // — NUNCA impede o create (que já rodou) nem a resposta.
-    markStage('rule')
-    try {
-      const collection = appOf().findCollectionByNameOrId('suppliers')
-      try {
-        ruleOut.createRule = String(collection.createRule || '')
-      } catch (errCR) {
-        ruleOut.nota = 'createRule ilegivel: ' + String(errCR)
-      }
-      if (!ruleOut.createRule) {
-        ruleOut.err = 'createRule vazia (null = somente superuser)'
-      } else {
-        const canFn = appOf().canAccessRecord
-        if (typeof canFn !== 'function') {
-          ruleOut.err = 'canAccessRecord indisponivel no JSVM (typeof: ' + typeof canFn + ')'
-        } else {
-          try {
-            // Usa o requestInfo REAL do request (completo) com a auth trocada
-            // pelo usuário alvo — um objeto sintético mínimo pode ser a causa
-            // de panic na avaliação da regra.
-            let infoForRule = null
-            try {
-              infoForRule = e.requestInfo()
-              if (infoForRule && typeof infoForRule === 'object') {
-                infoForRule.auth = targetUser
-                try {
-                  infoForRule.body = {
-                    user_id: payload.user_id,
-                    document: payload.document,
-                    name: payload.name,
-                    status: payload.status,
-                    company: targetCompanyId,
-                  }
-                } catch (_ib) {}
-              }
-            } catch (_ri) {
-              infoForRule = null
-            }
-            if (!infoForRule) {
-              infoForRule = {
-                body: {
-                  user_id: payload.user_id,
-                  document: payload.document,
-                  name: payload.name,
-                  status: payload.status,
-                  company: targetCompanyId,
-                },
-                auth: targetUser,
-              }
-            }
-            ruleOut.allowed = canFn.call(appOf(), collection, infoForRule, ruleOut.createRule)
-          } catch (errRule) {
-            ruleOut.err = serializeErr(errRule)
-          }
-        }
-      }
-    } catch (errRuleOuter) {
-      ruleOut.err = serializeErr(errRuleOuter)
-    }
-    logStage('rule', ruleOut)
-
     // ---- RESPOSTA FINAL (sempre 200) -------------------------------------
     logStage('fim', { ok: createOut.ok })
     try {
       return e.json(200, {
         ok: createOut.ok,
         etapa: 'create',
-        auth: responseSemRule.auth,
+        auth: {
+          requestAuthPresente: !!reqAuth,
+          requestAuthId: reqAuth ? String(reqAuth.id || '') : '',
+          superuserResolvido: !!admin,
+          superuserNote: adminNote,
+          targetUser: String(targetUser.id || ''),
+          targetUserFonte: userSource,
+          company: targetCompanyId,
+        },
         payload: payload,
+        schema: schemaOut,
         debug: debugOut,
-        rule: ruleOut,
         create: createOut,
         stages: stages,
       })

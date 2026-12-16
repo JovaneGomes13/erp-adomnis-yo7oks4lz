@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-16T17:31:28.608Z",
+  "generatedAt": "2026-12-16T18:08:04.623Z",
   "collections": [
     {
       "name": "users",
@@ -159,6 +159,24 @@
         },
         {
           "name": "neighborhood",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "contact_name",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "address",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "notes",
           "type": "text",
           "required": false,
           "system": false
