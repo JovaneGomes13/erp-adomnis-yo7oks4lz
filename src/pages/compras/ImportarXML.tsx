@@ -22,18 +22,8 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { useToast } from '@/hooks/use-toast'
 import { parseNFeXML, ParsedXML } from '@/lib/xml-parser'
-import pb from '@/lib/pocketbase/client'
-import { withCompanyFilter, withCompany } from '@/lib/company'
 import { useAuth } from '@/hooks/use-auth'
-import { getErrorMessage } from '@/lib/pocketbase/errors'
-import { addPayable } from '@/stores/useFinancialStore'
-import { addProduct, adjustStock } from '@/stores/useInventoryStore'
-
-type ImportLog = {
-  name: string
-  status: 'success' | 'error'
-  details: string
-}
+import { runNfeImport, describeImportError, ImportLog } from '@/services/nfe-import'
 
 export default function ImportarXML() {
   const [parsedData, setParsedData] = useState<ParsedXML | null>(null)
@@ -97,193 +87,31 @@ export default function ImportarXML() {
     setImportComplete(false)
 
     try {
-      // Check if already imported by checking financial records
-      const existing = await pb.collection('accounts_payable').getList(1, 1, {
-        filter: withCompanyFilter(
-          `xml_reference = '${parsedData.nfeKey}' && user_id = '${user.id}'`,
-        ),
-      })
-
-      const existingRows: any[] = Array.isArray(existing)
-        ? existing
-        : Array.isArray((existing as any)?.items)
-          ? (existing as any).items
-          : []
-      if (existingRows.length > 0) {
-        toast({
-          title: 'Importação Duplicada',
-          description: 'Esta NFe já foi importada anteriormente.',
-          variant: 'destructive',
-        })
-        setLoading(false)
-        return
-      }
-
-      let supplier
-      try {
-        const records = await pb.collection('suppliers').getList(1, 1, {
-          filter: withCompanyFilter(
-            `document = '${parsedData.emitente.cnpj}' && user_id = '${user.id}'`,
-          ),
-        })
-        const supRows: any[] = Array.isArray(records)
-          ? records
-          : Array.isArray((records as any)?.items)
-            ? (records as any).items
-            : []
-        if (supRows.length > 0) supplier = supRows[0]
-      } catch {
-        // ignore error
-      }
-
-      if (!supplier) {
-        supplier = await pb.collection('suppliers').create(
-          withCompany({
-            user_id: user.id,
-            document: parsedData.emitente.cnpj,
-            name: parsedData.emitente.nome,
-            phone: parsedData.emitente.fone || '',
-            zip_code: parsedData.emitente.cep || '',
-            street: parsedData.emitente.logradouro || '',
-            number: parsedData.emitente.numero || '',
-            complement: parsedData.emitente.complemento || '',
-            city: parsedData.emitente.municipio || '',
-            state: parsedData.emitente.uf || '',
-          }),
-        )
-      }
-
-      let processedItemsCount = 0
-
-      for (const prod of parsedData.produtos) {
-        try {
-          let product
-          try {
-            const safeSku = prod.cProd.replace(/'/g, "\\'")
-            const safeName = prod.xProd.replace(/'/g, "\\'")
-            const pRecords = await pb.collection('products').getList(1, 1, {
-              filter: withCompanyFilter(
-                `(sku = '${safeSku}' || name = '${safeName}') && user_id = '${user.id}'`,
-              ),
-            })
-            const prodRows: any[] = Array.isArray(pRecords)
-              ? pRecords
-              : Array.isArray((pRecords as any)?.items)
-                ? (pRecords as any).items
-                : []
-            if (prodRows.length > 0) product = prodRows[0]
-          } catch {
-            // ignore error
-          }
-
-          if (product) {
-            const currentStock = product.stock || 0
-            const currentCost = product.cost_price || 0
-            const newTotalQty = currentStock + prod.qCom
-            const newCost =
-              newTotalQty > 0
-                ? (currentStock * currentCost + prod.qCom * prod.vUnCom) / newTotalQty
-                : prod.vUnCom
-
-            await pb.collection('products').update(product.id, {
-              stock: newTotalQty,
-              cost_price: newCost,
-              ncm: prod.ncm,
-            })
-            adjustStock(product.id, prod.qCom, 'in', `NF ${parsedData.nfeKey.slice(-9)}`)
-            setImportLogs((prev) => [
-              ...prev,
-              {
-                name: prod.xProd,
-                status: 'success',
-                details: `Estoque atualizado (+${prod.qCom})`,
-              },
-            ])
-            processedItemsCount++
-          } else {
-            await pb.collection('products').create(
-              withCompany({
-                user_id: user.id,
-                name: prod.xProd,
-                sku: prod.cProd,
-                price: prod.vUnCom * 1.5,
-                cost_price: prod.vUnCom,
-                stock: prod.qCom,
-                ncm: prod.ncm,
-                unit_of_measure: prod.uCom || 'UN',
-                status: 'Ativo',
-              }),
-            )
-            addProduct({
-              name: prod.xProd,
-              sku: prod.cProd,
-              ean: '',
-              unit: prod.uCom || 'UN',
-              currentStock: prod.qCom,
-              minStock: 5,
-              costPrice: prod.vUnCom,
-              sellPrice: prod.vUnCom * 1.5,
-              ncm: prod.ncm,
-            })
-            setImportLogs((prev) => [
-              ...prev,
-              {
-                name: prod.xProd,
-                status: 'success',
-                details: `Novo produto criado (Qtd: ${prod.qCom})`,
-              },
-            ])
-            processedItemsCount++
-          }
-        } catch (e) {
-          setImportLogs((prev) => [
-            ...prev,
-            { name: prod.xProd, status: 'error', details: getErrorMessage(e) },
-          ])
-        }
-      }
-
-      let financialsCreated = 0
-      for (const dup of parsedData.cobranca) {
-        try {
-          await pb.collection('accounts_payable').create(
-            withCompany({
-              user_id: user.id,
-              supplier_id: supplier.id,
-              description: `NF ${parsedData.nfeKey.slice(-9)} - Parc ${dup.nDup}`,
-              amount: dup.vDup,
-              due_date: new Date(dup.dVenc).toISOString(),
-              status: 'Pendente',
-              category,
-              xml_reference: parsedData.nfeKey,
-            }),
-          )
-
-          addPayable({
-            id: `ap_${Date.now()}_${dup.nDup}`,
-            description: `NF ${parsedData.nfeKey.slice(-9)} - Parc ${dup.nDup}`,
-            fornecedorName: supplier.name,
-            value: dup.vDup,
-            dueDate: dup.dVenc,
-            accountId: '2.4',
-            accountName: category,
-            status: 'Pendente',
-          })
-          financialsCreated++
-        } catch (e) {
-          console.error('Error creating payable:', e)
-        }
-      }
-
+      const result = await runNfeImport(parsedData, category, user.id)
+      setImportLogs(result.logs)
       setImportComplete(true)
-      toast({
-        title: 'Sucesso!',
-        description: `${processedItemsCount} itens processados e ${financialsCreated} parcelas geradas no valor total de ${formatCurrency(parsedData.totalNF)}.`,
-      })
+      if (result.logs.some((l) => l.status === 'error')) {
+        toast({
+          title: 'Importação concluída com ressalvas',
+          description: `${result.processedItems} itens processados e ${result.financialsCreated} parcelas geradas (${formatCurrency(result.totalNF)}). Verifique o log abaixo para os itens com erro.`,
+        })
+      } else {
+        toast({
+          title: 'Sucesso!',
+          description: `${result.processedItems} itens processados e ${result.financialsCreated} parcelas geradas no valor total de ${formatCurrency(result.totalNF)}.`,
+        })
+      }
     } catch (error) {
+      setImportLogs([
+        {
+          name: 'Importação',
+          status: 'error',
+          details: describeImportError(error),
+        },
+      ])
       toast({
         title: 'Erro na importação',
-        description: getErrorMessage(error),
+        description: describeImportError(error),
         variant: 'destructive',
       })
     } finally {
@@ -347,16 +175,16 @@ export default function ImportarXML() {
                 <CardContent className="grid gap-3 pt-4 text-sm">
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Razão Social:</span>
-                    <span className="font-medium">{parsedData.emitente.nome}</span>
+                    <span className="font-medium">{parsedData.emitente.nome || '—'}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">CNPJ:</span>
-                    <span className="font-medium">{parsedData.emitente.cnpj}</span>
+                    <span className="font-medium">{parsedData.emitente.cnpj || '—'}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Cidade/UF:</span>
                     <span className="font-medium">
-                      {parsedData.emitente.municipio}/{parsedData.emitente.uf}
+                      {parsedData.emitente.municipio || '—'}/{parsedData.emitente.uf || '—'}
                     </span>
                   </div>
                 </CardContent>
