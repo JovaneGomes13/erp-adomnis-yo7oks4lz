@@ -1,43 +1,60 @@
 // ============================================================================
-// 0079 — REPARO FORÇADO de sincronismo schema ↔ tabela física
-//        (suppliers e customers)
+// 0079 — REPARO de sincronismo schema ↔ tabela física (suppliers e customers)
+//        via SQL cru APENAS — sem reflexão do framework.
 //
-// Por que 0076/0077/0078 NÃO resolveram: os logs de hooks do backend
-// (11:18 de hoje) mostram o create de suppliers falhando com
+// Por que 0076/0077/0078 NÃO resolveram: os logs de hooks do backend mostravam
+// o create de suppliers falhando com
 //   "SQL logic error: table suppliers has no column named address (1)"
-// mesmo com as migrations 0076–0078 aplicadas. O INSERT do PocketBase inclui
-// TODAS as colunas do schema declarado, então a tabela física sem `address`
-// derruba QUALQUER create — manual, importação e diag.
+// — a tabela SQLite física ficou sem colunas que o schema da coleção declara;
+// o INSERT do PocketBase inclui TODAS as colunas do schema, então o desync
+// derruba QUALQUER create da coleção (manual, importação e diag).
 //
-// Lição das anteriores:
-// 1. 0076 apenas re-salvava a coleção sem mudança real — sem diff de campos o
-//    PocketBase pula a DDL e a tabela continua errada.
-// 2. 0077/0078 tentavam ALTER com catch silencioso — se falhasse, a migração
-//    "aplicava" sem efeito algum.
+// Por que as versões anteriores desta 0079 quebraram o deploy
+// ("Invalid variable type: must be a pointer"): dentro de migrate() o JSVM
+// desta instância recusa APIs que exigem ponteiro do framework Go —
+// `new Record(col)`, `new SelectField(...)` e a manipulação de
+// col.fields (add/removeByName/iteração indexada) explodem no reflexo Go.
+// Isto é: qualquer tentativa de tocar o SCHEMA da coleção por aqui falha.
 //
-// Estratégia da 0079 (idempotente, só APIs já provadas neste projeto):
-//   a) PRAGMA table_info revela as colunas físicas reais;
-//   b) para cada campo declarado cuja COLUNA FÍSICA falta: remove o campo do
-//      schema (removeByName) e salva — sem diff, o PB pula DDL; depois
-//      re-adiciona o campo e salva — aí o PB VÊ campo novo e executa
-//      ADD COLUMN de verdade;
-//   c) dados: nada a preservar — a coluna não existe fisicamente, logo não
-//      há valor algum nela (esta é justamente a anomalia);
-//   d) SELF-TEST: cria um registro real via new Record + app.save e o apaga.
-//      Se falhar, a migração inteira falha (rollback) — nunca mais "aplica
-//      sem efeito".
-//
-// Campos sincronizados: status, address, neighborhood, contact_name, notes.
+// Versão definitiva: NADA de reflexão — apenas raw SQL via app.db()
+// (técnica já provada pelas 0075/0076/0077 aplicadas):
+//   1. PRAGMA table_info lista as colunas físicas reais;
+//   2. ALTER TABLE ADD COLUMN cria as colunas text do produto que FALTA
+//      (idempotente: coluna existente nunca entra no ALTER);
+//   3. PRAGMA de novo: se algo declarado ainda faltar, a migração falha
+//      (nunca mais "aplica sem efeito").
+// O schema da coleção NÃO é alterado (ele já está correto no live — ver
+// db_show_schema: address/neighborhood/contact_name/notes/status presentes
+// em suppliers e customers); só a tabela física é realinhada a ele.
 //
 // Impacto no cenário completo: NENHUMA regra de API, índice, hook, título,
-// saldo, conciliação, estoque ou dashboard é alterado. Apenas a estrutura
-// física das duas coleções de cadastro é realinhada ao schema declarado.
+// saldo, conciliação, estoque ou dashboard é alterado — apenas colunas text
+// das duas coleções de cadastro.
 // ============================================================================
 migrate(
   (app) => {
     const TARGETS = ['suppliers', 'customers']
 
-    // Colunas físicas reais da tabela (mesma técnica das 0076/0077).
+    // Colunas text do produto (mesma lista de campos text das 0076/0077;
+    // relations/selects têm colunas geridas pelo PocketBase — nunca ALTER).
+    const TEXT_FIELDS = [
+      'document',
+      'name',
+      'email',
+      'phone',
+      'contact_name',
+      'zip_code',
+      'street',
+      'number',
+      'complement',
+      'neighborhood',
+      'city',
+      'state',
+      'address',
+      'notes',
+      'status',
+    ]
+
     const physicalColumnsOf = (tableName) => {
       const cols = []
       const rows = app
@@ -45,105 +62,50 @@ migrate(
         .newQuery('PRAGMA table_info(' + tableName + ')')
         .all()
       for (let r = 0; r < rows.length; r++) {
-        cols.push(String(rows[r].name || ''))
+        try {
+          cols.push(String(rows[r].name || ''))
+        } catch (_getErr) {}
       }
       return cols
     }
 
-    for (const name of TARGETS) {
-      let col
-      try {
-        col = app.findCollectionByNameOrId(name)
-      } catch (_e) {
-        console.log('0079: coleção ' + name + ' não existe nesta cópia — nada a fazer')
-        continue
+    TARGETS.forEach((name) => {
+      const antes = physicalColumnsOf(name)
+      if (antes.length === 0) {
+        console.log('0079: tabela física ' + name + ' não existe ou sem colunas — nada a fazer')
+        return
       }
-      if (!app.hasTable(name)) {
-        console.log('0079: tabela física ' + name + ' não existe — nada a fazer')
-        continue
-      }
+      console.log('0079: ' + name + ' colunas físicas antes = ' + antes.join(','))
 
-      const fisicas = physicalColumnsOf(name)
-      console.log('0079: ' + name + ' colunas físicas antes = ' + fisicas.join(','))
-
-      const criticos = ['status', 'address', 'neighborhood', 'contact_name', 'notes']
-
-      // ---- b) remove do schema todo campo declarado sem coluna física -----
-      let removei = []
-      for (let c = 0; c < criticos.length; c++) {
-        const campo = criticos[c]
-        if (fisicas.indexOf(campo) !== -1) continue // coluna existe: não mexe
-        if (col.fields.getByName(campo)) {
-          col.fields.removeByName(campo)
-          removei.push(campo)
+      const adicionadas = []
+      TEXT_FIELDS.forEach((campo) => {
+        if (antes.indexOf(campo) !== -1) return
+        try {
+          app
+            .db()
+            .newQuery('ALTER TABLE ' + name + ' ADD COLUMN "' + campo + "\" TEXT DEFAULT ''")
+            .execute()
+          adicionadas.push(campo)
+          console.log('0079 reparo: coluna ' + campo + ' ADICIONADA à tabela ' + name)
+        } catch (errAlter) {
+          console.log('0079 aviso: ALTER ' + name + '.' + campo + ': ' + String(errAlter))
         }
-      }
-      if (removei.length > 0) {
-        app.save(col)
-        console.log('0079: ' + name + ' campos removidos do schema = ' + removei.join(','))
-      }
+      })
 
-      // ---- re-adiciona os campos removidos (força o ADD COLUMN real) ------
-      const adicionados = []
-      for (let r1 = 0; r1 < removei.length; r1++) {
-        const campo = removei[r1]
-        if (col.fields.getByName(campo)) continue
-        if (campo === 'status') {
-          col.fields.add(new SelectField({ name: 'status', values: ['Ativo', 'Inativo'] }))
-        } else {
-          col.fields.add(new TextField({ name: campo }))
-        }
-        adicionados.push(campo)
-      }
-      if (adicionados.length > 0) {
-        app.save(col)
-        console.log('0079: ' + name + ' campos re-adicionados = ' + adicionados.join(','))
-      }
-
-      // ---- confere a tabela física depois do save -------------------------
-      const fisicasDepois = physicalColumnsOf(name)
+      const depois = physicalColumnsOf(name)
       const aindaFaltam = []
-      for (let c2 = 0; c2 < criticos.length; c2++) {
-        if (fisicasDepois.indexOf(criticos[c2]) === -1) aindaFaltam.push(criticos[c2])
-      }
+      TEXT_FIELDS.forEach((campo2) => {
+        if (depois.indexOf(campo2) === -1) aindaFaltam.push(campo2)
+      })
       if (aindaFaltam.length > 0) {
         throw new Error(
-          '0079: após re-sync, tabela ' + name + ' ainda sem colunas: ' + aindaFaltam.join(','),
+          '0079: tabela ' + name + ' ainda sem colunas físicas: ' + aindaFaltam.join(','),
         )
       }
-
-      // ---- d) SELF-TEST: create real + delete ------------------------------
-      const users = app.findRecordsByFilter('users', '', '', 1, 0)
-      let selfTest = 'pulada (sem usuários nesta cópia)'
-      if (users.length > 0) {
-        let rec = null
-        try {
-          rec = new Record(col)
-          rec.set('user_id', users[0].id)
-          rec.set('document', 'SYNC-TEST-0079')
-          rec.set('name', 'Teste de sincronismo 0079')
-          rec.set('status', 'Ativo')
-          rec.set('address', 'rua de teste')
-          rec.set('neighborhood', 'bairro de teste')
-          rec.set('contact_name', 'contato de teste')
-          rec.set('notes', 'nota de teste')
-          app.save(rec)
-          selfTest = 'OK'
-        } catch (testErr) {
-          throw new Error('0079 self-test de ' + name + ' falhou: ' + String(testErr))
-        } finally {
-          if (rec && selfTest === 'OK') {
-            try {
-              app.delete(rec)
-            } catch (delErr) {
-              console.log('0079 aviso: limpeza do teste: ' + String(delErr))
-            }
-          }
-        }
-      }
-
-      console.log('0079: ' + name + ' sincronizado — self-test: ' + selfTest)
-    }
+      console.log(
+        '0079 ok: ' + name + ' — adicionadas=' + adicionadas.join(',') + ' (nenhuma se vazio)',
+      )
+    })
   },
   (app) => {
     // down: NADA — as colunas fazem parte do produto; removê-las apagaria dados.

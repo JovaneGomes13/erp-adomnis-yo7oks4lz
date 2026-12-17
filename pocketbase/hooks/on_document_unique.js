@@ -21,8 +21,9 @@ onRecordValidate(
         (id ? " && id != '" + id + "'" : '')
       let found = false
       try {
-        $app.findFirstRecordByFilter(record.collection().name, filter)
-        found = true
+        const dup = $app.findFirstRecordByFilter(record.collection().name, filter)
+        // Encontrou de fato um registro de OUTRO id = duplicidade real.
+        if (dup && dup.id && String(dup.id) !== String(id)) found = true
       } catch (err) {
         // "sql: no rows in result set" -> sem duplicidade, segue normalmente.
         found = false
