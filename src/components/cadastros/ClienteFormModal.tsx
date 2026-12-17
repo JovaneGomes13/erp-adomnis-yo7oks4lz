@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Plus, Save, Loader2, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -22,6 +22,7 @@ import { useToast } from '@/hooks/use-toast'
 import { createCustomer, updateCustomer, CustomerRecord } from '@/services/customers'
 import { extractFieldErrors } from '@/lib/pocketbase/errors'
 import { formatBrazilianField, formatCep, formatPhone, withBrMasks } from '@/lib/br-format'
+import { lookupCnpj, lookupCep } from '@/lib/cnpj-cep-lookup'
 
 type Props = {
   customer?: CustomerRecord
@@ -83,38 +84,45 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
     if (completesCep) void lookupCep(value)
   }
 
+  const lastDocLookedUp = useRef('')
+
   const lookupDocument = async () => {
     const doc = formData.document?.replace(/\D/g, '')
     if (!doc) return
 
     if (doc.length === 14) {
+      // Evita reconsultar o mesmo CNPJ a cada blur/enter sem edição
+      if (doc === lastDocLookedUp.current && formData.name) return
+      lastDocLookedUp.current = doc
       setIsLookingUpDoc(true)
       try {
-        const res = await fetch(`https://brasilapi.com.br/api/cnpj/v1/${doc}`)
-        if (res.ok) {
-          const data = await res.json()
-          setFormData((prev) => ({
-            ...prev,
-            name: data.razao_social || data.nome_fantasia || prev.name,
-            zip_code: data.cep ? formatCep(data.cep) : prev.zip_code,
-            street: data.logradouro || prev.street,
-            number: data.numero || prev.number,
-            complement: data.complemento || prev.complement,
-            neighborhood: data.bairro || prev.neighborhood,
-            city: data.municipio || prev.city,
-            state: data.uf || prev.state,
-            phone: formatPhone(data.ddd_telefone_1 || '') || prev.phone,
-          }))
-          toast({ title: 'Dados encontrados', description: 'Informações preenchidas com sucesso.' })
-        } else {
-          toast({ title: 'CNPJ não encontrado', variant: 'destructive' })
+        const result = await lookupCnpj(doc)
+        if (!result.ok) {
+          toast({
+            title: result.reason === 'not_found' ? 'CNPJ não encontrado' : 'Erro na busca',
+            description:
+              result.reason === 'not_found'
+                ? 'Verifique o número digitado.'
+                : 'Não foi possível consultar o CNPJ agora. Tente novamente.',
+            variant: 'destructive',
+          })
+          return
         }
-      } catch (err) {
-        toast({
-          title: 'Erro na busca',
-          description: 'Não foi possível consultar o CNPJ.',
-          variant: 'destructive',
-        })
+        const data = result.data
+        setFormData((prev) => ({
+          ...prev,
+          name: data.legal_name || data.trade_name || prev.name,
+          zip_code: data.zip_code ? formatCep(data.zip_code) : prev.zip_code,
+          street: data.street || prev.street,
+          number: data.number || prev.number,
+          complement: data.complement || prev.complement,
+          neighborhood: data.neighborhood || prev.neighborhood,
+          city: data.city || prev.city,
+          state: data.state || prev.state,
+          phone: formatPhone(data.phone) || prev.phone,
+          email: data.email || prev.email,
+        }))
+        toast({ title: 'Dados encontrados', description: 'Informações preenchidas com sucesso.' })
       } finally {
         setIsLookingUpDoc(false)
       }
@@ -132,23 +140,26 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
 
     setIsLookingUpCep(true)
     try {
-      const res = await fetch(`https://viacep.com.br/ws/${cep}/json/`)
-      if (res.ok) {
-        const data = await res.json()
-        if (data.erro) {
-          toast({ title: 'CEP não encontrado', variant: 'destructive' })
-        } else {
-          setFormData((prev) => ({
-            ...prev,
-            street: data.logradouro || prev.street,
-            neighborhood: data.bairro || prev.neighborhood,
-            city: data.localidade || prev.city,
-            state: data.uf || prev.state,
-          }))
-        }
+      const result = await lookupCep(cep)
+      if (!result.ok) {
+        toast({
+          title: result.reason === 'not_found' ? 'CEP não encontrado' : 'Erro na busca de CEP',
+          description:
+            result.reason === 'not_found'
+              ? 'Verifique o CEP digitado.'
+              : 'Não foi possível consultar o CEP agora. Tente novamente.',
+          variant: 'destructive',
+        })
+        return
       }
-    } catch (err) {
-      toast({ title: 'Erro na busca de CEP', variant: 'destructive' })
+      const data = result.data
+      setFormData((prev) => ({
+        ...prev,
+        street: data.street || prev.street,
+        neighborhood: data.neighborhood || prev.neighborhood,
+        city: data.city || prev.city,
+        state: data.state || prev.state,
+      }))
     } finally {
       setIsLookingUpCep(false)
     }
