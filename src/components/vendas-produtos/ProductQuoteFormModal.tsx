@@ -243,7 +243,7 @@ export function ProductQuoteFormModal({
             {isEdit ? 'Novo orçamento' : 'Novo orçamento'} {numero && numero !== '0' ? numero : ''}
           </DialogTitle>
           <DialogDescription>
-            Modelo Conta Azul. A baixa de estoque e o financeiro acontecem só ao gerar a venda.
+            A baixa de estoque e o financeiro acontecem só ao gerar a venda.
           </DialogDescription>
         </DialogHeader>
 

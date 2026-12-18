@@ -56,9 +56,12 @@ export function Combobox({
                 <CommandItem
                   key={option.value}
                   value={option.label}
-                  onSelect={(currentValue) => {
-                    const selected = options.find((o) => o.label.toLowerCase() === currentValue)
-                    if (selected) onChange(selected.value === value ? '' : selected.value)
+                  onSelect={() => {
+                    // cmdk >= 1.0: o value passado ao onSelect é case-sensitive
+                    // e normalizado — não é confiável para recuperar a opção
+                    // (bug "clicar não seleciona"). Fechamos sobre a OPTION do
+                    // map, cujo value é a chave real (id do cliente/produto).
+                    onChange(option.value === value ? '' : option.value)
                     setOpen(false)
                   }}
                 >
