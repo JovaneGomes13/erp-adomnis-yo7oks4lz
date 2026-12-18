@@ -153,7 +153,13 @@ export async function saveProductQuote(
   if (!(input.items || []).length) throw new Error('Inclua pelo menos um item no orçamento.')
 
   const t = quoteTotalOf(input.items)
+  // user_id vai EXPLÍCITO no payload: em quotes/quote_items é relation required
+  // e o frontend não pode depender só do hook de servidor para preenchê-lo
+  // (mesmo padrão do fluxo de orçamento de SERVIÇO em quotes.ts). Sem isso o
+  // create falha com 400 genérico "Failed to create record." quando o hook de
+  // owner não está implantado no backend publicado.
   const header: Record<string, unknown> = withCompany({
+    user_id,
     // Discriminador do módulo: orçamentos de PRODUTO (coleção compartilhada
     // com os de serviço — sem isso o número e a listagem se misturam).
     module: 'produto',
@@ -211,6 +217,8 @@ export async function saveProductQuote(
       .collection('quote_items')
       .create(
         withCompany({
+          // Mesmo raciocínio do header: user_id é required na coleção.
+          user_id,
           quote_id: id,
           product_id: it.product_id || undefined,
           description: it.description || 'Produto',
@@ -222,7 +230,14 @@ export async function saveProductQuote(
         }),
       )
       .catch((err) => {
-        throw new Error('Falha ao gravar o item do orçamento: ' + getErrorMessage(err))
+        // Erro com contexto: o usuário vê QUAL item falhou e o motivo real
+        // (detalhe de campo do PocketBase), não mais um 400 sem pista.
+        throw new Error(
+          'Falha ao gravar o item "' +
+            (it.description || 'Produto') +
+            '" do orçamento: ' +
+            getErrorMessage(err),
+        )
       })
   }
   return id as string
