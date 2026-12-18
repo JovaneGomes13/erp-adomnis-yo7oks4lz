@@ -22,7 +22,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { FornecedorFormModal } from '@/components/cadastros/FornecedorFormModal'
-import { SupplierDiagButton } from '@/components/cadastros/SupplierDiagButton'
+
 import { getSuppliers, deleteSupplier, type SupplierRecord } from '@/services/suppliers'
 import { useToast } from '@/hooks/use-toast'
 import { useAuth } from '@/hooks/use-auth'
@@ -119,7 +119,6 @@ export default function Fornecedores() {
         >
           <Plus className="mr-2 h-4 w-4" /> Novo fornecedor
         </Button>
-        <SupplierDiagButton />
       </div>
 
       <FornecedorFormModal

@@ -6,6 +6,7 @@ export interface ParsedXML {
     cnpj: string
     nome: string
     email?: string
+    contato?: string
     fone?: string
     cep?: string
     logradouro?: string
@@ -49,6 +50,16 @@ export function parseNFeXML(xmlString: string): ParsedXML | null {
   let cnpj = emit?.getElementsByTagName('CNPJ')[0]?.textContent || ''
   if (!cnpj) cnpj = emit?.getElementsByTagName('CPF')[0]?.textContent || ''
   const nome = emit?.getElementsByTagName('xNome')[0]?.textContent || ''
+  // Contato/e-mail do emitente: NÃO existem no layout padrão da NFe, mas alguns
+  // emissores incluem tags extras dentro de <emit> — preenche só se existirem.
+  const emitEmail =
+    emit?.getElementsByTagName('email')[0]?.textContent ||
+    emit?.getElementsByTagName('xEmail')[0]?.textContent ||
+    ''
+  const emitContato =
+    emit?.getElementsByTagName('xContato')[0]?.textContent ||
+    emit?.getElementsByTagName('contato')[0]?.textContent ||
+    ''
 
   const enderEmit = emit?.getElementsByTagName('enderEmit')[0]
   const logradouro = enderEmit?.getElementsByTagName('xLgr')[0]?.textContent || ''
@@ -107,6 +118,8 @@ export function parseNFeXML(xmlString: string): ParsedXML | null {
     emitente: {
       cnpj,
       nome,
+      email: emitEmail,
+      contato: emitContato,
       cep,
       logradouro,
       numero,

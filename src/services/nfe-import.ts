@@ -2,6 +2,7 @@ import pb from '@/lib/pocketbase/client'
 import { withCompanyFilter, withCompany } from '@/lib/company'
 import type { ParsedXML } from '@/lib/xml-parser'
 import { normalizeText, sanitizeTextField, sanitizeNumberField } from '@/lib/normalize-text'
+import { supplierDocumentOf, supplierPhoneOf } from '@/lib/supplier-format'
 
 /**
  * IMPORTAÇÃO DE XML DE NFe (Compras → Importar XML).
@@ -20,6 +21,11 @@ import { normalizeText, sanitizeTextField, sanitizeNumberField } from '@/lib/nor
  *   seguem sem supplier_id (relação opcional).
  * - Falha em um item não aborta os demais (log por item).
  *
+ * FORNECEDOR FORMATADO: document sai com máscara pt-BR (15.233.553/0001-61),
+ * phone sem zero à esquerda do DDD e com máscara ((11) 99999-0000), contato
+ * (xContato) e e-mail preenchidos quando o XML os traz — mesmo formato do
+ * cadastro manual (FornecedorFormModal / br-format). Ver supplier-format.ts.
+ *
  * REIMPORTAÇÃO DE NFe JÁ IMPORTADA (fix "fornecedor nunca criado"):
  * quando a checagem por xml_reference encontra parcelas anteriores, em vez de
  * abortar o fluxo verifica se a importação anterior ficou INCOMPLETA e
@@ -33,6 +39,12 @@ import { normalizeText, sanitizeTextField, sanitizeNumberField } from '@/lib/nor
  * - produtos NUNCA são duplicados nem somados de novo (estoque não muda).
  * Se tudo já estiver completo (fornecedor ok e todas as parcelas vinculadas),
  * mantém o aviso "Esta NFe já foi importada anteriormente." sem gravar nada.
+ *
+ * DEDUP DO FORNECEDOR (document): fornecedores criados por versões antigas
+ * da importação (e alguns cadastros manuais) estão SEM máscara; os novos saem
+ * COM máscara (mesmo formato do cadastro manual). O lookup bate nos DOIS
+ * formatos (document = mascarado || document = dígitos puros) para nunca
+ * criar duplicado e nunca esbarrar no on_document_unique / índice único.
  */
 export type ImportLog = {
   name: string
@@ -123,13 +135,17 @@ async function createSupplierFromEmitente(
   userId: string,
   nfSuffix: string,
 ): Promise<any> {
-  const doc = sanitizeTextField(emitente.cnpj, `SEM-DOC-${nfSuffix}`)
+  // Documento mascarado (15.233.553/0001-61) — MESMO formato do cadastro
+  // manual; SEM-DOC só quando o XML não trouxe documento algum.
+  const doc = supplierDocumentOf(emitente.cnpj) || `SEM-DOC-${nfSuffix}`
   return pb.collection('suppliers').create(
     withCompany({
       user_id: userId,
       document: doc,
       name: sanitizeTextField(emitente.nome, `Fornecedor NF ${nfSuffix}`),
-      phone: sanitizeTextField(emitente.fone),
+      contact_name: sanitizeTextField(emitente.contato),
+      email: sanitizeTextField(emitente.email),
+      phone: supplierPhoneOf(emitente.fone),
       zip_code: sanitizeTextField(emitente.cep),
       street: sanitizeTextField(emitente.logradouro),
       number: sanitizeTextField(emitente.numero),
@@ -156,7 +172,7 @@ async function createSupplierResilient(
   try {
     return await createSupplierFromEmitente(emitente, userId, nfSuffix)
   } catch (fullErr) {
-    const docMin = sanitizeTextField(emitente.cnpj, `SEM-DOC-${nfSuffix}`)
+    const docMin = supplierDocumentOf(emitente.cnpj) || `SEM-DOC-${nfSuffix}`
     const nameMin = sanitizeTextField(emitente.nome, `Fornecedor NF ${nfSuffix}`)
     try {
       return await pb.collection('suppliers').create(
@@ -184,7 +200,8 @@ export async function runNfeImport(
   const nfSuffix = nfeKey ? nfeKey.slice(-9) : parsedData.invoiceNumber || 'NFe'
   const nowIso = new Date().toISOString()
   const emitente = (parsedData?.emitente ?? {}) as ParsedXML['emitente']
-  const doc = sanitizeTextField(emitente.cnpj)
+  const doc = supplierDocumentOf(emitente.cnpj) // mascarado, mesmo formato do cadastro manual
+  const docDigits = doc.replace(/\D/g, '') // dígitos puros — fornecedores legados sem máscara
   const nome = sanitizeTextField(emitente.nome)
 
   // 1) Duplicidade: mesma chave de NFe já importada para este usuário.
@@ -206,12 +223,16 @@ export async function runNfeImport(
     priorHadSupplier = priorRows.some((r) => !!r?.supplier_id)
   }
 
-  // 2) Fornecedor: busca pelo documento; cria com fallbacks nos required.
+  // 2) Fornecedor: busca pelo documento nos DOIS formatos (mascarado e dígitos
+  //    puros — fornecedores legados/alguns cadastros manuais estão sem máscara);
+  //    cria com fallbacks nos required.
   let supplier: any = null
   try {
     if (doc) {
       const records = await pb.collection('suppliers').getList(1, 1, {
-        filter: withCompanyFilter(`document = '${esc(doc)}' && user_id = '${esc(userId)}'`),
+        filter: withCompanyFilter(
+          `(document = '${esc(doc)}' || document = '${esc(docDigits)}') && user_id = '${esc(userId)}'`,
+        ),
       })
       const supRows = rowsOf(records)
       if (supRows.length > 0) supplier = supRows[0]
