@@ -75,7 +75,7 @@ export function FornecedorFormModal({
     if (fieldErrors[name]) {
       setFieldErrors((prev) => ({ ...prev, [name]: '' }))
     }
-    if (completesCep) void lookupCep(value)
+    if (completesCep) void buscarCep(value)
   }
 
   const lastDocLookedUp = useRef('')
@@ -134,7 +134,10 @@ export function FornecedorFormModal({
     }
   }
 
-  const lookupCep = async (rawCep?: string) => {
+  // buscarCep (e não lookupCep): o nome local não pode sombrear o lookupCep
+  // importado de cnpj-cep-lookup.ts — antes, a chamada interna caia na própria
+  // função local (recursão infinita) e o endereço nunca era preenchido.
+  const buscarCep = async (rawCep?: string) => {
     const cep = (rawCep ?? formData.zip_code ?? '').replace(/\D/g, '')
     if (!cep || cep.length !== 8) return
 
@@ -313,14 +316,17 @@ export function FornecedorFormModal({
                   name="zip_code"
                   value={formData.zip_code || ''}
                   onChange={handleChange}
+                  onBlur={() => void buscarCep()}
                   placeholder="00000-000"
+                  inputMode="numeric"
+                  autoComplete="postal-code"
                 />
                 <Button
                   type="button"
                   variant="outline"
                   size="icon"
                   aria-label="Buscar endereço pelo CEP"
-                  onClick={() => lookupCep()}
+                  onClick={() => void buscarCep()}
                   disabled={isLookingUpCep}
                 >
                   {isLookingUpCep ? (

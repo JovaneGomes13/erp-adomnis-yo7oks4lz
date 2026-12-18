@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Plus, Trash2, UserPlus } from 'lucide-react'
+import { ClienteFormModal } from '@/components/cadastros/ClienteFormModal'
 import { brl, todayISO } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
@@ -62,12 +63,15 @@ export function ProductQuoteFormModal({
   quote,
   produtos,
   clientes,
+  onClienteCriado,
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
   onSaved: () => void
   /** Dispara o fluxo de conversão (modal de pagamento) com o orçamento já salvo. */
   onGenerateSale?: (quoteId: string) => void
+  /** Chamado quando um cliente é criado pelo atalho "+" (a lista da página deve recarregar). */
+  onClienteCriado?: (cliente: CustomerRecord) => void
   quote?: {
     id?: string
     number?: number
@@ -103,6 +107,8 @@ export function ProductQuoteFormModal({
   const [sellers, setSellers] = useState<{ id: string; name: string }[]>([])
   const [saving, setSaving] = useState(false)
   const [gerando, setGerando] = useState(false)
+  const [novoClienteOpen, setNovoClienteOpen] = useState(false)
+  const contentRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!open) return
@@ -231,7 +237,7 @@ export function ProductQuoteFormModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-4xl max-h-[92dvh] overflow-y-auto">
+      <DialogContent ref={contentRef} className="max-w-4xl max-h-[92dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             {isEdit ? 'Novo orçamento' : 'Novo orçamento'} {numero && numero !== '0' ? numero : ''}
@@ -289,12 +295,25 @@ export function ProductQuoteFormModal({
               </div>
               <div className="grid gap-2">
                 <Label>Cliente *</Label>
-                <Combobox
-                  options={clienteOptions}
-                  value={customerId}
-                  onChange={setCustomerId}
-                  placeholder="Selecione ou busque o cliente"
-                />
+                <div className="flex gap-2">
+                  <Combobox
+                    options={clienteOptions}
+                    value={customerId}
+                    onChange={setCustomerId}
+                    placeholder="Selecione ou busque o cliente"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    aria-label="Cadastrar novo cliente"
+                    title="Cadastrar novo cliente"
+                    className="shrink-0"
+                    onClick={() => setNovoClienteOpen(true)}
+                  >
+                    <UserPlus className="h-4 w-4" />
+                  </Button>
+                </div>
               </div>
               <div className="grid gap-2">
                 <Label htmlFor="pq-issue">Data do orçamento *</Label>
@@ -578,6 +597,27 @@ export function ProductQuoteFormModal({
           </Button>
         </DialogFooter>
       </DialogContent>
+
+      {/* Atalho "Novo cliente": modal de cadastro em camada sobre o orçamento.
+          stopPropagation no Enter/Escape (padrão de modais aninhados do ERP)
+          impede que as teclas borbulhem e fechem o dialog do orçamento. O
+          estado do orçamento fica intacto — o modal só é montado por cima. */}
+      <ClienteFormModal
+        open={novoClienteOpen}
+        onOpenChange={(v) => {
+          setNovoClienteOpen(v)
+          // Devolve o foco ao dialog do orçamento ao fechar (Radix move o
+          // foco para o body quando o dialog de cima fecha).
+          if (!v) {
+            requestAnimationFrame(() => contentRef.current?.focus())
+          }
+        }}
+        onSaved={(cliente) => {
+          setCustomerId(cliente.id)
+          setNovoClienteOpen(false)
+          onClienteCriado?.(cliente)
+        }}
+      />
     </Dialog>
   )
 }

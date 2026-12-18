@@ -68,7 +68,13 @@ const BADGE_VARIANT: Record<string, 'default' | 'secondary' | 'destructive'> = {
  */
 export default function ProdutoOrcamentos() {
   const { toast } = useToast()
-  const { produtos, clientes, categoriasReceita, loading: dadosLoading } = useProductSaleData()
+  const {
+    produtos,
+    clientes,
+    categoriasReceita,
+    loading: dadosLoading,
+    reload,
+  } = useProductSaleData()
   const [quotes, setQuotes] = useState<ProductQuoteRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [erro, setErro] = useState('')
@@ -307,6 +313,7 @@ export default function ProdutoOrcamentos() {
         quote={editing}
         produtos={produtos}
         clientes={clientes}
+        onClienteCriado={() => void reload()}
       />
 
       <ProductQuoteConvertModal

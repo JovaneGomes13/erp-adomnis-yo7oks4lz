@@ -29,6 +29,8 @@ type Props = {
   trigger?: React.ReactNode
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  /** Chamado após CRIAR um cliente (retorna o registro criado) — usado pelo atalho de novo cliente do orçamento. */
+  onSaved?: (customer: CustomerRecord) => void
 }
 
 const emptyForm: Partial<CustomerRecord> = {
@@ -46,7 +48,13 @@ const emptyForm: Partial<CustomerRecord> = {
   status: 'Ativo',
 }
 
-export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOpenChange }: Props) {
+export function ClienteFormModal({
+  customer,
+  trigger,
+  open: controlledOpen,
+  onOpenChange,
+  onSaved,
+}: Props) {
   const [internalOpen, setInternalOpen] = useState(false)
   const isControlled = controlledOpen !== undefined
   const open = isControlled ? controlledOpen : internalOpen
@@ -81,7 +89,7 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
     if (fieldErrors[name]) {
       setFieldErrors((prev) => ({ ...prev, [name]: '' }))
     }
-    if (completesCep) void lookupCep(value)
+    if (completesCep) void buscarCep(value)
   }
 
   const lastDocLookedUp = useRef('')
@@ -134,7 +142,10 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
     }
   }
 
-  const lookupCep = async (rawCep?: string) => {
+  // buscarCep (e não lookupCep): o nome local não pode sombrear o lookupCep
+  // importado de cnpj-cep-lookup.ts — antes, a chamada interna caia na própria
+  // função local (recursão infinita) e o endereço nunca era preenchido.
+  const buscarCep = async (rawCep?: string) => {
     const cep = (rawCep ?? formData.zip_code ?? '').replace(/\D/g, '')
     if (!cep || cep.length !== 8) return
 
@@ -160,6 +171,7 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
         city: data.city || prev.city,
         state: data.state || prev.state,
       }))
+      toast({ title: 'Endereço preenchido', description: `Fonte: ${data.source}.` })
     } finally {
       setIsLookingUpCep(false)
     }
@@ -178,12 +190,13 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
           description: 'Os dados do cliente foram salvos com sucesso.',
         })
       } else {
-        await createCustomer(formData)
+        const created = await createCustomer(formData)
         toast({
           title: 'Cliente Cadastrado',
           description: 'O novo cliente foi adicionado à sua base.',
           className: 'bg-emerald-50 border-emerald-200',
         })
+        onSaved?.(created)
       }
       setOpen(false)
     } catch (error: any) {
@@ -203,25 +216,36 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      {trigger ? (
-        <DialogTrigger asChild>{trigger}</DialogTrigger>
-      ) : (
-        <DialogTrigger asChild>
-          <Button className="bg-accent text-white hover:bg-accent/90">
-            <Plus className="mr-2 h-4 w-4" /> Novo Cliente
-          </Button>
-        </DialogTrigger>
-      )}
+      {/* Sem trigger quando controlado (uso aninhado, ex.: atalho no orçamento) */}
+      {!isControlled &&
+        (trigger ? (
+          <DialogTrigger asChild>{trigger}</DialogTrigger>
+        ) : (
+          <DialogTrigger asChild>
+            <Button className="bg-accent text-white hover:bg-accent/90">
+              <Plus className="mr-2 h-4 w-4" /> Novo Cliente
+            </Button>
+          </DialogTrigger>
+        ))}
       <DialogContent className="sm:max-w-[700px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{customer ? 'Editar Cliente' : 'Novo Cadastro de Cliente'}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={handleSubmit} className="space-y-4 pt-4">
+        <form
+          onSubmit={handleSubmit}
+          onKeyDown={(e) => {
+            // Modais aninhados (atalho do orçamento): Enter/Escape não podem
+            // borbulhar para o dialog de trás (padrão do OrcamentoFormModal).
+            if (e.key === 'Enter' || e.key === 'Escape') e.stopPropagation()
+          }}
+          className="space-y-4 pt-4"
+        >
           <div className="grid grid-cols-2 gap-4">
             <div className="col-span-2 sm:col-span-1 space-y-2">
-              <Label>CNPJ / CPF *</Label>
+              <Label htmlFor="cliente-document">CNPJ / CPF *</Label>
               <div className="flex gap-2">
                 <Input
+                  id="cliente-document"
                   name="document"
                   required
                   value={formData.document || ''}
@@ -234,6 +258,7 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
                   type="button"
                   variant="outline"
                   size="icon"
+                  aria-label="Buscar dados pelo CNPJ"
                   onClick={lookupDocument}
                   disabled={isLookingUpDoc}
                 >
@@ -250,8 +275,9 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
             </div>
 
             <div className="col-span-2 sm:col-span-1 space-y-2">
-              <Label>Nome / Razão Social *</Label>
+              <Label htmlFor="cliente-name">Nome / Razão Social *</Label>
               <Input
+                id="cliente-name"
                 name="name"
                 required
                 value={formData.name || ''}
@@ -263,8 +289,9 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
             </div>
 
             <div className="col-span-2 sm:col-span-1 space-y-2">
-              <Label>E-mail</Label>
+              <Label htmlFor="cliente-email">E-mail</Label>
               <Input
+                id="cliente-email"
                 name="email"
                 type="email"
                 value={formData.email || ''}
@@ -274,8 +301,9 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
             </div>
 
             <div className="col-span-2 sm:col-span-1 space-y-2">
-              <Label>Telefone</Label>
+              <Label htmlFor="cliente-phone">Telefone</Label>
               <Input
+                id="cliente-phone"
                 name="phone"
                 value={formData.phone || ''}
                 onChange={handleChange}
@@ -284,20 +312,24 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
             </div>
 
             <div className="col-span-2 sm:col-span-1 space-y-2">
-              <Label>CEP</Label>
+              <Label htmlFor="cliente-zip">CEP</Label>
               <div className="flex gap-2">
                 <Input
+                  id="cliente-zip"
                   name="zip_code"
                   value={formData.zip_code || ''}
                   onChange={handleChange}
+                  onBlur={() => void buscarCep()}
                   placeholder="00000-000"
+                  inputMode="numeric"
+                  autoComplete="postal-code"
                 />
                 <Button
                   type="button"
                   variant="outline"
                   size="icon"
                   aria-label="Buscar endereço pelo CEP"
-                  onClick={() => lookupCep()}
+                  onClick={() => void buscarCep()}
                   disabled={isLookingUpCep}
                 >
                   {isLookingUpCep ? (
@@ -310,8 +342,9 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
             </div>
 
             <div className="col-span-2 sm:col-span-1 space-y-2">
-              <Label>Logradouro</Label>
+              <Label htmlFor="cliente-street">Logradouro</Label>
               <Input
+                id="cliente-street"
                 name="street"
                 value={formData.street || ''}
                 onChange={handleChange}
@@ -320,8 +353,9 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
             </div>
 
             <div className="col-span-2 sm:col-span-1 space-y-2">
-              <Label>Número</Label>
+              <Label htmlFor="cliente-number">Número</Label>
               <Input
+                id="cliente-number"
                 name="number"
                 value={formData.number || ''}
                 onChange={handleChange}
@@ -330,8 +364,9 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
             </div>
 
             <div className="col-span-2 sm:col-span-1 space-y-2">
-              <Label>Complemento</Label>
+              <Label htmlFor="cliente-complement">Complemento</Label>
               <Input
+                id="cliente-complement"
                 name="complement"
                 value={formData.complement || ''}
                 onChange={handleChange}
@@ -340,8 +375,9 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
             </div>
 
             <div className="col-span-2 sm:col-span-1 space-y-2">
-              <Label>Bairro</Label>
+              <Label htmlFor="cliente-neighborhood">Bairro</Label>
               <Input
+                id="cliente-neighborhood"
                 name="neighborhood"
                 value={formData.neighborhood || ''}
                 onChange={handleChange}
@@ -350,8 +386,9 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
             </div>
 
             <div className="col-span-2 sm:col-span-1 space-y-2">
-              <Label>Cidade</Label>
+              <Label htmlFor="cliente-city">Cidade</Label>
               <Input
+                id="cliente-city"
                 name="city"
                 value={formData.city || ''}
                 onChange={handleChange}
@@ -360,8 +397,9 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
             </div>
 
             <div className="col-span-2 sm:col-span-1 space-y-2">
-              <Label>Estado</Label>
+              <Label htmlFor="cliente-state">Estado</Label>
               <Input
+                id="cliente-state"
                 name="state"
                 value={formData.state || ''}
                 onChange={handleChange}
@@ -371,12 +409,12 @@ export function ClienteFormModal({ customer, trigger, open: controlledOpen, onOp
             </div>
 
             <div className="col-span-2 space-y-2">
-              <Label>Status</Label>
+              <Label htmlFor="cliente-status">Status</Label>
               <Select
                 value={formData.status}
                 onValueChange={(val) => setFormData((p) => ({ ...p, status: val as any }))}
               >
-                <SelectTrigger>
+                <SelectTrigger id="cliente-status">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
