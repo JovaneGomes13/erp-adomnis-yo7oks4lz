@@ -58,6 +58,7 @@ export function ProductQuoteFormModal({
   open,
   onOpenChange,
   onSaved,
+  onGenerateSale,
   quote,
   produtos,
   clientes,
@@ -65,6 +66,8 @@ export function ProductQuoteFormModal({
   open: boolean
   onOpenChange: (v: boolean) => void
   onSaved: () => void
+  /** Dispara o fluxo de conversão (modal de pagamento) com o orçamento já salvo. */
+  onGenerateSale?: (quoteId: string) => void
   quote?: {
     id?: string
     number?: number
@@ -99,6 +102,7 @@ export function ProductQuoteFormModal({
   const [items, setItems] = useState<QuoteItemInput[]>([emptyItem()])
   const [sellers, setSellers] = useState<{ id: string; name: string }[]>([])
   const [saving, setSaving] = useState(false)
+  const [gerando, setGerando] = useState(false)
 
   useEffect(() => {
     if (!open) return
@@ -516,6 +520,55 @@ export function ProductQuoteFormModal({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancelar
           </Button>
+          {/* Modelo Conta Azul: com a negociação FECHADA (Ganho) o usuário
+              pode gerar a venda direto do formulário — mesmo fluxo de sempre
+              (createProductQuoteSale: venda + títulos 'Pendente' + baixa de
+              estoque server-side). Salva antes, para não perder as edições. */}
+          {situacao === 'aprovado' && (
+            <Button
+              variant="secondary"
+              onClick={async () => {
+                if (gerando) return
+                setGerando(true)
+                try {
+                  // Sempre salva antes de converter (o save é idempotente),
+                  // para não converter o orçamento com dados antigos na tela.
+                  const cliente = clientes.find((c) => c.id === customerId)
+                  const input: ProductQuoteInput = {
+                    customer_id: customerId,
+                    customer_name: cliente?.name,
+                    issue_date: issueDate,
+                    valid_until: validUntil,
+                    tipo_venda: tipoVenda,
+                    status: situacao,
+                    numero: numero ? Number(numero) : undefined,
+                    vendedor,
+                    descricao,
+                    previsao_entrega: previsaoEntrega,
+                    obs_pagamento: obsPagamento,
+                    obs_nota: obsNota,
+                    items: items.filter((it) => it.product_id),
+                  }
+                  const idSalvo = await saveProductQuote(input, quote?.id)
+                  if (!idSalvo) throw new Error('Salve o orçamento antes de gerar a venda.')
+                  if (!onGenerateSale) throw new Error('Tela não preparada para gerar a venda.')
+                  onOpenChange(false)
+                  onGenerateSale(idSalvo)
+                } catch (err) {
+                  toast({
+                    title: 'Falha ao preparar a venda',
+                    description: err instanceof Error ? err.message : String(err),
+                    variant: 'destructive',
+                  })
+                } finally {
+                  setGerando(false)
+                }
+              }}
+              disabled={saving || gerando}
+            >
+              {gerando ? 'Preparando...' : 'Gerar venda'}
+            </Button>
+          )}
           <Button
             onClick={save}
             disabled={saving}

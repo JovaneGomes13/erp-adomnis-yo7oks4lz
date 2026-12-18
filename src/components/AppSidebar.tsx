@@ -98,10 +98,13 @@ const operacaoItems: NavItem[] = [
     to: '/vendas-produtos/orcamentos',
     icon: Store,
     children: [
+      // Subgrupos estilo Conta Azul: Orçamentos primeiro, depois Vendas por
+      // Vendedor e Estoque — antes dos demais links do grupo.
       { label: 'Orçamentos', to: '/vendas-produtos/orcamentos', icon: ClipboardList },
+      { label: 'Vendas por Vendedor', to: '/pdv/vendas-vendedor', icon: ShoppingCart },
+      { label: 'Estoque', to: '/estoque', icon: Package },
       { label: 'Vendas de produtos', to: '/vendas-produtos/vendas', icon: ShoppingCart },
       { label: 'Notas fiscais de produtos (NFe)', to: '/vendas-produtos/nfe', icon: FileText },
-      { label: 'Estoque', to: '/estoque', icon: Package },
       { label: 'Importar XML (Compras)', to: '/compras/importar-xml', icon: FileText },
       { label: 'Curva ABC', to: '/relatorios/curva-abc', icon: BarChart3 },
     ],

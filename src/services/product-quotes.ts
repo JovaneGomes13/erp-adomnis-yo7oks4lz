@@ -105,7 +105,12 @@ function normalize(r: any): ProductQuoteRecord {
 }
 
 export async function getProductQuotes(filterExtra = ''): Promise<ProductQuoteRecord[]> {
-  const filter = [strictCompanyFilter(), filterExtra].filter(Boolean).join(' && ')
+  // module='produto': a coleção `quotes` é compartilhada com os orçamentos de
+  // SERVIÇO — sem este filtro o orçamento de serviço aparece na lista de
+  // produtos (e vice-versa).
+  const filter = [strictCompanyFilter("module = 'produto'"), filterExtra]
+    .filter(Boolean)
+    .join(' && ')
   const res = await pb.collection('quotes').getFullList({
     filter: filter || undefined,
     sort: '-created',
@@ -149,6 +154,9 @@ export async function saveProductQuote(
 
   const t = quoteTotalOf(input.items)
   const header: Record<string, unknown> = withCompany({
+    // Discriminador do módulo: orçamentos de PRODUTO (coleção compartilhada
+    // com os de serviço — sem isso o número e a listagem se misturam).
+    module: 'produto',
     customer_id: input.customer_id || undefined,
     customer_name: input.customer_name || undefined,
     issue_date: toDateTime(input.issue_date),

@@ -45,6 +45,8 @@ export interface QuoteItemInput {
   quantity: number
   unit_price: number
   discount: number
+  /** Tipo do desconto: R$ (valor) ou % — coluna discount_kind (migration 0081). */
+  discount_kind?: 'R$' | '%'
   total_price: number
 }
 

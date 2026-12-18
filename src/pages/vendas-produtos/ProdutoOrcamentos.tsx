@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowRightLeft, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Pencil, Plus, ShoppingCart, Trash2 } from 'lucide-react'
 import { brl, fmtDate, todayISO } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -42,19 +42,29 @@ import {
 } from '@/services/product-quotes'
 import type { QuoteItemInput, QuoteStatus } from '@/services/quotes'
 
+// Situação da negociação — rótulos do modelo Conta Azul. O valor gravado é o
+// status da coleção (aberto / aprovado / rejeitado / convertido).
 const STATUS_LABEL: Record<string, string> = {
-  rascunho: 'Rascunho',
-  aprovado: 'Aprovado',
+  aberto: 'Em andamento',
+  aprovado: 'Fechado/Ganho',
+  rejeitado: 'Perdido/Cancelado',
   convertido: 'Convertido',
-  cancelado: 'Cancelado',
-  reprovado: 'Reprovado',
+}
+
+const BADGE_VARIANT: Record<string, 'default' | 'secondary' | 'destructive'> = {
+  aberto: 'secondary',
+  aprovado: 'default',
+  rejeitado: 'destructive',
+  convertido: 'default',
 }
 
 /**
- * ORÇAMENTOS DE PRODUTOS — coleção `quotes` própria da 0072 (distinta do
- * orçamento de serviços). Conversão via createProductQuoteSale: venda +
- * títulos 'Pendente' no Contas a Receber + baixa de estoque server-side.
- * Orçamento NÃO convertido não aparece como venda nem no Dashboard.
+ * ORÇAMENTOS DE PRODUTOS (modelo Conta Azul) — coleção `quotes` com
+ * module='produto' (distinta do orçamento de serviços, mesmo módulo de dados).
+ * Situação Fechado (Ganho) libera "Gerar venda": fluxo EXISTENTE
+ * (createProductQuoteSale → venda + títulos 'Pendente' no Contas a Receber +
+ * sale_items item_kind='produto' com baixa de estoque server-side). Orçamento
+ * NÃO convertido não aparece como venda nem no Dashboard.
  */
 export default function ProdutoOrcamentos() {
   const { toast } = useToast()
@@ -67,10 +77,17 @@ export default function ProdutoOrcamentos() {
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<null | {
     id: string
+    number?: number
+    status?: string
+    tipo_venda?: string
     customer_id: string
     issue_date: string
     valid_until: string
-    notes: string
+    vendedor?: string
+    descricao?: string
+    previsao_entrega?: string
+    obs_pagamento?: string
+    obs_nota?: string
     items: QuoteItemInput[]
   }>(null)
 
@@ -105,10 +122,17 @@ export default function ProdutoOrcamentos() {
       const items = await getQuoteItemsOf(q.id)
       setEditing({
         id: q.id,
+        number: q.number,
+        status: q.status,
+        tipo_venda: q.tipo_venda,
         customer_id: String(q.customer_id || ''),
         issue_date: String(q.issue_date || ''),
         valid_until: String(q.valid_until || ''),
-        notes: String(q.notes || ''),
+        vendedor: q.vendedor || '',
+        descricao: q.descricao || '',
+        previsao_entrega: String(q.previsao_entrega || ''),
+        obs_pagamento: q.obs_pagamento || '',
+        obs_nota: q.obs_nota || q.notes || '',
         items,
       })
       setFormOpen(true)
@@ -140,6 +164,10 @@ export default function ProdutoOrcamentos() {
     }
   }
 
+  // Gerar venda: só quando a negociação foi FECHADA (Ganho) e ainda não tem
+  // venda. Reusa o fluxo existente — nada novo de financeiro/estoque aqui.
+  const podeGerarVenda = (q: ProductQuoteRecord) => q.status === 'aprovado' && !q.converted_sale_id
+
   return (
     <div className="grid gap-4">
       <Card>
@@ -158,13 +186,13 @@ export default function ProdutoOrcamentos() {
         <CardContent className="grid gap-4">
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="grid gap-2">
-              <Label>Status</Label>
+              <Label>Situação</Label>
               <Select value={status} onValueChange={setStatus}>
-                <SelectTrigger aria-label="Filtrar por status">
-                  <SelectValue placeholder="Todos" />
+                <SelectTrigger aria-label="Filtrar por situação">
+                  <SelectValue placeholder="Todas" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="todos">Todos</SelectItem>
+                  <SelectItem value="todos">Todas</SelectItem>
                   {Object.entries(STATUS_LABEL).map(([v, l]) => (
                     <SelectItem key={v} value={v}>
                       {l}
@@ -189,7 +217,7 @@ export default function ProdutoOrcamentos() {
                   <TableHead>Cliente</TableHead>
                   <TableHead>Emissão</TableHead>
                   <TableHead>Válido até</TableHead>
-                  <TableHead>Status</TableHead>
+                  <TableHead>Situação</TableHead>
                   <TableHead className="text-right">Total</TableHead>
                   <TableHead className="text-right">Ações</TableHead>
                 </TableRow>
@@ -215,15 +243,7 @@ export default function ProdutoOrcamentos() {
                       <TableCell>{fmtDate(String(q.issue_date || ''))}</TableCell>
                       <TableCell>{fmtDate(String(q.valid_until || ''))}</TableCell>
                       <TableCell>
-                        <Badge
-                          variant={
-                            q.status === 'convertido'
-                              ? 'default'
-                              : q.status === 'cancelado' || q.status === 'reprovado'
-                                ? 'destructive'
-                                : 'secondary'
-                          }
-                        >
+                        <Badge variant={BADGE_VARIANT[String(q.status)] || 'secondary'}>
                           {STATUS_LABEL[String(q.status)] || String(q.status)}
                         </Badge>
                       </TableCell>
@@ -232,25 +252,27 @@ export default function ProdutoOrcamentos() {
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="inline-flex gap-1">
-                          {q.status !== 'convertido' && q.status !== 'cancelado' && (
+                          {podeGerarVenda(q) && (
                             <Button
                               variant="ghost"
                               size="sm"
-                              aria-label={`Converter orçamento ${q.number ?? ''} em venda`}
+                              className="text-[#024756]"
+                              aria-label={`Gerar venda do orçamento ${q.number ?? ''}`}
                               onClick={() => setConvertTarget(q)}
                             >
-                              <ArrowRightLeft className="mr-1 size-4" /> Converter
+                              <ShoppingCart className="mr-1 size-4" /> Gerar venda
                             </Button>
                           )}
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label={`Editar orçamento ${q.number ?? ''}`}
-                            disabled={q.status === 'convertido'}
-                            onClick={() => void abrirEdicao(q)}
-                          >
-                            <Pencil className="size-4" />
-                          </Button>
+                          {!q.converted_sale_id && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Editar orçamento ${q.number ?? ''}`}
+                              onClick={() => void abrirEdicao(q)}
+                            >
+                              <Pencil className="size-4" />
+                            </Button>
+                          )}
                           <Button
                             variant="ghost"
                             size="icon"
@@ -274,6 +296,14 @@ export default function ProdutoOrcamentos() {
         open={formOpen}
         onOpenChange={setFormOpen}
         onSaved={() => void load()}
+        onGenerateSale={async (quoteId) => {
+          // "Gerar venda" do formulário: recarrega a lista e abre o modal de
+          // conversão com o orçamento recém-salvo (fluxo existente).
+          const list = await getProductQuotes().catch(() => [])
+          const salvo = list.find((x) => x.id === quoteId) || null
+          if (salvo) setConvertTarget(salvo)
+          void load()
+        }}
         quote={editing}
         produtos={produtos}
         clientes={clientes}
