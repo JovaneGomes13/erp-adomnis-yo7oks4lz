@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Pencil, Plus, ShoppingCart, Trash2 } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { FileText, Pencil, Plus, ShoppingCart, Trash2 } from 'lucide-react'
 import { brl, fmtDate, todayISO } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -174,6 +175,10 @@ export default function ProdutoOrcamentos() {
   // venda. Reusa o fluxo existente — nada novo de financeiro/estoque aqui.
   const podeGerarVenda = (q: ProductQuoteRecord) => q.status === 'aprovado' && !q.converted_sale_id
 
+  // Emitir NFe: orçamento já convertido — a nota nasce do fluxo de NFe de
+  // produtos (tela Notas fiscais de produtos), que vincula a nota à venda.
+  const podeEmitirNfe = (q: ProductQuoteRecord) => Boolean(q.converted_sale_id)
+
   return (
     <div className="grid gap-4">
       <Card>
@@ -267,6 +272,16 @@ export default function ProdutoOrcamentos() {
                               onClick={() => setConvertTarget(q)}
                             >
                               <ShoppingCart className="mr-1 size-4" /> Gerar venda
+                            </Button>
+                          )}
+                          {podeEmitirNfe(q) && (
+                            <Button asChild variant="ghost" size="sm" className="text-[#024756]">
+                              <Link
+                                to="/vendas-produtos/nfe"
+                                aria-label={`Emitir NFe da venda do orçamento ${q.number ?? ''}`}
+                              >
+                                <FileText className="mr-1 size-4" /> Emitir NFe
+                              </Link>
                             </Button>
                           )}
                           {!q.converted_sale_id && (
