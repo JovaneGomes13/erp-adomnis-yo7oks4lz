@@ -189,6 +189,17 @@ export function ProductQuoteFormModal({
   const it_unit = (idx: number) => items[idx]?.unit_price || 0
 
   const save = async () => {
+    // Defesa: orçamento já convertido não se edita nem converte de novo —
+    // a venda dele existe (status 'convertido' + converted_sale_id); nova
+    // venda viria de um orçamento NOVO (duplicar).
+    if (String(quote?.status) === 'convertido') {
+      toast({
+        title: 'Orçamento já convertido em venda.',
+        description: 'Para uma nova venda, duplique o orçamento ou crie um novo.',
+        variant: 'destructive',
+      })
+      return
+    }
     if (!customerId) {
       toast({ title: 'Escolha o cliente do orçamento.', variant: 'destructive' })
       return
@@ -240,7 +251,8 @@ export function ProductQuoteFormModal({
       <DialogContent ref={contentRef} className="max-w-4xl max-h-[92dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
-            {isEdit ? 'Novo orçamento' : 'Novo orçamento'} {numero && numero !== '0' ? numero : ''}
+            {isEdit ? 'Editar orçamento' : 'Novo orçamento'}{' '}
+            {numero && numero !== '0' ? numero : ''}
           </DialogTitle>
           <DialogDescription>
             A baixa de estoque e o financeiro acontecem só ao gerar a venda.
@@ -543,7 +555,10 @@ export function ProductQuoteFormModal({
               pode gerar a venda direto do formulário — mesmo fluxo de sempre
               (createProductQuoteSale: venda + títulos 'Pendente' + baixa de
               estoque server-side). Salva antes, para não perder as edições. */}
-          {situacao === 'aprovado' && (
+          {/* Nunca oferecer conversão de um orçamento JÁ convertido — a venda
+              dele existe; gerar de novo duplicaria títulos e baixaria estoque
+              duas vezes (o servidor não bloqueia segundo converted_sale_id). */}
+          {situacao === 'aprovado' && String(quote?.status) !== 'convertido' && (
             <Button
               variant="secondary"
               onClick={async () => {

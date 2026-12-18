@@ -331,10 +331,15 @@ export default function ProdutoOrcamentos() {
         onClienteCriado={() => void reload()}
       />
 
+      {/* produtos é obrigatório ao modal de conversão: a defesa de estoque
+          (pedido x estoque atual, bloqueando com o nome do produto) roda na
+          renderização — sem a lista, produtos.find derrubava a página inteira
+          (ErrorBoundary) exatamente ao clicar em "Gerar venda". */}
       <ProductQuoteConvertModal
         open={!!convertTarget}
         onOpenChange={(v) => !v && setConvertTarget(null)}
         onConverted={() => void load()}
+        produtos={produtos}
         quote={
           convertTarget
             ? {

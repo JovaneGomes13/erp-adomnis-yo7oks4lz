@@ -33,6 +33,13 @@ import type { ProductRecord } from '@/services/catalog'
  * Depois de converter: mostra a venda gerada e encaminha para o fluxo de NFe
  * de produtos já existente (tela Notas fiscais de produtos) — a transmissão
  * SEFAZ não é parte desta rodada.
+ *
+ * Funciona para os DOIS caminhos de geração de venda: orçamento recém-criado
+ * (modal de formulário → onGenerateSale) e orçamento JÁ EXISTENTE aprovado
+ * (botão "Gerar venda" na linha da listagem). O `produtos` é opcional porque a
+ * lista pode não ter chegado — nesse caso a checagem local de estoque é
+ * pulada e a validação definitiva fica no hook do servidor
+ * (on_sale_item_stock.js), que derruba a conversão com o nome do produto.
  */
 export function ProductQuoteConvertModal({
   open,
@@ -40,7 +47,7 @@ export function ProductQuoteConvertModal({
   onConverted,
   quote,
   categories,
-  produtos,
+  produtos = [],
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
@@ -54,7 +61,8 @@ export function ProductQuoteConvertModal({
     issue_date: string
   } | null
   categories: { id: string; name: string }[]
-  produtos: ProductRecord[]
+  /** Opcional: a defesa de estoque só bloqueia quando o produto está na lista. */
+  produtos?: ProductRecord[]
 }) {
   const { toast } = useToast()
   const [pay, setPay] = useState<QuoteSalePayment>({
