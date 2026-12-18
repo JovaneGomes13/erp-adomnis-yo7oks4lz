@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-18T00:03:42.518Z",
+  "generatedAt": "2026-12-18T00:57:18.654Z",
   "collections": [
     {
       "name": "users",
@@ -2502,6 +2502,50 @@
           "required": false,
           "system": false,
           "collectionRef": "sales"
+        },
+        {
+          "name": "module",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["servico", "produto"]
+        },
+        {
+          "name": "tipo_venda",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["orcamento", "venda_avulsa"]
+        },
+        {
+          "name": "vendedor",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "descricao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "previsao_entrega",
+          "type": "date",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "obs_pagamento",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "obs_nota",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": []
@@ -2588,6 +2632,13 @@
           "type": "number",
           "required": false,
           "system": false
+        },
+        {
+          "name": "discount_kind",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["R$", "%"]
         }
       ],
       "indexes": []

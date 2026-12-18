@@ -1,33 +1,29 @@
-// Numeração sequencial de orçamentos (tela Orçamentos, /servicos/orcamentos):
-// o número é atribuído no SERVIDOR, antes do e.next() — mesmo padrão do hook
-// on_sale_create_number.js para vendas. Antes desta correção o frontend
-// calculava o número (max+1) mas createQuote nunca o gravava: todo orçamento
-// nascia com number=0 ("Converter orçamento nº 0 em venda?").
+// Numeração de orçamentos por COMPANY + MODULE (orçamentos de produto e de
+// serviço usam a mesma coleção `quotes`, mas cada módulo tem a própria
+// sequência; dentro do módulo a sequência é por empresa — multiempresa).
 //
-// Convenções do projeto respeitadas: e.next() primeiro, nenhum campo fantasma
-// em e.set (number existe desde a 0072), try/catch na busca do último número
-// (erro não pode quebrar o create), sem declarações de top-level.
+// - e.next() primeiro? NÃO: aqui o número precisa existir ANTES da validação
+//   do PocketBase (number não é required, mas o usuário pode editar o valor —
+//   se editou, respeitamos; se veio 0/vazio, atribuímos max+1 por company+module).
+// - Sem top-level: tudo inline no callback (regra JSVM).
+// - try/catch na busca: erro não pode quebrar o create.
 onRecordCreateRequest((e) => {
   const quote = e.record
 
   if (!Number(quote.get('number') || 0)) {
     try {
       let nextNumber = 1
-      try {
-        const last = $app.findRecordsByFilter(
-          'quotes',
-          "user_id = '" + quote.get('user_id') + "' && number > 0",
-          '-number',
-          1,
-          0,
-        )
-        if (last.length > 0) nextNumber = Number(last[0].get('number') || 0) + 1
-      } catch (err) {
-        console.log('on_quote_create_number: fallback para número 1:', err)
-      }
+      const companyId = quote.get('company') || ''
+      const moduleName = quote.get('module') || ''
+      let filter = 'number > 0'
+      if (companyId) filter += " && company = '" + companyId + "'"
+      if (moduleName) filter += " && module = '" + moduleName + "'"
+      const last = $app.findRecordsByFilter('quotes', filter, '-number', 1, 0)
+      if (last.length > 0) nextNumber = Number(last[0].get('number') || 0) + 1
       quote.set('number', nextNumber)
     } catch (err) {
       console.log('on_quote_create_number:', err)
+      // fallback: deixa o PocketBase seguir sem número (0) em vez de derrubar o create
     }
   }
 
