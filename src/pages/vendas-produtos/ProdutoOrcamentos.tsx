@@ -124,22 +124,44 @@ export default function ProdutoOrcamentos() {
     [quotes, status],
   )
 
+  // Refetch do orçamento antes de abrir (edição ou conversão): a lista pode
+  // estar stale (realtime atrasado) e mostrar 'aprovado' para um orçamento que
+  // JÁ FOI convertido em outra aba/sessão — editar/converter do dado velho
+  // duplicaria a venda. Estado do servidor decide, não o da tela.
+  const refetchQuote = async (id: string): Promise<ProductQuoteRecord | null> => {
+    try {
+      const list = await getProductQuotes(`id = "${id}"`)
+      return list[0] || null
+    } catch {
+      return null
+    }
+  }
+
   const abrirEdicao = async (q: ProductQuoteRecord) => {
     try {
-      const items = await getQuoteItemsOf(q.id)
+      const atual = (await refetchQuote(q.id)) || q
+      if (String(atual.status) === 'convertido') {
+        toast({
+          title: 'Orçamento já convertido em venda.',
+          description: 'Para uma nova venda, duplique o orçamento ou crie um novo.',
+          variant: 'destructive',
+        })
+        return
+      }
+      const items = await getQuoteItemsOf(atual.id)
       setEditing({
-        id: q.id,
-        number: q.number,
-        status: q.status,
-        tipo_venda: q.tipo_venda,
-        customer_id: String(q.customer_id || ''),
-        issue_date: String(q.issue_date || ''),
-        valid_until: String(q.valid_until || ''),
-        vendedor: q.vendedor || '',
-        descricao: q.descricao || '',
-        previsao_entrega: String(q.previsao_entrega || ''),
-        obs_pagamento: q.obs_pagamento || '',
-        obs_nota: q.obs_nota || q.notes || '',
+        id: atual.id,
+        number: atual.number,
+        status: atual.status,
+        tipo_venda: atual.tipo_venda,
+        customer_id: String(atual.customer_id || ''),
+        issue_date: String(atual.issue_date || ''),
+        valid_until: String(atual.valid_until || ''),
+        vendedor: atual.vendedor || '',
+        descricao: atual.descricao || '',
+        previsao_entrega: String(atual.previsao_entrega || ''),
+        obs_pagamento: atual.obs_pagamento || '',
+        obs_nota: atual.obs_nota || atual.notes || '',
         items,
       })
       setFormOpen(true)
@@ -174,6 +196,21 @@ export default function ProdutoOrcamentos() {
   // Gerar venda: só quando a negociação foi FECHADA (Ganho) e ainda não tem
   // venda. Reusa o fluxo existente — nada novo de financeiro/estoque aqui.
   const podeGerarVenda = (q: ProductQuoteRecord) => q.status === 'aprovado' && !q.converted_sale_id
+
+  const gerarVenda = async (q: ProductQuoteRecord) => {
+    // Mesma defesa do refetchQuote: decide pelo estado do servidor.
+    const atual = (await refetchQuote(q.id)) || q
+    if (String(atual.status) === 'convertido' || atual.converted_sale_id) {
+      toast({
+        title: 'Orçamento já convertido em venda.',
+        description: 'Para uma nova venda, duplique o orçamento ou crie um novo.',
+        variant: 'destructive',
+      })
+      void load()
+      return
+    }
+    setConvertTarget(atual)
+  }
 
   // Emitir NFe: orçamento já convertido — a nota nasce do fluxo de NFe de
   // produtos (tela Notas fiscais de produtos), que vincula a nota à venda.
@@ -269,7 +306,7 @@ export default function ProdutoOrcamentos() {
                               size="sm"
                               className="text-[#024756]"
                               aria-label={`Gerar venda do orçamento ${q.number ?? ''}`}
-                              onClick={() => setConvertTarget(q)}
+                              onClick={() => void gerarVenda(q)}
                             >
                               <ShoppingCart className="mr-1 size-4" /> Gerar venda
                             </Button>
