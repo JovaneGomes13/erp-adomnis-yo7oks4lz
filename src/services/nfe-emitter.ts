@@ -165,10 +165,16 @@ export type NfeEmitResult = {
 }
 
 /** Cria (ou reutiliza) a nota da venda e transmite à SEFAZ em homologação. */
-export const emitirNfeDaVenda = async (saleId: string): Promise<NfeEmitResult> => {
+export const emitirNfeDaVenda = async (
+  saleId: string,
+  certPassword?: string,
+): Promise<NfeEmitResult> => {
   return backendJson<NfeEmitResult>(backendUrl('/backend/v1/nfe/transmit'), {
     method: 'POST',
-    body: JSON.stringify({ sale_id: saleId }),
+    body: JSON.stringify({
+      sale_id: saleId,
+      ...(certPassword ? { cert_password: certPassword } : {}),
+    }),
   })
 }
 

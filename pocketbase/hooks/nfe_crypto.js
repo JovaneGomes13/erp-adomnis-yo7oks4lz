@@ -3,84 +3,315 @@
  * Carregado com require(`${__hooks}/nfe_crypto.js`) DENTRO do callback da rota
  * (JSVM não permite top-level em hooks de rota).
  *
- * Padrões idênticos aos da NFS-e (nfse_transmit_route.pb.js):
- * - AES-32: key/iv derivados do segredo com sufixo fixo (mesmos de
- *   on_nfse_certificate_write.js, que grava o .pfx criptografado);
- * - openssl via $os.cmd em tempDir para extrair key+cert do .pfx;
- * - assinatura XMLDSig pure-JS (RSA-SHA1 + SHA-1) porque a VM não tem crypto
+ * Padrões idênticos aos da NFS-e (nfse_transmit_route.pb.js e on_nfse_certificate_write.js):
+ * - Leitura do .pfx a partir do campo 'cert_file' em pb_data/storage/<collectionId>/<recordId>/...;
+ * - Senha do certificado: passada no momento da emissão (cert_password) ou decifrada de password_enc;
+ * - openssl com descoberta de binário ($os.stat em candidatos de PATH), argumentos via array/apply,
+ *   senha repassada via arquivo temporário (-passin file:), fallback com -legacy;
+ * - assinatura XMLDSig pure-JS (RSA-SHA1 + SHA-1 + C14N enveloped) porque a VM não tem crypto
  *   nativo e $security não expõe assinatura de dados.
- *
- * EXPORTS: decryptPfxB64, pfxToPem, buildNfeXml, signXml, buildSoapEnvelope,
- * soapSend, sefazUrl, parseAutorizacaoRet.
  */
 
-// ---------- AES-32 (idêntico ao on_nfse_certificate_write.js) ----------
-function nfeAesKey() {
-  const secret = $os.getenv('NFSE_CERT_SECRET') || $os.getenv('CERT_SECRET') || ''
-  if (!secret) throw new Error('Segredo do certificado ausente (NFSE_CERT_SECRET).')
-  // Sufixo fixo — DEVE ser idêntico ao do hook on_nfse_certificate_write.js.
-  const digest = $security.md5(secret + '::nfse-cert-v1')
-  return digest
-}
-
-function decryptPfxB64(encB64, passphrase) {
-  if (!encB64) throw new Error('Certificado não encontrado no registro.')
-  const key = nfeAesKey()
-  const dec = $security.aesDecrypt(String(encB64), key)
-  return dec // base64 do .pfx
-}
-
-// ---------- pfx → PEM via openssl em tempDir ----------
-function pfxToPem(pfxB64, passphrase) {
-  const dir = $os.tempDir() + '/nfe-' + Date.now()
-  $os.mkdir(dir)
-  const pfxPath = dir + '/cert.pfx'
-  const keyPath = dir + '/key.pem'
-  const certPath = dir + '/cert.pem'
-
-  const raw = cbytesOf(pfxB64)
-  $os.writeFile(pfxPath, raw)
-
-  const out = $os.cmd(
-    'openssl',
-    ['pkcs12', '-in', pfxPath, '-passin', 'pass:' + passphrase, '-nodes', '-out', keyPath],
-    { combinedOutput: true },
-  )
-  if (out.code !== 0) throw new Error('openssl pkcs12 (key): ' + out.stderrOr(''))
-  const out2 = $os.cmd(
-    'openssl',
-    [
-      'pkcs12',
-      '-in',
-      pfxPath,
-      '-passin',
-      'pass:' + passphrase,
-      '-clcerts',
-      '-nokeys',
-      '-out',
-      certPath,
-    ],
-    { combinedOutput: true },
-  )
-  if (out2.code !== 0) throw new Error('openssl pkcs12 (cert): ' + out2.stderrOr(''))
-
-  const keyPem = String.fromCharCode.apply(null, $os.readFile(keyPath))
-  const certPem = String.fromCharCode.apply(null, $os.readFile(certPath))
-  // limpa
+// ---------- Derivação da chave AES-32 para password_enc (idêntica à da NFS-e) ----------
+function deriveNfeSecretKey() {
+  const FALLBACK_KEY = 'adomnis-nfse-cert-v1'
+  let secret = FALLBACK_KEY
   try {
-    $os.remove(dir)
-  } catch {}
-  if (!keyPem || keyPem.indexOf('PRIVATE KEY') < 0) throw new Error('Chave privada não extraída.')
-  if (!certPem || certPem.indexOf('BEGIN CERTIFICATE') < 0)
-    throw new Error('Certificado não extraído.')
-  return { key: keyPem, cert: certPem }
+    if ($secrets && typeof $secrets.has === 'function' && $secrets.has('NFS_E_CERT_SECRET')) {
+      secret = $secrets.get('NFS_E_CERT_SECRET')
+    }
+  } catch (err) {
+    // fallback
+  }
+  return String($security.sha256(secret + ':nfse-cert-a1') || '').slice(0, 32)
 }
 
-function cbytesOf(b64) {
-  const bin = atob(String(b64))
-  const bytes = []
-  for (let i = 0; i < bin.length; i++) bytes.push(bin.charCodeAt(i))
-  return bytes
+function decryptStoredPassword(passwordEnc) {
+  if (!passwordEnc) return ''
+  const key = deriveNfeSecretKey()
+  try {
+    return $security.decrypt(passwordEnc, key) || ''
+  } catch (err) {
+    return ''
+  }
+}
+
+// ---------- Probe de binário openssl no SO (idêntico à NFS-e) ----------
+function findOpensslBinary() {
+  const candidates = [
+    'openssl',
+    '/usr/bin/openssl',
+    '/bin/openssl',
+    '/usr/local/bin/openssl',
+    '/usr/sbin/openssl',
+    '/opt/openssl/bin/openssl',
+  ]
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i]
+    try {
+      const st = $os.stat(cand)
+      if (st) return cand
+    } catch (e) {
+      // ignora e testa próximo
+    }
+  }
+  return 'openssl'
+}
+
+function cmdBytesToString(raw) {
+  if (raw == null) return ''
+  if (typeof raw === 'string') return raw
+  const n = typeof raw.length === 'number' ? raw.length : 0
+  let s = ''
+  for (let i = 0; i < n; i += 4096) {
+    const chunk = []
+    const end = Math.min(i + 4096, n)
+    for (let j = i; j < end; j++) {
+      const v = Number(raw[j])
+      chunk.push(isNaN(v) ? 0 : v & 0xff)
+    }
+    s += String.fromCharCode.apply(null, chunk)
+  }
+  return s
+}
+
+// ---------- Resolução de caminhos do .pfx no storage ----------
+function resolveCertPfxBytes(certRec) {
+  const certFile = String(certRec.get('cert_file') || '')
+  if (!certFile) {
+    throw new Error('Registro do certificado não possui arquivo anexado (cert_file vazio).')
+  }
+
+  let colId = ''
+  try {
+    colId = String(certRec.collection().id || '')
+  } catch (e) {}
+  if (!colId) {
+    try {
+      colId = String($app.findCollectionByNameOrId('nfse_certificates').id || '')
+    } catch (e) {}
+  }
+
+  let baseFilesPath = ''
+  try {
+    baseFilesPath = String(certRec.baseFilesPath() || '')
+  } catch (e) {}
+
+  const candidates = []
+  if (colId) candidates.push('pb_data/storage/' + colId + '/' + certRec.id + '/' + certFile)
+  if (baseFilesPath) {
+    candidates.push('pb_data/' + baseFilesPath + '/' + certFile)
+    candidates.push(baseFilesPath + '/' + certFile)
+  }
+  candidates.push('storage/' + certFile)
+
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i]
+    try {
+      const bytes = $os.readFile(cand)
+      if (bytes && (typeof bytes.length !== 'number' || bytes.length > 0)) {
+        return { bytes: bytes, path: cand }
+      }
+    } catch (e) {
+      // tenta próximo
+    }
+  }
+
+  throw new Error(
+    'Não foi possível encontrar o arquivo .pfx no storage (testados: ' +
+      candidates.join(', ') +
+      ').',
+  )
+}
+
+// ---------- Extração de PEM (key + cert) a partir dos bytes do .pfx e da senha ----------
+function pfxBytesToPem(pfxBytes, passphrase) {
+  if (!pfxBytes || !pfxBytes.length) {
+    throw new Error('Bytes do certificado .pfx estão vazios.')
+  }
+  if (!passphrase) {
+    throw new Error('Senha do certificado não fornecida.')
+  }
+
+  // Encontra diretório de trabalho gravável
+  let workDir = ''
+  const candidates = []
+  try {
+    const tmp = String($os.tempDir() || '')
+    if (tmp) candidates.push(tmp)
+  } catch (e) {}
+  candidates.push('pb_data')
+  candidates.push('.')
+
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i]
+    const probe = cand + '/.nfe_probe_' + $security.randomString(6)
+    try {
+      $os.writeFile(probe, '1')
+      try {
+        $os.remove(probe)
+      } catch (eRm) {}
+      workDir = cand
+      break
+    } catch (eW) {}
+  }
+
+  if (!workDir) {
+    throw new Error('Servidor sem diretório gravável para manipulação temporária de certificados.')
+  }
+
+  const baseName = 'nfe_' + $security.randomString(8)
+  const p12Path = workDir + '/' + baseName + '.p12'
+  const passPath = workDir + '/' + baseName + '.pass'
+  const certPath = workDir + '/' + baseName + '.crt'
+  const keyPath = workDir + '/' + baseName + '.key'
+
+  const cleanup = () => {
+    try {
+      $os.remove(p12Path)
+    } catch (e) {}
+    try {
+      $os.remove(passPath)
+    } catch (e) {}
+    try {
+      $os.remove(certPath)
+    } catch (e) {}
+    try {
+      $os.remove(keyPath)
+    } catch (e) {}
+  }
+
+  try {
+    $os.writeFile(p12Path, pfxBytes)
+    $os.writeFile(passPath, passphrase)
+  } catch (errWrite) {
+    cleanup()
+    throw new Error('Falha ao escrever arquivos temporários do certificado: ' + errWrite)
+  }
+
+  const opensslBin = findOpensslBinary()
+
+  const runCmd = (args) => {
+    try {
+      const fullArgs = [opensslBin].concat(args)
+      let c = null
+      try {
+        c = $os.cmd.apply(null, fullArgs)
+      } catch (errApply) {
+        // Fallback se apply não funcionar em native goja
+        if (fullArgs.length === 9) {
+          c = $os.cmd(
+            fullArgs[0],
+            fullArgs[1],
+            fullArgs[2],
+            fullArgs[3],
+            fullArgs[4],
+            fullArgs[5],
+            fullArgs[6],
+            fullArgs[7],
+            fullArgs[8],
+          )
+        } else if (fullArgs.length === 10) {
+          c = $os.cmd(
+            fullArgs[0],
+            fullArgs[1],
+            fullArgs[2],
+            fullArgs[3],
+            fullArgs[4],
+            fullArgs[5],
+            fullArgs[6],
+            fullArgs[7],
+            fullArgs[8],
+            fullArgs[9],
+          )
+        } else {
+          throw errApply
+        }
+      }
+      const raw = c.combinedOutput()
+      const out = cmdBytesToString(raw)
+      const ok = !/error|invalid|fail|unable|cannot/i.test(out)
+      return { ok: ok, out: out }
+    } catch (errExec) {
+      return { ok: false, out: String(errExec) }
+    }
+  }
+
+  // Args tentativa 1 (sem legacy)
+  const certArgs1 = [
+    'pkcs12',
+    '-in',
+    p12Path,
+    '-out',
+    certPath,
+    '-clcerts',
+    '-nokeys',
+    '-passin',
+    'file:' + passPath,
+  ]
+  const keyArgs1 = [
+    'pkcs12',
+    '-in',
+    p12Path,
+    '-out',
+    keyPath,
+    '-nocerts',
+    '-nodes',
+    '-passin',
+    'file:' + passPath,
+  ]
+
+  // Args tentativa 2 (com -legacy para PFX ICP-Brasil antigos)
+  const certArgs2 = certArgs1.slice()
+  certArgs2.splice(1, 0, '-legacy')
+  const keyArgs2 = keyArgs1.slice()
+  keyArgs2.splice(1, 0, '-legacy')
+
+  let certRun = runCmd(certArgs1)
+  if (!certRun.ok) {
+    const certRunLegacy = runCmd(certArgs2)
+    if (certRunLegacy.ok) certRun = certRunLegacy
+  }
+
+  let keyRun = runCmd(keyArgs1)
+  if (!keyRun.ok) {
+    const keyRunLegacy = runCmd(keyArgs2)
+    if (keyRunLegacy.ok) keyRun = keyRunLegacy
+  }
+
+  if (!certRun.ok || !keyRun.ok) {
+    const errText = (!certRun.ok ? certRun.out : keyRun.out) || 'falha desconhecida no openssl'
+    cleanup()
+    if (
+      /mac verify error|invalid password|decrypt error|bad decrypt|wrong password/i.test(errText)
+    ) {
+      throw new Error('Senha incorreta para o certificado digital .pfx.')
+    }
+    throw new Error('openssl pkcs12: ' + errText)
+  }
+
+  let certPem = ''
+  let keyPem = ''
+  try {
+    const cBytes = $os.readFile(certPath)
+    certPem = cmdBytesToString(cBytes)
+    const kBytes = $os.readFile(keyPath)
+    keyPem = cmdBytesToString(kBytes)
+  } catch (errRead) {
+    cleanup()
+    throw new Error('Falha ao ler os PEMs gerados: ' + errRead)
+  }
+
+  cleanup()
+
+  if (!keyPem || keyPem.indexOf('PRIVATE KEY') < 0) {
+    throw new Error('Chave privada não encontrada no arquivo .pfx.')
+  }
+  if (!certPem || certPem.indexOf('BEGIN CERTIFICATE') < 0) {
+    throw new Error('Certificado X.509 não encontrado no arquivo .pfx.')
+  }
+
+  return { key: keyPem, cert: certPem }
 }
 
 // ---------- números/datas helpers ----------
@@ -107,7 +338,7 @@ function brlToXml(n) {
   return (Number(n) || 0).toFixed(2)
 }
 
-// Webservice de autorização — SEFAZ Ceará (SVRS para CE não: CE tem webservice próprio)
+// Webservice de autorização — SEFAZ Ceará (CE tem webservice próprio)
 function sefazUrl(ambiente) {
   const hom = 'https://nfeh.sefaz.ce.gov.br/nfe2/services/NfeAutorizacao4?WSDL'
   const prod = 'https://nfe.sefaz.ce.gov.br/nfe2/services/NfeAutorizacao4?WSDL'
@@ -118,7 +349,7 @@ function sefazUrl(ambiente) {
       ? 'https://nfeh.sefaz.ce.gov.br/nfe2/services/NfeRetAutorizacao4?WSDL'
       : 'https://nfe.sefaz.ce.gov.br/nfe2/services/NfeRetAutorizacao4?WSDL',
     action: '"http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4/nfeAutorizacaoLote"',
-    isHom,
+    isHom: isHom,
   }
 }
 
@@ -386,7 +617,6 @@ function ufToCode(uf) {
 
 // ---------- assinatura XMLDSig enveloped (RSA-SHA1, C14N excl. comments) ----------
 function signXml(xml, privateKeyPem, certPem) {
-  // Encontra <infNFe ...>...</infNFe> — elemento assinado (o ID fica nele).
   const startTag = xml.match(/<infNFe[^>]*>/)
   const endTag = '</infNFe>'
   if (!startTag) throw new Error('Elemento <infNFe> não encontrado para assinar.')
@@ -427,7 +657,6 @@ function signXml(xml, privateKeyPem, certPem) {
     '</X509Certificate></X509Data></KeyInfo>' +
     '</Signature>'
 
-  // Insere a assinatura logo após </infNFe>
   return xml.substring(0, end + endTag.length) + signature + xml.substring(end + endTag.length)
 }
 
@@ -437,9 +666,6 @@ function refIdOf(infNFe) {
 }
 
 // ---- pure-JS crypto: SHA-1 + RSA PKCS#1 v1.5 + base64 ----
-// (a VM Goja não tem crypto nativo; $security só dá md5/hash de strings —
-//  a NFS-e já faz RSA-SHA1 puro JS, aqui é o mesmo padrão)
-
 function sha1Raw(bytes) {
   return new SHA1().update(bytes).digest()
 }
@@ -457,7 +683,6 @@ function b64ToBytes(b64str) {
   return out
 }
 
-// SHA-1 (FIPS 180-1) sobre array de bytes (código ASCII do string)
 function SHA1() {
   this.h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
   this.bytes = []
@@ -471,7 +696,6 @@ SHA1.prototype.digest = function () {
   const bitLen = msg.length * 8
   msg.push(0x80)
   while (msg.length % 64 !== 56) msg.push(0)
-  // length em big-endian (64 bits — só os 32 baixos importam aqui)
   msg.push(0, 0, 0, 0)
   msg.push((bitLen >>> 24) & 0xff, (bitLen >>> 16) & 0xff, (bitLen >>> 8) & 0xff, bitLen & 0xff)
 
@@ -525,7 +749,6 @@ SHA1.prototype.digest = function () {
   return out
 }
 
-// RSA PKCS#1 v1.5 assinatura SHA-1 sobre string (o SignedInfo c14n é ASCII)
 function rsaSignSha1(privateKeyPem, dataStr) {
   const key = parseRsaPrivateKey(privateKeyPem)
   const kLen = key.nHex.length / 2
@@ -547,8 +770,6 @@ function rsaSignSha1(privateKeyPem, dataStr) {
   return b64(sig)
 }
 
-// ---- bignum (hex string) suficiente para RSA-2048 via montgomery-like ----
-// Usa aritmética com arrays de dígitos base 1e7 (padrão já usado na NFS-e).
 function modPowHex(baseHex, expHex, modHex) {
   const b = BigInt()
   return b.modPow(baseHex, expHex, modHex)
@@ -577,7 +798,6 @@ function parseRsaPrivateKey(pem) {
     .replace(/\s+/g, '')
   const der = b64ToBytes(body)
   const seq = asn1Read(der, 0)
-  // PKCS#8: seq = [version, [alg], BITSTRING pkcs1]
   let inner = der
   let offset = seq.valueStart
   const fields = []
@@ -590,10 +810,9 @@ function parseRsaPrivateKey(pem) {
   let pkcs1 = der
   let pkOffset = fields[2].valueStart
   if (fields[0].tag === 0x02 && fields[1].tag === 0x30) {
-    // PKCS#8 — pkcs1 vem dentro do BIT STRING (fields[2])
     if (fields[2].tag === 0x03) {
       pkcs1 = der
-      pkOffset = fields[2].valueStart + 1 // skip unused-bits byte
+      pkOffset = fields[2].valueStart + 1
     }
   }
   const f = []
@@ -603,7 +822,6 @@ function parseRsaPrivateKey(pem) {
     f.push(el)
     c = el.nextStart
   }
-  // f: version, n, e, d, p, q, dp, dq, qinv
   return { nHex: hexOf(pkcs1, f[1]), dHex: hexOf(pkcs1, f[3]) }
 }
 
@@ -612,7 +830,6 @@ function hexOf(der, el) {
   for (let i = el.valueStart; i < el.nextStart; i++) {
     s += ('0' + der[i].toString(16)).slice(-2)
   }
-  // remove byte zero à esquerda (sinal)
   while (s.length > 2 && s.slice(0, 2) === '00') s = s.slice(2)
   return s
 }
@@ -630,11 +847,7 @@ function asn1Read(der, offset) {
   return { tag: tag, len: len, valueStart: valueStart, nextStart: valueStart + len }
 }
 
-// ---------- bignum modPow com BigInt interno do Goja ----------
-// Goja (JSVM do PocketBase) expõe BigInt: usamos BigInt para modPow, evitando
-// reimplementar aritmética bignum (mesma escolha da NFS-e).
 function BigInt() {
-  // wrapper simples para não conflitar com o global
   return {
     modPow: function (baseHex, expHex, modHex) {
       const B = globalBigInt(baseHex)
@@ -689,7 +902,6 @@ function extractNfe(signedXml) {
   return signedXml.substring(start, end + 6)
 }
 
-// SOAP com mTLS (cert + key PEM) — mesmo padrão $httpClient da NFS-e
 function soapSend(url, soapBody, pem, soapAction) {
   const resp = $httpClient.send({
     url: url,
@@ -709,7 +921,6 @@ function soapSend(url, soapBody, pem, soapAction) {
   return String(resp.body)
 }
 
-// ---------- parser do retorno (retConsReciNFe / retEnviNFe) ----------
 function parseAutorizacaoRet(soapResp) {
   const out = { cStat: '', xMotivo: '', nProt: '', nRec: '', dhRecbto: '' }
   if (!soapResp) return out
@@ -722,7 +933,6 @@ function parseAutorizacaoRet(soapResp) {
   out.nProt = tag('nProt')
   out.nRec = tag('nRec')
   out.dhRecbto = tag('dhRecbto')
-  // xMotivo pode vir em protNFe (cStat 100) ou retEnviNFe (104 lote processado)
   if (!out.xMotivo) {
     const prot = soapResp.match(/<protNFe[\s\S]*?<\/protNFe>/)
     if (prot) {
@@ -732,4 +942,17 @@ function parseAutorizacaoRet(soapResp) {
     }
   }
   return out
+}
+
+module.exports = {
+  deriveNfeSecretKey: deriveNfeSecretKey,
+  decryptStoredPassword: decryptStoredPassword,
+  resolveCertPfxBytes: resolveCertPfxBytes,
+  pfxBytesToPem: pfxBytesToPem,
+  buildNfeXml: buildNfeXml,
+  signXml: signXml,
+  buildSoapEnvelope: buildSoapEnvelope,
+  soapSend: soapSend,
+  sefazUrl: sefazUrl,
+  parseAutorizacaoRet: parseAutorizacaoRet,
 }
