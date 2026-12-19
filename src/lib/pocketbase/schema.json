@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-19T00:48:47.861Z",
+  "generatedAt": "2026-12-19T01:42:15.229Z",
   "collections": [
     {
       "name": "users",
@@ -1972,6 +1972,19 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "kind",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": ["nfse", "nfe"]
+        },
+        {
+          "name": "file_data",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
