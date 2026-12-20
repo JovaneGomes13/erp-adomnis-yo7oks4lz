@@ -1,0 +1,218 @@
+import { useState } from 'react'
+import { CheckCircle2, FileText, KeyRound, Loader2, Send, XCircle } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { useToast } from '@/hooks/use-toast'
+import { brl } from '@/lib/format'
+import { transmitirNfe, type NfeEmitResult } from '@/services/nfe-emitter'
+
+type NfeEmitDialogProps = {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** Venda vinculada (sale_id) — origem: listagem de vendas ou orçamento convertido. */
+  saleId: string
+  /** Rótulo exibido no título, ex.: "Venda #12" ou "Venda do orçamento nº 5". */
+  title?: string
+  customerName?: string
+  total?: number
+  /** Chamado quando a nota sai AUTORIZADA — a tela recarrega listas dependentes. */
+  onAuthorized?: () => void
+}
+
+/**
+ * Diálogo de emissão de NFe de produto (modelo 55): pede a senha do certificado
+ * A1 (descartável), chama a rota existente /backend/v1/nfe/transmit e mostra o
+ * resultado (AUTORIZADA com protocolo/chave ou REJEITADA com motivo da SEFAZ).
+ * Reaproveitado pela listagem de Vendas de produtos e pelos Orçamentos de
+ * produtos (aprovado/convertido).
+ */
+export default function NfeEmitDialog({
+  open,
+  onOpenChange,
+  saleId,
+  title,
+  customerName,
+  total,
+  onAuthorized,
+}: NfeEmitDialogProps) {
+  const { toast } = useToast()
+  const [certPassword, setCertPassword] = useState('')
+  const [emitting, setEmitting] = useState(false)
+  const [result, setResult] = useState<NfeEmitResult | null>(null)
+
+  const reset = () => {
+    setCertPassword('')
+    setResult(null)
+  }
+
+  const close = () => {
+    if (emitting) return
+    onOpenChange(false)
+    reset()
+  }
+
+  const transmitir = async () => {
+    if (!saleId || emitting) return
+    setEmitting(true)
+    try {
+      const res = await transmitirNfe(saleId, certPassword || undefined)
+      setResult(res)
+      if (res.status === 'autorizada' || res.already) {
+        toast({
+          title: 'NFe autorizada pela SEFAZ!',
+          description: `Chave: ${(res.chave || '').slice(0, 10)}… Protocolo: ${res.protocolo || '—'}`,
+          className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+        })
+        onAuthorized?.()
+      }
+    } catch (err) {
+      toast({
+        title: 'Erro de comunicação / transmissão',
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'destructive',
+      })
+    } finally {
+      setEmitting(false)
+    }
+  }
+
+  const autorizada = !!result && (result.status === 'autorizada' || !!result.already)
+  const motivo =
+    result?.motivo ||
+    result?.error ||
+    result?.message ||
+    'Rejeição retornada pelo WebService da SEFAZ.'
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(v) => {
+        if (!v) close()
+      }}
+    >
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <FileText className="h-5 w-5 text-[#024756]" /> Emitir NFe — {title || 'Venda'}
+          </DialogTitle>
+          <DialogDescription>
+            Transmissão para a SEFAZ Ceará (homologação). A senha do certificado A1 é descartável e
+            exigida para esta emissão.
+          </DialogDescription>
+        </DialogHeader>
+
+        {!result ? (
+          <div className="space-y-4 py-2">
+            <div className="rounded-md bg-muted/40 p-3 text-xs text-muted-foreground space-y-1">
+              <div>
+                <strong>Cliente:</strong> {customerName || 'Não identificado'}
+              </div>
+              <div>
+                <strong>Valor total:</strong> {brl(Number(total) || 0)}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label
+                htmlFor="emit-cert-pass"
+                className="flex items-center gap-1.5 text-sm font-medium"
+              >
+                <KeyRound className="h-4 w-4 text-muted-foreground" /> Senha do Certificado Digital
+                A1
+              </Label>
+              <Input
+                id="emit-cert-pass"
+                type="password"
+                autoComplete="current-password"
+                autoFocus
+                placeholder="Digite a senha do .pfx (ou em branco se já salva)"
+                value={certPassword}
+                onChange={(e) => setCertPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    void transmitir()
+                  }
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                A senha é usada apenas nesta transmissão e não fica armazenada em texto puro.
+              </p>
+            </div>
+
+            <DialogFooter className="pt-2">
+              <Button variant="outline" onClick={close} disabled={emitting}>
+                Cancelar
+              </Button>
+              <Button
+                onClick={() => void transmitir()}
+                disabled={emitting || !saleId}
+                className="bg-[#024756] hover:bg-[#024756]/90 text-white"
+              >
+                {emitting ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Transmitindo à SEFAZ...
+                  </>
+                ) : (
+                  <>
+                    <Send className="mr-2 h-4 w-4" /> Transmitir NFe
+                  </>
+                )}
+              </Button>
+            </DialogFooter>
+          </div>
+        ) : (
+          <div className="space-y-4 py-2">
+            {autorizada ? (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-4 space-y-2">
+                <div className="flex items-center gap-2 font-semibold text-emerald-800">
+                  <CheckCircle2 className="h-5 w-5 text-emerald-600" /> NFe AUTORIZADA PELA SEFAZ
+                </div>
+                <div className="space-y-1 font-mono text-xs text-emerald-950">
+                  <div>
+                    <strong>Número:</strong> {result.numero || '—'}
+                  </div>
+                  {result.protocolo && (
+                    <div>
+                      <strong>Protocolo:</strong> {result.protocolo}
+                    </div>
+                  )}
+                  {result.chave && (
+                    <div className="break-all">
+                      <strong>Chave:</strong> {result.chave}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-rose-200 bg-rose-50/50 p-4 space-y-2">
+                <div className="flex items-center gap-2 font-semibold text-rose-800">
+                  <XCircle className="h-5 w-5 text-rose-600" /> NFe REJEITADA / NÃO AUTORIZADA
+                </div>
+                <div className="text-xs text-rose-900">
+                  <strong>Motivo da SEFAZ:</strong>
+                  <p className="mt-1 break-words rounded bg-rose-100/60 p-2 font-mono">{motivo}</p>
+                </div>
+              </div>
+            )}
+
+            <DialogFooter className="pt-2">
+              <Button onClick={close} className="w-full sm:w-auto">
+                Fechar
+              </Button>
+            </DialogFooter>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
