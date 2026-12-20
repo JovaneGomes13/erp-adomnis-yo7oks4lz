@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Ban, Plus, Trash2 } from 'lucide-react'
+import {
+  Ban,
+  CheckCircle2,
+  FileText,
+  KeyRound,
+  Loader2,
+  Plus,
+  Send,
+  Trash2,
+  XCircle,
+} from 'lucide-react'
 import { brl, fmtDate, todayISO } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -37,6 +47,7 @@ import { ProductSalePaymentFields } from '@/components/vendas-produtos/ProductSa
 import { createProductSale, cancelProductSale } from '@/services/product-sales'
 import { getSales, getSaleItems, type SaleRecord } from '@/services/sales'
 import type { QuoteItemInput, QuoteSalePayment } from '@/services/quote-conversion'
+import { emitirNfeDaVenda, type NfeEmitResult } from '@/services/nfe-emitter'
 
 const EMPTY_ITEM: QuoteItemInput = {
   product_id: '',
@@ -77,6 +88,12 @@ export default function ProdutoVendas() {
   const [saving, setSaving] = useState(false)
   const [cancelId, setCancelId] = useState<string | null>(null)
   const [cancelando, setCancelando] = useState(false)
+
+  // Emissão de NFe
+  const [emitSale, setEmitSale] = useState<SaleRecord | null>(null)
+  const [certPassword, setCertPassword] = useState('')
+  const [emitting, setEmitting] = useState(false)
+  const [emitResult, setEmitResult] = useState<NfeEmitResult | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -303,14 +320,29 @@ export default function ProdutoVendas() {
                         {brl(Number(s.total) || 0)}
                       </TableCell>
                       <TableCell className="text-right">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-label={`Cancelar venda ${s.number ?? ''}`}
-                          onClick={() => setCancelId(s.id)}
-                        >
-                          <Ban className="mr-1 size-4" /> Cancelar
-                        </Button>
+                        <div className="flex items-center justify-end gap-1">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="text-[#024756] border-[#024756]/30 hover:bg-[#024756]/10"
+                            aria-label={`Emitir NFe da venda ${s.number ?? ''}`}
+                            onClick={() => {
+                              setEmitSale(s)
+                              setCertPassword('')
+                              setEmitResult(null)
+                            }}
+                          >
+                            <Send className="mr-1 size-3.5" /> Emitir NFe
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Cancelar venda ${s.number ?? ''}`}
+                            onClick={() => setCancelId(s.id)}
+                          >
+                            <Ban className="mr-1 size-4" /> Cancelar
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   ))
@@ -468,6 +500,195 @@ export default function ProdutoVendas() {
               {saving ? 'Salvando...' : 'Registrar venda'}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Diálogo de Senha e Emissão de NFe */}
+      <Dialog
+        open={!!emitSale}
+        onOpenChange={(v) => {
+          if (!v && !emitting) {
+            setEmitSale(null)
+            setEmitResult(null)
+            setCertPassword('')
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FileText className="h-5 w-5 text-[#024756]" /> Emitir NFe — Venda #
+              {emitSale?.number || emitSale?.id}
+            </DialogTitle>
+            <DialogDescription>
+              Transmissão para a SEFAZ Ceará (Homologação). A senha do certificado A1 é descartável
+              e exigida para esta emissão.
+            </DialogDescription>
+          </DialogHeader>
+
+          {!emitResult ? (
+            <div className="space-y-4 py-2">
+              <div className="rounded-md bg-muted/40 p-3 text-xs text-muted-foreground space-y-1">
+                <div>
+                  <strong>Cliente:</strong>{' '}
+                  {emitSale?.expand?.customer_id?.name || 'Não identificado'}
+                </div>
+                <div>
+                  <strong>Valor total:</strong> {brl(Number(emitSale?.total) || 0)}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label
+                  htmlFor="emit-cert-pass"
+                  className="text-sm font-medium flex items-center gap-1.5"
+                >
+                  <KeyRound className="h-4 w-4 text-muted-foreground" /> Senha do Certificado
+                  Digital A1
+                </Label>
+                <Input
+                  id="emit-cert-pass"
+                  type="password"
+                  autoFocus
+                  placeholder="Digite a senha do .pfx (ou em branco se já salva)"
+                  value={certPassword}
+                  onChange={(e) => setCertPassword(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      void (async () => {
+                        if (!emitSale) return
+                        setEmitting(true)
+                        try {
+                          const res = await emitirNfeDaVenda(emitSale.id, certPassword || undefined)
+                          setEmitResult(res)
+                        } catch (err) {
+                          toast({
+                            title: 'Falha na transmissão',
+                            description: err instanceof Error ? err.message : String(err),
+                            variant: 'destructive',
+                          })
+                        } finally {
+                          setEmitting(false)
+                        }
+                      })()
+                    }
+                  }}
+                />
+                <p className="text-xs text-muted-foreground">
+                  A senha é usada apenas nesta transmissão e não fica armazenada em texto puro.
+                </p>
+              </div>
+
+              <DialogFooter className="pt-2">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setEmitSale(null)
+                    setCertPassword('')
+                  }}
+                  disabled={emitting}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  className="bg-[#024756] hover:bg-[#024756]/90 text-white"
+                  disabled={emitting}
+                  onClick={async () => {
+                    if (!emitSale) return
+                    setEmitting(true)
+                    try {
+                      const res = await emitirNfeDaVenda(emitSale.id, certPassword || undefined)
+                      setEmitResult(res)
+                      if (res.status === 'autorizada') {
+                        toast({
+                          title: 'NFe Autorizada com sucesso!',
+                          description: `Chave: ${res.access_key?.slice(0, 10)}… Protocolo: ${res.protocol || '—'}`,
+                          className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+                        })
+                      } else {
+                        toast({
+                          title: 'NFe Rejeitada pela SEFAZ',
+                          description:
+                            res.rejection_reason || 'Verifique os dados fiscais e tente novamente.',
+                          variant: 'destructive',
+                        })
+                      }
+                    } catch (err) {
+                      toast({
+                        title: 'Erro de comunicação / transmissão',
+                        description: err instanceof Error ? err.message : String(err),
+                        variant: 'destructive',
+                      })
+                    } finally {
+                      setEmitting(false)
+                    }
+                  }}
+                >
+                  {emitting ? (
+                    <>
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Transmitindo à SEFAZ...
+                    </>
+                  ) : (
+                    <>
+                      <Send className="mr-2 h-4 w-4" /> Transmitir NFe
+                    </>
+                  )}
+                </Button>
+              </DialogFooter>
+            </div>
+          ) : (
+            <div className="space-y-4 py-2">
+              {emitResult.status === 'autorizada' ? (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-4 space-y-2">
+                  <div className="flex items-center gap-2 text-emerald-800 font-semibold">
+                    <CheckCircle2 className="h-5 w-5 text-emerald-600" /> NFe AUTORIZADA PELA SEFAZ
+                  </div>
+                  <div className="text-xs space-y-1 text-emerald-950 font-mono">
+                    <div>
+                      <strong>Número:</strong> {emitResult.number || '—'}
+                    </div>
+                    {emitResult.protocol && (
+                      <div>
+                        <strong>Protocolo:</strong> {emitResult.protocol}
+                      </div>
+                    )}
+                    {emitResult.access_key && (
+                      <div className="break-all">
+                        <strong>Chave:</strong> {emitResult.access_key}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-rose-200 bg-rose-50/50 p-4 space-y-2">
+                  <div className="flex items-center gap-2 text-rose-800 font-semibold">
+                    <XCircle className="h-5 w-5 text-rose-600" /> NFe REJEITADA / NÃO AUTORIZADA
+                  </div>
+                  <div className="text-xs text-rose-900">
+                    <strong>Motivo da SEFAZ:</strong>
+                    <p className="mt-1 p-2 bg-rose-100/60 rounded font-mono break-words">
+                      {emitResult.rejection_reason ||
+                        'Rejeição retornada pelo WebService da SEFAZ.'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <DialogFooter className="pt-2">
+                <Button
+                  onClick={() => {
+                    setEmitSale(null)
+                    setEmitResult(null)
+                    setCertPassword('')
+                  }}
+                  className="w-full sm:w-auto"
+                >
+                  Fechar
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 

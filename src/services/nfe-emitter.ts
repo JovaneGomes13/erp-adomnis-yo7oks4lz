@@ -116,36 +116,57 @@ export const saveNfeEmitter = (data: NfeEmitterSave) =>
   )
 
 /** Envia o .pfx (multipart) mantendo a senha já salva no backend. */
-export const uploadNfeCertificate = async (file: File): Promise<void> => {
-  const token = pb.authStore.token
-  if (!token) throw new Error('Sessão expirada — faça login novamente.')
+export const uploadNfeCertificate = async (file: File, password?: string): Promise<void> => {
+  const user_id = pb.authStore.record?.id
+  if (!user_id) throw new Error('Sessão expirada — faça login novamente.')
+
   const form = new FormData()
   form.append('cert_file', file)
-  form.append('kind', 'nfe')
   form.append('cert_filename', file.name)
-  form.append('user_id', pb.authStore.record?.id || '')
-  const base = (import.meta.env.VITE_POCKETBASE_URL || '').replace(/\/$/, '')
-  const res = await fetch(`${base}/backend/v1/nfe/certificate`, {
-    method: 'POST',
-    headers: { Authorization: token },
-    body: form,
-  })
-  let data: any = null
-  try {
-    data = await res.json()
-  } catch {
-    /* ignore */
+  form.append('kind', 'nfe')
+  form.append('user_id', user_id)
+  if (password) {
+    form.append('password_plain', password)
   }
-  if (!res.ok || (data && data.ok === false)) {
-    throw new Error(data?.error || `Erro ${res.status} ao enviar o certificado`)
+
+  let companyId: string | undefined = undefined
+  const rawComp = pb.authStore.record?.company
+  if (typeof rawComp === 'string' && rawComp) companyId = rawComp
+  if (companyId) form.append('company', companyId)
+
+  // Verifica se já existe registro com kind='nfe'
+  const filter = companyId
+    ? `company = "${companyId}" && kind = "nfe"`
+    : `user_id = "${user_id}" && kind = "nfe"`
+
+  const rows = await pb.collection('nfse_certificates').getList(1, 1, { filter })
+  if (rows.items.length > 0) {
+    await pb.collection('nfse_certificates').update(rows.items[0].id, form)
+  } else {
+    await pb.collection('nfse_certificates').create(form)
   }
 }
 
-export const setNfeCertificatePassword = (password: string) =>
-  backendJson<{ ok: boolean }>(backendUrl('/backend/v1/nfe/certificate/password'), {
-    method: 'POST',
-    body: JSON.stringify({ password }),
-  })
+export const setNfeCertificatePassword = async (password: string): Promise<void> => {
+  const user_id = pb.authStore.record?.id
+  if (!user_id) throw new Error('Sessão expirada — faça login novamente.')
+
+  let companyId: string | undefined = undefined
+  const rawComp = pb.authStore.record?.company
+  if (typeof rawComp === 'string' && rawComp) companyId = rawComp
+
+  const filter = companyId
+    ? `company = "${companyId}" && kind = "nfe"`
+    : `user_id = "${user_id}" && kind = "nfe"`
+
+  const rows = await pb.collection('nfse_certificates').getList(1, 1, { filter })
+  if (rows.items.length === 0) {
+    throw new Error('Certificado A1 (.pfx) não encontrado. Faça o upload do arquivo primeiro.')
+  }
+  const form = new FormData()
+  form.append('password_plain', password)
+  await pb.collection('nfse_certificates').update(rows.items[0].id, form)
+}
 
 // ---------------------------------------------------------------------------
 // Emissão da NFe de uma venda (rota /backend/v1/nfe/transmit, hook existente)

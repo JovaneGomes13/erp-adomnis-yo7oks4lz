@@ -1,21 +1,28 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { FileText, Upload } from 'lucide-react'
-import pb from '@/lib/pocketbase/client'
-import { brl, fmtDate } from '@/lib/format'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Link } from 'react-router-dom'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+  AlertCircle,
+  Building2,
+  CheckCircle2,
+  Clock,
+  Code2,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Filter,
+  Package,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  Trash2,
+  Upload,
+  XCircle,
+} from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Skeleton } from '@/components/ui/skeleton'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Table,
   TableBody,
@@ -24,229 +31,126 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useToast } from '@/hooks/use-toast'
 import { useRealtime } from '@/hooks/use-realtime'
+import { brl, fmtDate } from '@/lib/format'
 import {
   getNfeProductNotes,
-  createNfeProductNote,
   deleteNfeProductNote,
   type NfeProductNote,
+  createNfeProductNote,
 } from '@/services/nfe-product'
+import NfeEmissorConfig from '@/components/notas/NfeEmissorConfig'
 
-/**
- * NOTAS FISCAIS DE PRODUTOS (NFe modelo 55) — FASE 1: registro/importação da
- * nota AUTORIZADA. A assinatura e a transmissão SEFAZ acontecem FORA da
- * plataforma (openssl nunca existirá na VM Skip — suporte Skip): esta tela NÃO
- * transmite. A nota fica vinculada à venda de produto (sale_id) quando houver.
- */
-
-type ImportPreview = {
-  number: string
-  series: string
-  accessKey: string
-  issuedAt: string
-  totalProducts: number
-  total: number
-  items: { description: string; quantity: number; unit_price: number; total_price: number }[]
-  destName: string
-  destDocument: string
-  natureza: string
-  cfop: string
-  xml: string
+type StatusInfo = {
+  label: string
+  className: string
+  icon: typeof CheckCircle2
 }
 
-const num = (v: string | null | undefined) => Number(v) || 0
-
-function firstText(el: Element | null | undefined, tag: string): string {
-  return el?.getElementsByTagName(tag)[0]?.textContent?.trim() || ''
-}
-
-/** Lê o XML da NFe autorizada (leiaute 4.00) para conferência antes de gravar. */
-function parseNfeImport(xml: string): ImportPreview | null {
-  const doc = new DOMParser().parseFromString(xml, 'text/xml')
-  if (doc.getElementsByTagName('parsererror').length > 0) return null
-  const inf = doc.getElementsByTagName('infNFe')[0]
-  if (!inf) return null
-
-  const ide = inf.getElementsByTagName('ide')[0]
-  const emit = inf.getElementsByTagName('emit')[0]
-  const dest = inf.getElementsByTagName('dest')[0]
-  const tot = inf.getElementsByTagName('ICMSTot')[0]
-
-  // Chave: atributo Id="NFe..." tem prioridade; fallback: tag protNFe/infProt.
-  let accessKey = (inf.getAttribute('Id') || '').replace(/^NFe/, '')
-  if (!accessKey) {
-    accessKey = firstText(inf, 'chNFe')
-  }
-
-  const dEmi = firstText(ide, 'dhEmi') || firstText(ide, 'dEmi')
-
-  const items: ImportPreview['items'] = []
-  const dets = inf.getElementsByTagName('det')
-  for (let i = 0; i < dets.length; i++) {
-    const prod = dets[i].getElementsByTagName('prod')[0]
-    if (!prod) continue
-    const qCom = num(firstText(prod, 'qCom'))
-    const vUnCom = num(firstText(prod, 'vUnCom'))
-    const vProd = num(firstText(prod, 'vProd'))
-    items.push({
-      description: firstText(prod, 'xProd') || firstText(prod, 'cProd') || `Item ${i + 1}`,
-      quantity: qCom,
-      unit_price: vUnCom,
-      total_price: vProd || qCom * vUnCom,
-    })
-  }
-
-  const totalProducts = num(firstText(tot, 'vProd'))
-  const discount = num(firstText(tot, 'vDesc'))
-  const shipping = num(firstText(tot, 'vFrete'))
-
-  const cfops: string[] = []
-  for (let i = 0; i < dets.length; i++) {
-    const cfop = firstText(dets[i], 'CFOP')
-    if (cfop && !cfops.includes(cfop)) cfops.push(cfop)
-  }
-
-  return {
-    number: firstText(ide, 'nNF'),
-    series: firstText(ide, 'serie') || '1',
-    accessKey,
-    issuedAt: dEmi ? new Date(dEmi).toISOString() : new Date().toISOString(),
-    totalProducts,
-    total,
-    items,
-    destName: firstText(dest, 'xNome'),
-    destDocument: firstText(dest, 'CNPJ') || firstText(dest, 'CPF'),
-    natureza: firstText(ide, 'natOp') || 'VENDA DE MERCADORIA',
-    cfop: cfops.join(', '),
-    // vProd do XML inclui desconto/frete — a nota guarda o total líquido.
-    total: total || totalProducts - discount + shipping,
-    xml,
-  }
+const STATUS_MAP: Record<string, StatusInfo> = {
+  autorizada: {
+    label: 'Autorizada',
+    className: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    icon: CheckCircle2,
+  },
+  rejeitada: {
+    label: 'Rejeitada',
+    className: 'bg-rose-50 text-rose-800 border-rose-200',
+    icon: XCircle,
+  },
+  processando: {
+    label: 'Processando',
+    className: 'bg-amber-50 text-amber-800 border-amber-200',
+    icon: Clock,
+  },
+  em_digitacao: {
+    label: 'Em digitação',
+    className: 'bg-slate-50 text-slate-800 border-slate-200',
+    icon: FileText,
+  },
+  cancelada: {
+    label: 'Cancelada',
+    className: 'bg-zinc-100 text-zinc-800 border-zinc-200',
+    icon: XCircle,
+  },
+  erro: {
+    label: 'Erro',
+    className: 'bg-red-50 text-red-800 border-red-200',
+    icon: AlertCircle,
+  },
 }
 
 export default function ProdutoNfe() {
   const { toast } = useToast()
+  const [activeTab, setActiveTab] = useState<'list' | 'emitter'>('list')
   const [notes, setNotes] = useState<NfeProductNote[]>([])
   const [loading, setLoading] = useState(true)
-  const [erro, setErro] = useState('')
   const [busca, setBusca] = useState('')
-  const [preview, setPreview] = useState<ImportPreview | null>(null)
-  const [importing, setImporting] = useState(false)
+  const [statusFilter, setStatusFilter] = useState<string>('todos')
+
+  // Modais de detalhes e exclusão
+  const [selectedNote, setSelectedNote] = useState<NfeProductNote | null>(null)
+  const [viewXmlNote, setViewXmlNote] = useState<NfeProductNote | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<NfeProductNote | null>(null)
   const [deleting, setDeleting] = useState(false)
 
-  const load = useCallback(async () => {
+  const loadNotes = useCallback(async () => {
     try {
+      setLoading(true)
       const list = await getNfeProductNotes()
       setNotes(list)
-      setErro('')
     } catch (err) {
-      setErro(err instanceof Error ? err.message : 'Falha ao carregar notas.')
+      console.error('Falha ao carregar notas:', err)
+      toast({
+        title: 'Erro ao carregar notas',
+        description: err instanceof Error ? err.message : String(err),
+        variant: 'destructive',
+      })
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [toast])
 
   useEffect(() => {
-    void load()
-  }, [load])
-  useRealtime('nfe_notes', load)
+    void loadNotes()
+  }, [loadNotes])
 
-  const filtradas = useMemo(() => {
-    const q = busca.trim().toLowerCase()
-    if (!q) return notes
-    return notes.filter(
-      (n) =>
-        (n.number || '').toLowerCase().includes(q) ||
-        (n.access_key || '').includes(q) ||
-        String(n.expand?.sale_id?.number ?? '').includes(q) ||
-        (n.dest_data?.name || '').toLowerCase().includes(q),
-    )
-  }, [notes, busca])
+  useRealtime('nfe_notes', loadNotes)
 
-  const onFile = async (file: File) => {
-    try {
-      const text = await file.text()
-      if (!/<infNFe/i.test(text)) {
-        toast({
-          title: 'Arquivo inválido',
-          description: 'Escolha um XML de NFe (modelo 55) autorizado.',
-          variant: 'destructive',
-        })
-        return
-      }
-      const parsed = parseNfeImport(text)
-      if (!parsed || !parsed.number) {
-        toast({
-          title: 'XML não reconhecido',
-          description: 'Não foi possível ler a NFe deste XML.',
-          variant: 'destructive',
-        })
-        return
-      }
-      setPreview(parsed)
-    } catch (err) {
-      toast({
-        title: 'Falha ao ler o arquivo',
-        description: err instanceof Error ? err.message : String(err),
-        variant: 'destructive',
-      })
-    }
-  }
+  const filteredNotes = useMemo(() => {
+    return notes.filter((n) => {
+      if (statusFilter !== 'todos' && n.status !== statusFilter) return false
+      if (!busca.trim()) return true
+      const q = busca.toLowerCase()
+      const num = String(n.number || '').toLowerCase()
+      const cliente = (n.dest_data?.name || '').toLowerCase()
+      const chave = (n.access_key || '').toLowerCase()
+      const saleNum = String(n.expand?.sale_id?.number || '')
+      return num.includes(q) || cliente.includes(q) || chave.includes(q) || saleNum.includes(q)
+    })
+  }, [notes, busca, statusFilter])
 
-  const confirmImport = async () => {
-    if (!preview) return
-    setImporting(true)
-    try {
-      const dup = notes.find((n) => n.access_key && n.access_key === preview.accessKey)
-      if (dup) {
-        toast({
-          title: 'Nota já importada',
-          description: `A chave ${preview.accessKey.slice(0, 10)}… já está registrada.`,
-          variant: 'destructive',
-        })
-        setImporting(false)
-        return
-      }
-      await createNfeProductNote({
-        sale_id: '',
-        number: preview.number,
-        series: preview.series,
-        access_key: preview.accessKey,
-        status: 'autorizada',
-        issued_at: preview.issuedAt,
-        total_products: preview.totalProducts,
-        total: preview.total,
-        items_data: preview.items,
-        dest_data: { name: preview.destName, document: preview.destDocument },
-        xml_autorizado: preview.xml,
-      })
-      toast({ title: 'NFe importada e registrada como autorizada.' })
-      setPreview(null)
-      void load()
-    } catch (err) {
-      toast({
-        title: 'Falha ao importar a nota',
-        description: err instanceof Error ? err.message : String(err),
-        variant: 'destructive',
-      })
-    } finally {
-      setImporting(false)
-    }
-  }
-
-  const excluir = async () => {
+  const handleDelete = async () => {
     if (!deleteTarget) return
     setDeleting(true)
     try {
       await deleteNfeProductNote(deleteTarget.id)
-      toast({ title: 'Registro da nota removido.' })
+      toast({ title: 'Nota fiscal excluída com sucesso.' })
       setDeleteTarget(null)
-      void load()
+      await loadNotes()
     } catch (err) {
       toast({
-        title: 'Falha ao remover o registro',
+        title: 'Erro ao excluir nota',
         description: err instanceof Error ? err.message : String(err),
         variant: 'destructive',
       })
@@ -255,249 +159,301 @@ export default function ProdutoNfe() {
     }
   }
 
-  const baixarXml = (n: NfeProductNote) => {
-    if (!n.xml_autorizado) return
-    const blob = new Blob([n.xml_autorizado], { type: 'application/xml' })
+  const downloadXml = (note: NfeProductNote) => {
+    const xml = note.xml_authorized || note.xml_draft
+    if (!xml) {
+      toast({
+        title: 'XML indisponível',
+        description: 'Esta nota fiscal não possui conteúdo XML gravado.',
+        variant: 'destructive',
+      })
+      return
+    }
+    const blob = new Blob([xml], { type: 'application/xml;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `nfe-${n.number || n.id}.xml`
+    a.download = `NFe-${note.access_key || note.number || note.id}.xml`
     a.click()
     URL.revokeObjectURL(url)
   }
 
   return (
-    <div className="grid gap-4">
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <CardTitle>Notas fiscais de produtos (NFe)</CardTitle>
-          <div>
-            <Label htmlFor="nfe-xml-upload" className="sr-only">
-              Importar XML da NFe autorizada
-            </Label>
-            <Input
-              id="nfe-xml-upload"
-              type="file"
-              accept=".xml,text/xml,application/xml"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                if (f) void onFile(f)
-                e.target.value = ''
-              }}
-            />
-            <Button
-              onClick={() => document.getElementById('nfe-xml-upload')?.click()}
-              className="bg-[#024756] hover:bg-[#024756]/90 text-white"
-            >
-              <Upload className="mr-1 size-4" /> Importar XML
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent className="grid gap-4">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="grid gap-2">
-              <Label htmlFor="nfe-busca">Buscar</Label>
-              <Input
-                id="nfe-busca"
-                type="search"
-                placeholder="Número, chave ou destinatário"
-                value={busca}
-                onChange={(e) => setBusca(e.target.value)}
-              />
-            </div>
-          </div>
-
-          {erro && (
-            <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-              {erro}
-            </div>
-          )}
-
-          <div className="rounded-md border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Nº</TableHead>
-                  <TableHead>Série</TableHead>
-                  <TableHead>Emissão</TableHead>
-                  <TableHead>Destinatário</TableHead>
-                  <TableHead>Chave de acesso</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Total</TableHead>
-                  <TableHead className="text-right">Ações</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {loading ? (
-                  <TableRow>
-                    <TableCell colSpan={8}>
-                      <Skeleton className="h-8 w-full" />
-                    </TableCell>
-                  </TableRow>
-                ) : filtradas.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={8} className="text-center text-sm text-muted-foreground">
-                      Nenhuma nota fiscal de produto registrada. Importe o XML da nota autorizada
-                      para registrá-la aqui.
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  filtradas.map((n) => (
-                    <TableRow key={n.id}>
-                      <TableCell className="font-medium">{n.number || '—'}</TableCell>
-                      <TableCell>{n.series || '1'}</TableCell>
-                      <TableCell>{fmtDate(n.issued_at || n.created)}</TableCell>
-                      <TableCell className="max-w-48 truncate">
-                        {n.dest_data?.name || '—'}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {n.access_key ? `${n.access_key.slice(0, 12)}…` : '—'}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={n.status === 'autorizada' ? 'secondary' : 'destructive'}>
-                          {n.status === 'autorizada' ? 'Autorizada' : 'Cancelada'}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {brl(Number(n.total) || 0)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="inline-flex gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={!n.xml_autorizado}
-                            onClick={() => baixarXml(n)}
-                          >
-                            <FileText className="mr-1 size-4" /> XML
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-label={`Remover registro da nota ${n.number || ''}`}
-                            onClick={() => setDeleteTarget(n)}
-                          >
-                            Remover
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-
-          <p className="text-xs text-muted-foreground">
-            A emissão (assinatura A1 e transmissão SEFAZ) acontece fora da plataforma — aqui a nota
-            AUTORIZADA é registrada/importada e fica vinculada à venda de produto quando informada.
+    <div className="p-6 space-y-6 max-w-7xl mx-auto">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-[#024756] flex items-center gap-2">
+            <FileSpreadsheet className="h-6 w-6" /> Notas Fiscais de Produtos (NFe)
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            Acompanhe o status das emissões para a SEFAZ (modelo 55), baixe XMLs e configure o
+            emissor.
           </p>
-        </CardContent>
-      </Card>
+        </div>
 
-      {/* Conferência antes de gravar a nota importada */}
-      <Dialog open={!!preview} onOpenChange={(v) => !v && setPreview(null)}>
-        <DialogContent className="max-w-2xl max-h-[90dvh] overflow-y-auto">
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => void loadNotes()} disabled={loading}>
+            <RefreshCw className={`h-4 w-4 mr-1.5 ${loading ? 'animate-spin' : ''}`} /> Atualizar
+          </Button>
+          <Button asChild size="sm" className="bg-[#024756] hover:bg-[#024756]/90 text-white">
+            <Link to="/vendas-produtos/vendas">
+              <Send className="h-4 w-4 mr-1.5" /> Ir para Vendas (Emitir)
+            </Link>
+          </Button>
+        </div>
+      </div>
+
+      {/* Navegação por Abas */}
+      <Tabs value={activeTab} onValueChange={(val) => setActiveTab(val as any)} className="w-full">
+        <TabsList className="grid w-full sm:w-80 grid-cols-2">
+          <TabsTrigger value="list" className="flex items-center gap-1.5">
+            <FileText className="h-4 w-4" /> Notas Emitidas
+          </TabsTrigger>
+          <TabsTrigger value="emitter" className="flex items-center gap-1.5">
+            <Building2 className="h-4 w-4" /> Configurar Emissor
+          </TabsTrigger>
+        </TabsList>
+
+        {/* ABA 1: Listagem das Notas Fiscais */}
+        <TabsContent value="list" className="space-y-4 pt-4">
+          <Card>
+            <CardHeader className="pb-3">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div>
+                  <CardTitle className="text-lg">Histórico de NFe</CardTitle>
+                  <CardDescription>
+                    Listagem de notas emitidas, processadas ou rejeitadas pela SEFAZ.
+                  </CardDescription>
+                </div>
+
+                {/* Filtros */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-64">
+                    <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      placeholder="Buscar por nº, cliente ou chave..."
+                      className="pl-9 h-9 text-sm"
+                      value={busca}
+                      onChange={(e) => setBusca(e.target.value)}
+                    />
+                  </div>
+
+                  <select
+                    className="h-9 px-3 text-sm rounded-md border border-input bg-background"
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                  >
+                    <option value="todos">Todos os status</option>
+                    <option value="autorizada">Autorizadas</option>
+                    <option value="rejeitada">Rejeitadas</option>
+                    <option value="processando">Processando</option>
+                    <option value="em_digitacao">Em digitação</option>
+                    <option value="cancelada">Canceladas</option>
+                    <option value="erro">Com erro</option>
+                  </select>
+                </div>
+              </div>
+            </CardHeader>
+
+            <CardContent className="p-0">
+              {loading ? (
+                <div className="p-12 text-center text-muted-foreground">
+                  <RefreshCw className="mx-auto h-6 w-6 animate-spin mb-2" />
+                  Carregando notas fiscais de produto...
+                </div>
+              ) : filteredNotes.length === 0 ? (
+                <div className="p-12 text-center text-muted-foreground space-y-3">
+                  <Package className="mx-auto h-10 w-10 text-muted-foreground/60" />
+                  <div className="font-medium">Nenhuma NFe encontrada</div>
+                  <p className="text-xs max-w-sm mx-auto">
+                    {notes.length === 0
+                      ? 'Nenhuma nota foi emitida ainda. Você pode emitir notas diretamente a partir das Vendas de Produtos.'
+                      : 'Nenhuma nota corresponde aos filtros pesquisados.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="w-24">Número</TableHead>
+                        <TableHead className="w-16">Série</TableHead>
+                        <TableHead>Cliente</TableHead>
+                        <TableHead className="w-28 text-right">Valor Total</TableHead>
+                        <TableHead className="w-28">Emissão</TableHead>
+                        <TableHead className="w-32">Status</TableHead>
+                        <TableHead>Chave / Motivo</TableHead>
+                        <TableHead className="w-28 text-right">Ações</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredNotes.map((note) => {
+                        const st = STATUS_MAP[note.status] || STATUS_MAP.em_digitacao
+                        const StIcon = st.icon
+                        const xmlContent = note.xml_authorized || note.xml_draft
+
+                        return (
+                          <TableRow key={note.id}>
+                            <TableCell className="font-mono font-medium">
+                              #{note.number || '—'}
+                            </TableCell>
+                            <TableCell className="font-mono">{note.series || '1'}</TableCell>
+                            <TableCell>
+                              <div className="font-medium text-sm">
+                                {note.dest_data?.name ||
+                                  note.expand?.sale_id?.expand?.customer_id?.name ||
+                                  'Consumidor Não Identificado'}
+                              </div>
+                              {note.dest_data?.document && (
+                                <div className="text-xs text-muted-foreground">
+                                  {note.dest_data.document}
+                                </div>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-right font-medium">
+                              {brl(Number(note.total_amount) || 0)}
+                            </TableCell>
+                            <TableCell className="text-sm text-muted-foreground">
+                              {fmtDate(note.issued_at || note.created)}
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant="outline" className={`gap-1 ${st.className}`}>
+                                <StIcon className="h-3 w-3" />
+                                {st.label}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="max-w-xs truncate text-xs">
+                              {note.status === 'autorizada' && note.access_key && (
+                                <span
+                                  className="font-mono text-muted-foreground cursor-pointer hover:text-foreground"
+                                  title={note.access_key}
+                                >
+                                  {note.access_key.slice(0, 10)}…{note.access_key.slice(-8)}
+                                </span>
+                              )}
+                              {note.status === 'rejeitada' && (
+                                <span
+                                  className="text-rose-600 font-medium"
+                                  title={note.rejection_reason || 'Rejeitada pela SEFAZ'}
+                                >
+                                  {note.rejection_reason || 'Rejeição SEFAZ'}
+                                </span>
+                              )}
+                              {note.status === 'processando' && (
+                                <span className="text-amber-600">Aguardando lote SEFAZ...</span>
+                              )}
+                              {note.status === 'em_digitacao' && (
+                                <span className="text-muted-foreground">Rascunho</span>
+                              )}
+                              {note.status === 'erro' && (
+                                <span
+                                  className="text-red-600"
+                                  title={note.rejection_reason || 'Falha de comunicação'}
+                                >
+                                  {note.rejection_reason || 'Erro'}
+                                </span>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <div className="flex items-center justify-end gap-1">
+                                {xmlContent && (
+                                  <>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                      title="Ver XML"
+                                      onClick={() => setViewXmlNote(note)}
+                                    >
+                                      <Code2 className="h-4 w-4" />
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                      title="Baixar XML"
+                                      onClick={() => downloadXml(note)}
+                                    >
+                                      <Download className="h-4 w-4" />
+                                    </Button>
+                                  </>
+                                )}
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-8 w-8 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
+                                  title="Excluir Registro"
+                                  onClick={() => setDeleteTarget(note)}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        )
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* ABA 2: Configurações do Emissor NFe */}
+        <TabsContent value="emitter" className="pt-4">
+          <NfeEmissorConfig onSaved={() => void loadNotes()} />
+        </TabsContent>
+      </Tabs>
+
+      {/* Modal Visualizar XML */}
+      <Dialog open={!!viewXmlNote} onOpenChange={(open) => !open && setViewXmlNote(null)}>
+        <DialogContent className="max-w-3xl max-h-[80vh] flex flex-col">
           <DialogHeader>
-            <DialogTitle>Conferir nota antes de importar</DialogTitle>
+            <DialogTitle>XML da NFe #{viewXmlNote?.number || viewXmlNote?.id}</DialogTitle>
             <DialogDescription>
-              Confira os dados lidos do XML da NFe autorizada. A nota será gravada como
-              &ldquo;autorizada&rdquo; e vinculada à venda quando houver.
+              {viewXmlNote?.access_key
+                ? `Chave de acesso: ${viewXmlNote.access_key}`
+                : 'Conteúdo XML gerado para o lote da SEFAZ'}
             </DialogDescription>
           </DialogHeader>
-          {preview && (
-            <div className="grid gap-3 text-sm">
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div>
-                  <span className="text-muted-foreground">Número/Série: </span>
-                  <span className="font-medium">
-                    {preview.number} / {preview.series}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-muted-foreground">Emissão: </span>
-                  <span className="font-medium">{fmtDate(preview.issuedAt)}</span>
-                </div>
-                <div>
-                  <span className="text-muted-foreground">Destinatário: </span>
-                  <span className="font-medium">
-                    {preview.destName || '—'}
-                    {preview.destDocument ? ` (${preview.destDocument})` : ''}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-muted-foreground">Natureza: </span>
-                  <span className="font-medium">{preview.natureza}</span>
-                </div>
-                <div>
-                  <span className="text-muted-foreground">CFOP(s): </span>
-                  <span className="font-medium">{preview.cfop || '—'}</span>
-                </div>
-                <div>
-                  <span className="text-muted-foreground">Total: </span>
-                  <span className="font-medium tabular-nums">{brl(preview.total)}</span>
-                </div>
-              </div>
-              <div className="rounded-md border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Descrição</TableHead>
-                      <TableHead className="text-right">Qtd.</TableHead>
-                      <TableHead className="text-right">Unitário</TableHead>
-                      <TableHead className="text-right">Total</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {preview.items.map((it, i) => (
-                      <TableRow key={i}>
-                        <TableCell className="max-w-56 truncate">{it.description}</TableCell>
-                        <TableCell className="text-right tabular-nums">{it.quantity}</TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {brl(it.unit_price)}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {brl(it.total_price)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            </div>
-          )}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPreview(null)}>
-              Voltar
-            </Button>
+
+          <div className="flex-1 overflow-auto bg-muted/40 p-4 rounded-md border font-mono text-xs">
+            <pre className="whitespace-pre-wrap break-all">
+              {viewXmlNote?.xml_authorized || viewXmlNote?.xml_draft || ''}
+            </pre>
+          </div>
+
+          <DialogFooter className="pt-2">
             <Button
-              onClick={confirmImport}
-              disabled={importing}
-              className="bg-[#024756] hover:bg-[#024756]/90 text-white"
+              variant="outline"
+              onClick={() => viewXmlNote && downloadXml(viewXmlNote)}
+              className="mr-auto"
             >
-              {importing ? 'Importando...' : 'Importar nota'}
+              <Download className="mr-1.5 h-4 w-4" /> Baixar Arquivo XML
             </Button>
+            <Button onClick={() => setViewXmlNote(null)}>Fechar</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      {/* Confirmação de remoção do registro */}
-      <Dialog open={!!deleteTarget} onOpenChange={(v) => !v && setDeleteTarget(null)}>
-        <DialogContent className="max-w-md">
+      {/* Modal Confirmar Exclusão */}
+      <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <DialogContent>
           <DialogHeader>
-            <DialogTitle>Remover registro da nota?</DialogTitle>
+            <DialogTitle>Excluir Registro da NFe</DialogTitle>
             <DialogDescription>
-              O registro importado sai da lista. A venda de produto e o estoque não são alterados —
-              e o XML pode ser importado de novo.
+              Tem certeza de que deseja remover a NFe #{deleteTarget?.number || deleteTarget?.id} do
+              sistema? Esta ação não pode ser desfeita.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDeleteTarget(null)}>
-              Voltar
+            <Button variant="outline" onClick={() => setDeleteTarget(null)} disabled={deleting}>
+              Cancelar
             </Button>
-            <Button variant="destructive" onClick={excluir} disabled={deleting}>
-              {deleting ? 'Removendo...' : 'Remover'}
+            <Button variant="destructive" onClick={handleDelete} disabled={deleting}>
+              {deleting ? 'Excluindo...' : 'Excluir Nota'}
             </Button>
           </DialogFooter>
         </DialogContent>
