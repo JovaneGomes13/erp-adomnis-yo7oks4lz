@@ -199,6 +199,27 @@ export const emitirNfeDaVenda = async (
   })
 }
 
+/**
+ * Transmite a NFe da venda (rota /backend/v1/nfe/transmit).
+ * O backend devolve chave / protocolo / numero / motivo — NÃO access_key /
+ * protocol / number / rejection_reason (nomes que a UI antiga lia errado e
+ * mostrava "—" mesmo com a nota autorizada).
+ */
+export type NfeTransmitResponse = NfeEmitResult & { already?: boolean; cStat?: string }
+
+export const transmitirNfe = async (
+  saleId: string,
+  certPassword?: string,
+): Promise<NfeTransmitResponse> => {
+  return backendJson<NfeTransmitResponse>(backendUrl('/backend/v1/nfe/transmit'), {
+    method: 'POST',
+    body: JSON.stringify({
+      sale_id: saleId,
+      ...(certPassword ? { cert_password: certPassword } : {}),
+    }),
+  })
+}
+
 /** Baixa o XML autorizado da nota (armazenado em nfe_notes.xml_autorizado). */
 export const nfeXmlDownloadUrl = (noteId: string): string => {
   const base = (import.meta.env.VITE_POCKETBASE_URL || '').replace(/\/$/, '')
