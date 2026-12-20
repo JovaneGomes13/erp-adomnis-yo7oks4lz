@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { FileText, Pencil, Plus, ShoppingCart, Trash2 } from 'lucide-react'
 import { brl, fmtDate, todayISO } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
@@ -35,6 +34,7 @@ import { useProductSaleData } from '@/hooks/use-product-sale-data'
 import { useRealtime } from '@/hooks/use-realtime'
 import { ProductQuoteFormModal } from '@/components/vendas-produtos/ProductQuoteFormModal'
 import { ProductQuoteConvertModal } from '@/components/vendas-produtos/ProductQuoteConvertModal'
+import NfeEmitDialog from '@/components/vendas-produtos/NfeEmitDialog'
 import {
   deleteProductQuote,
   getProductQuotes,
@@ -101,6 +101,10 @@ export default function ProdutoOrcamentos() {
   const [convertTarget, setConvertTarget] = useState<ProductQuoteRecord | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<ProductQuoteRecord | null>(null)
   const [deleting, setDeleting] = useState(false)
+
+  // Emissão de NFe da venda gerada do orçamento — diálogo no próprio contexto
+  // da tela (sem navegação para a listagem de notas).
+  const [emitTarget, setEmitTarget] = useState<ProductQuoteRecord | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -212,8 +216,8 @@ export default function ProdutoOrcamentos() {
     setConvertTarget(atual)
   }
 
-  // Emitir NFe: orçamento já convertido — a nota nasce do fluxo de NFe de
-  // produtos (tela Notas fiscais de produtos), que vincula a nota à venda.
+  // Emitir NFe: só quando o orçamento já tem venda gerada (converted_sale_id) —
+  // abre o diálogo de emissão da venda vinculada, no contexto da tela.
   const podeEmitirNfe = (q: ProductQuoteRecord) => Boolean(q.converted_sale_id)
 
   return (
@@ -312,13 +316,14 @@ export default function ProdutoOrcamentos() {
                             </Button>
                           )}
                           {podeEmitirNfe(q) && (
-                            <Button asChild variant="ghost" size="sm" className="text-[#024756]">
-                              <Link
-                                to="/vendas-produtos/nfe"
-                                aria-label={`Emitir NFe da venda do orçamento ${q.number ?? ''}`}
-                              >
-                                <FileText className="mr-1 size-4" /> Emitir NFe
-                              </Link>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="text-[#024756]"
+                              aria-label={`Emitir NFe da venda do orçamento ${q.number ?? ''}`}
+                              onClick={() => setEmitTarget(q)}
+                            >
+                              <FileText className="mr-1 size-4" /> Emitir NFe
                             </Button>
                           )}
                           {!q.converted_sale_id && (
@@ -349,6 +354,18 @@ export default function ProdutoOrcamentos() {
           </div>
         </CardContent>
       </Card>
+
+      <NfeEmitDialog
+        open={!!emitTarget}
+        onOpenChange={(v) => {
+          if (!v) setEmitTarget(null)
+        }}
+        saleId={String(emitTarget?.converted_sale_id || '')}
+        title={`Venda do orçamento nº ${emitTarget?.number ?? '—'}`}
+        customerName={emitTarget?.customer_name}
+        total={Number(emitTarget?.total) || 0}
+        onAuthorized={() => void load()}
+      />
 
       <ProductQuoteFormModal
         open={formOpen}
