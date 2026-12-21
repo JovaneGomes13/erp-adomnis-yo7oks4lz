@@ -622,6 +622,199 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     return m[up] || (m[String(uf || '').trim()] ? m[String(uf || '').trim()] : '')
   }
 
+  // ---------- rascunho automático da nota (idempotente por sale_id) ----------
+  function createDraftNoteForSale(saleId, user, companyId) {
+    try {
+      const sale = $app.findRecordById('sales', saleId)
+      const saleCompany = String(sale.get('company') || companyId || '')
+
+      // Revalida por cima (defesa contra corrida): não duplica rascunho
+      let existing = []
+      try {
+        existing = $app.findRecordsByFilter(
+          'nfe_notes',
+          'sale_id = {:s} && company = {:c}',
+          '-created',
+          1,
+          0,
+          { s: saleId, c: saleCompany },
+        )
+      } catch (errA) {
+        existing = []
+      }
+      if (existing.length === 0 && saleCompany) {
+        try {
+          existing = $app.findRecordsByFilter('nfe_notes', 'sale_id = {:s}', '-created', 1, 0, {
+            s: saleId,
+          })
+        } catch (errB) {
+          existing = []
+        }
+      }
+      if (existing.length > 0) return { ok: true, note: existing[0] }
+
+      const col = $app.findCollectionByNameOrId('nfe_notes')
+      const note = new Record(col)
+
+      // Itens da venda (sale_items) + fiscal do produto
+      let itemsData = []
+      try {
+        const itemRows = $app.findRecordsByFilter('sale_items', 'sale_id = {:s}', 'created', 0, 0, {
+          s: saleId,
+        })
+        for (const it of itemRows) {
+          let prod = {}
+          const prodId = String(it.get('product_id') || '')
+          if (prodId) {
+            try {
+              const pr = $app.findRecordById('products', prodId)
+              prod = {
+                id: pr.id,
+                name: String(pr.get('name') || ''),
+                code: String(pr.get('sku') || ''),
+                ncm: String(pr.get('ncm') || ''),
+                unit: String(pr.get('unit') || pr.get('unit_of_measure') || 'UN'),
+                csosn: String(pr.get('nfe_csosn') || ''),
+                cst: String(pr.get('nfe_cst') || ''),
+                origem: String(pr.get('nfe_origem') || ''),
+                cfop: String(pr.get('nfe_cfop') || ''),
+              }
+            } catch (errProd) {}
+          }
+          itemsData.push({
+            product_id: prodId,
+            description: String(it.get('description') || prod.name || 'Item'),
+            quantity: Number(it.get('quantity')) || 0,
+            unit_price: Number(it.get('unit_price')) || 0,
+            discount: 0,
+            total_price: Number(it.get('total_price')) || 0,
+            // o leitor do XML (buildNfeXml) lê prod.unidade
+            product_data: Object.assign({}, prod, { unidade: String(prod.unit || 'UN') }),
+          })
+        }
+      } catch (errItems) {
+        itemsData = []
+      }
+
+      // Cliente (destinatário) a partir da venda: customer_id direto ou via orçamento
+      let customer = null
+      try {
+        const cId = String(sale.get('customer_id') || '')
+        if (cId) customer = $app.findRecordById('customers', cId)
+      } catch (errC0) {}
+      if (!customer) {
+        try {
+          const qRows = $app.findRecordsByFilter(
+            'quotes',
+            'converted_sale_id = {:s}',
+            '-created',
+            1,
+            0,
+            { s: saleId },
+          )
+          if (qRows.length > 0) {
+            const qCust = String(qRows[0].get('customer_id') || '')
+            if (qCust) customer = $app.findRecordById('customers', qCust)
+          }
+        } catch (errQ) {}
+      }
+
+      const destData = {}
+      if (customer) {
+        const docDigits = onlyDigits(String(customer.get('document') || ''))
+        destData.document = docDigits
+        destData.name = String(customer.get('name') || '')
+        destData.email = String(customer.get('email') || '')
+        destData.phone = String(customer.get('phone') || '')
+        destData.cep = onlyDigits(String(customer.get('zip_code') || ''))
+        // endereço estruturado, com fallback para o campo texto legado
+        const street = String(customer.get('street') || '')
+        if (street) {
+          const parts = street.split(',').map(function (s) {
+            return s.trim()
+          })
+          destData.street = parts[0] || ''
+          if (parts.length > 1 && !destData.number) destData.number = parts[1]
+        } else {
+          destData.street = String(customer.get('address') || '')
+        }
+        destData.number = destData.number || String(customer.get('number') || '')
+        destData.complement = String(customer.get('complement') || '')
+        destData.district = String(customer.get('neighborhood') || '')
+        destData.city = String(customer.get('city') || '')
+        destData.uf = String(customer.get('state') || '')
+        destData.city_code = ''
+      }
+
+      // Emitente a partir da empresa do usuário
+      const emitData = {}
+      try {
+        const comp = $app.findRecordById('companies', saleCompany)
+        if (comp) {
+          // endereço: campo estruturado quando existir; senão parseia o texto legado
+          const compStreet = String(comp.get('street') || '')
+          const compNumber = String(comp.get('number') || '')
+          const compDistrict = String(comp.get('neighborhood') || '')
+          const compCity = String(comp.get('city') || '')
+          const compUf = String(comp.get('state') || '')
+          const compCep = String(comp.get('zip_code') || '')
+          let st = compStreet
+          let nu = compNumber
+          let di = compDistrict
+          let ci = compCity
+          let uf = compUf
+          if (!st) {
+            const compEnd = String(comp.get('endereco') || '')
+            const endParts = compEnd.split(',').map(function (s) {
+              return s.trim()
+            })
+            st = endParts[0] || ''
+            if (endParts.length > 1 && !nu) nu = endParts[1]
+            if (endParts.length > 2 && !di) di = endParts.slice(2).join(', ')
+          }
+          if (!uf) uf = 'CE'
+          emitData.name = String(comp.get('name') || '')
+          emitData.document = onlyDigits(String(comp.get('cnpj') || ''))
+          emitData.street = st
+          emitData.number = nu || 'S/N'
+          emitData.complement = String(comp.get('complement') || '')
+          emitData.district = di
+          emitData.city = ci
+          emitData.uf = uf
+          emitData.city_code = ''
+          emitData.cep = onlyDigits(compCep)
+          emitData.phone = String(comp.get('phone') || '')
+        }
+      } catch (errComp) {}
+
+      note.set('sale_id', saleId)
+      note.set('user_id', user.id)
+      if (saleCompany) note.set('company', saleCompany)
+      note.set('status', 'em_digitacao')
+      note.set('ambiente', 'homologacao')
+      note.set('natureza_operacao', String(sale.get('natureza_operacao') || 'VENDA DE MERCADORIA'))
+      note.set('number', '')
+      note.set('series', '')
+      note.set('total', Number(sale.get('total')) || 0)
+      let totalProd = 0
+      for (let t = 0; t < itemsData.length; t++) totalProd += Number(itemsData[t].total_price) || 0
+      note.set('total_products', totalProd)
+      note.set('items_data', itemsData)
+      note.set('dest_data', destData)
+      note.set('emit_data', emitData)
+      $app.save(note)
+      return { ok: true, note: note }
+    } catch (errDraft) {
+      return {
+        ok: false,
+        status: 400,
+        error:
+          'Não foi possível gerar o rascunho da NFe para esta venda: ' +
+          ((errDraft && (errDraft.message || errDraft)) || String(errDraft)),
+      }
+    }
+  }
+
   // ---------- assinatura XMLDSig enveloped (RSA-SHA1, C14N excl. comments) ----------
   function signXml(xml, privateKeyPem, certPem) {
     const startTag = xml.match(/<infNFe[^>]*>/)
@@ -1010,11 +1203,22 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       if (foundNotes && foundNotes.length > 0) {
         note = foundNotes[0]
       } else {
-        return e.json(404, {
-          ok: false,
-          error:
-            'Nenhuma nota NFe gerada para esta venda. Gere o rascunho da nota antes de transmitir.',
-        })
+        // ---------- rascunho automático (idempotente por sale_id) ----------
+        // O botão "Emitir NFe" transmite direto; se a venda ainda não tem nota,
+        // o rascunho é criado AQUI (venda + itens + cliente + emitente) e a
+        // transmissão segue normalmente. Nunca duplica: só cria quando a busca
+        // acima (com e sem company) não encontrou nenhuma nota para a sale_id.
+        const draftResult = createDraftNoteForSale(saleId, user, companyId)
+        if (draftResult && draftResult.note) {
+          note = draftResult.note
+        } else {
+          return e.json(draftResult && draftResult.status ? draftResult.status : 400, {
+            ok: false,
+            error:
+              (draftResult && draftResult.error) ||
+              'Não foi possível gerar o rascunho da NFe para esta venda.',
+          })
+        }
       }
     }
 
