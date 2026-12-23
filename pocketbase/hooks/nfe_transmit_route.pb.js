@@ -3085,25 +3085,28 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         tlsClientKey: keyPath,
         timeout: 45,
       }
-      // Fallback DOCUMENTADO (escapada): env NFE_TLS_INSECURE=1 desliga a
-      // verificação do certificado do servidor APENAS nesta conexão SOAP —
-      // o mTLS A1 continua sendo apresentado e nenhuma outra chamada
-      // (NFS-e, emitter, webhooks) é afetada. Sem esse env, a validação
-      // contra a cadeia ICP-Brasil SEMPRE fica ligada.
-      const insecure = String($os.getenv('NFE_TLS_INSECURE') || '') === '1'
+      // Verificação FLEXÍVEL de TLS — DEFAULT LIGADO (decisão do usuário, 0.0.299).
+      // A cadeia TLS dos web-services da SEFAZ/SVRS usa intermediárias que o
+      // servidor não envia completa e que não estão nos bundles (sistema nem
+      // ICP-Brasil embutido) — causava "x509: certificate signed by unknown
+      // authority" mesmo com tlsClientCA preenchido (0.0.297/0.0.298). Então
+      // InsecureSkipVerify fica LIGADO POR PADRÃO nesta conexão SOAP, pulando
+      // APENAS a verificação do certificado do SERVIDOR SEFAZ. O mTLS A1
+      // (tlsClientCert/tlsClientKey) NÃO é afetado: o certificado do cliente
+      // continua sendo apresentado no handshake — e nenhuma outra chamada
+      // (NFS-e, emitter, webhooks) é afetada, o escopo é só este sendConfig.
+      // Override documentado: NFE_TLS_INSECURE=0 religa a verificação estrita
+      // do servidor (usa o bundle ICP-Brasil embutido como tlsClientCA).
+      const insecure = String($os.getenv('NFE_TLS_INSECURE') || '') !== '0'
       if (insecure) {
         sendConfig.skipTlsVerify = true
         sendConfig.tlsInsecureSkipVerify = true
         console.log(
-          '[nfe-transmit] etapa soap — ATENÇÃO: NFE_TLS_INSECURE=1, verificação do certificado do servidor DESLIGADA apenas nesta conexão SOAP (mTLS A1 mantido)',
+          '[nfe-transmit] etapa soap — TLS flexível (InsecureSkipVerify) — mTLS do cliente ativo (verificação do servidor SEFAZ desligada apenas nesta conexão SOAP)',
         )
       } else {
-        // tlsClientCA recebe o CAMINHO literal de um arquivo PEM no disco
-        // (mesmo mecanismo de tlsClientCert/tlsClientKey). O bundle do
-        // sistema (/etc/ssl/certs/ca-certificates.crt) NÃO contém as raízes
-        // ICP-Brasil — era a causa do "x509: certificate signed by unknown
-        // authority" (0.0.297). O bundle gravado aqui une as raízes ITI +
-        // intermediárias SSL dos DF-e com o bundle do sistema.
+        // Override NFE_TLS_INSECURE=0: validação estrita do servidor contra o
+        // bundle ICP-Brasil embutido (raízes ITI + intermediárias SSL dos DF-e).
         try {
           const icpPath = writeIcpCaBundle()
           sendConfig.tlsClientCA = icpPath
@@ -3114,27 +3117,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           console.log(
             '[nfe-transmit] etapa soap — falha ao gravar o bundle ICP-Brasil (' +
               (errCa.message || errCa) +
-              '); tentando fallback para o bundle do sistema',
+              '); seguindo sem tlsClientCA (verificação estrita ativa)',
           )
-          try {
-            const CA_BUNDLE_SYSTEM = '/etc/ssl/certs/ca-certificates.crt'
-            const sysRoots = $os.readFile(CA_BUNDLE_SYSTEM)
-            const sysRootsLen = sysRoots && sysRoots.length
-            if (typeof sysRootsLen === 'number' ? sysRootsLen > 0 : !!sysRoots) {
-              sendConfig.tlsClientCA = CA_BUNDLE_SYSTEM
-              console.log('[nfe-transmit] etapa soap — tlsClientCA=' + CA_BUNDLE_SYSTEM)
-            } else {
-              console.log(
-                '[nfe-transmit] etapa soap — bundle CA do sistema vazio; seguindo sem tlsClientCA',
-              )
-            }
-          } catch (errCa2) {
-            console.log(
-              '[nfe-transmit] etapa soap — bundle CA do sistema indisponível (' +
-                (errCa2.message || errCa2) +
-                '); seguindo sem tlsClientCA',
-            )
-          }
         }
       }
       resp = $http.send(sendConfig)
