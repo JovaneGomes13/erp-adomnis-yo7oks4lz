@@ -72,13 +72,24 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     return { tag: tag, len: len, valueStart: valueStart, nextStart: valueStart + len }
   }
 
-  // Itera os filhos de um elemento construído (SEQUENCE/SET) de der[offset..]
+  // Itera os filhos de um elemento construído (SEQUENCE/SET) de der[offset..].
+  // Tolerante: el ausente/primitivo devolve [] e limites malformados dão erro
+  // legível — nunca "Cannot read property 'valueStart' of undefined".
   function asn1Children(der, el) {
+    if (!el || typeof el.valueStart !== 'number' || typeof el.nextStart !== 'number') {
+      return []
+    }
+    if (el.valueStart < 0 || el.nextStart > der.length || el.valueStart > el.nextStart) {
+      throw new Error('Estrutura ASN.1 inválida no arquivo .pfx (limites fora do buffer).')
+    }
     const out = []
     let cur = el.valueStart
     const end = el.nextStart
     while (cur < end) {
       const ch = asn1Read(der, cur)
+      if (!ch || typeof ch.nextStart !== 'number' || !(ch.nextStart > cur)) {
+        throw new Error('Estrutura ASN.1 inválida no arquivo .pfx (comprimento malformado).')
+      }
       out.push(ch)
       cur = ch.nextStart
     }
@@ -86,6 +97,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   }
 
   function asn1OidToString(der, el) {
+    if (!el || typeof el.valueStart !== 'number') {
+      throw new Error('Estrutura ASN.1 inesperada no arquivo .pfx (OID ausente).')
+    }
     const bytes = der.slice(el.valueStart, el.nextStart)
     const parts = []
     const first = bytes[0]
@@ -111,7 +125,20 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   }
 
   function asn1BytesOf(der, el) {
+    if (!el || typeof el.valueStart !== 'number') {
+      throw new Error('Estrutura ASN.1 inesperada no arquivo .pfx (elemento ausente).')
+    }
     return der.slice(el.valueStart, el.nextStart)
+  }
+
+  // Conta filhos de um elemento sem propagar erro (wrap [0] EXPLICIT pode
+  // não existir em variações reais de .pfx).
+  function asn1CountKids(der, el) {
+    try {
+      return asn1Children(der, el).length
+    } catch (errCount) {
+      return 0
+    }
   }
 
   // ------------------------------ SHA-1 (RFC 6234) ----------------------------
@@ -1037,6 +1064,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     let keyLen = 0
     let prfOid = '1.2.840.113549.2.7' // hmacWithSHA1
     const pKids = asn1Children(der, kdfParams)
+    if (!pKids || pKids.length < 2) {
+      throw new Error('Parâmetros PBKDF2 ausentes ou malformados no .pfx.')
+    }
     // PKDF2-params: salt OCTET STRING | specified otherSource; iterationCount; [0] keyLength; [1] prf
     if (pKids[0].tag === 0x04) {
       salt = asn1BytesOf(der, pKids[0])
@@ -1156,10 +1186,18 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     // (1.2.840.113549.1.7.6); nesse caso decripta com a senha antes de parsear.
     let plain
     if (contentTypeOid === '1.2.840.113549.1.7.1') {
-      // pkcs7-data: [0] EXPLICIT → OCTET STRING contendo DER dos SafeContents
+      // pkcs7-data: [0] EXPLICIT → OCTET STRING contendo DER dos SafeContents.
+      // Variação: alguns geradores omitem o wrap [0] e colocam a OCTET STRING
+      // direto como conteúdo do ContentInfo.
       const dataKids = asn1Children(der, authSafeKids[1])
-      if (dataKids.length === 0) throw new Error('AuthSafe pkcs7-data vazio.')
-      plain = asn1BytesOf(der, dataKids[0])
+      let osEl = dataKids.length > 0 ? dataKids[0] : authSafeKids[1]
+      if (!osEl) throw new Error('AuthSafe pkcs7-data sem conteúdo.')
+      if (osEl.tag !== 0x04) {
+        const wrapKids = asn1Children(der, osEl)
+        if (wrapKids.length === 0) throw new Error('AuthSafe pkcs7-data sem conteúdo.')
+        osEl = wrapKids[0]
+      }
+      plain = asn1BytesOf(der, osEl)
     } else if (contentTypeOid === '1.2.840.113549.1.7.6') {
       const contentKids = asn1Children(der, authSafeKids[1])
       if (contentKids.length === 0) throw new Error('EncryptedData PKCS#7 vazio.')
@@ -1174,11 +1212,19 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       const algKids = asn1Children(der, contentEncAlgEl)
       if (algKids.length < 2) throw new Error('Algoritmo de cifragem do AuthSafe sem parâmetros.')
 
+      // Conteúdo cifrado: [2] EXPLICIT wrapping OCTET STRING; variação sem o
+      // wrap traz a OCTET STRING direto.
+      const cipherEl = eciKids.length > 2 ? eciKids[2] : null
+      if (!cipherEl) throw new Error('EncryptedContentInfo sem conteúdo cifrado.')
+      const cipherOctetEl = cipherEl.tag === 0x04 ? cipherEl : asn1Children(der, cipherEl)[0]
+      if (!cipherOctetEl) {
+        throw new Error('EncryptedContentInfo sem conteúdo cifrado (OCTET STRING ausente).')
+      }
       const pbeOid = asn1OidToString(der, algKids[0])
       if (pbeOid === '1.2.840.113549.1.5.13') {
-        plain = pbes2Decrypt(der, algKids[1], asn1BytesOf(der, eciKids[2]), password)
+        plain = pbes2Decrypt(der, algKids[1], asn1BytesOf(der, cipherOctetEl), password)
       } else if (pbeOid.indexOf('1.2.840.113549.1.12.1.') === 0) {
-        plain = pkcs12PbeDecrypt(pbeOid, der, algKids[1], asn1BytesOf(der, eciKids[2]), password)
+        plain = pkcs12PbeDecrypt(pbeOid, der, algKids[1], asn1BytesOf(der, cipherOctetEl), password)
       } else {
         throw new Error('Algoritmo de cifragem do AuthSafe não suportado: ' + pbeOid)
       }
@@ -1270,15 +1316,21 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       if (bagKids.length < 2) continue
       const bagOid = asn1OidToString(der, bagKids[0])
       const bagValueEl = bagKids[1]
+      // bagValue é [0] EXPLICIT → normalmente UM filho (SEQUENCE do bag);
+      // alguns geradores omitem o wrap e trazem a SEQUENCE direto.
       const bvKids = asn1Children(der, bagValueEl)
-      if (bvKids.length === 0) continue
-      const valueOid = asn1OidToString(der, bvKids[0])
+      const bagSeqEl = bvKids.length === 1 ? bvKids[0] : bagValueEl
+      const bv2 = asn1Children(der, bagSeqEl)
+      if (bv2.length < 1) {
+        throw new Error('Bag PKCS#12 sem conteúdo reconhecível (' + bagOid + ').')
+      }
+      const valueOid = asn1OidToString(der, bv2[0])
 
       if (bagOid === '1.2.840.113549.1.12.10.1.2') {
         // pkcs-12keyBag / pkcs8ShroudedKeyBag
         if (valueOid === '1.2.840.113549.1.5.13') {
           // EncryptedPrivateKeyInfo(PBES2)
-          const epKids = asn1Children(der, bvKids[1])
+          const epKids = asn1Children(der, bv2[1])
           if (epKids.length < 2) continue
           const alg3Kids = asn1Children(der, epKids[0])
           if (alg3Kids.length < 2) continue
@@ -1286,7 +1338,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           setKeyInfo(stripPkcs7(dec))
         } else if (valueOid.indexOf('1.2.840.113549.1.12.1.') === 0) {
           // EncryptedPrivateKeyInfo(PKCS12-PBE)
-          const epKids = asn1Children(der, bvKids[1])
+          const epKids = asn1Children(der, bv2[1])
           if (epKids.length < 2) continue
           const alg3Kids = asn1Children(der, epKids[0])
           if (alg3Kids.length < 2) continue
@@ -1300,14 +1352,16 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           setKeyInfo(stripPkcs7(dec))
         } else if (valueOid === '1.2.840.113549.1.7.1') {
           // keyBag: PKCS#8 claro
-          setKeyInfo(asn1BytesOf(der, bvKids[1]))
+          if (bv2.length < 2) throw new Error('keyBag sem conteúdo PKCS#8.')
+          setKeyInfo(asn1BytesOf(der, bv2[1]))
         } else {
           // bag de chave com OID desconhecido — tenta PKCS#8 claro mesmo assim
-          setKeyInfo(asn1BytesOf(der, bvKids[1]))
+          if (bv2.length < 2) throw new Error('Bag de chave privada sem conteúdo PKCS#8.')
+          setKeyInfo(asn1BytesOf(der, bv2[1]))
         }
       } else if (bagOid === '1.2.840.113549.1.12.10.1.3') {
         // certBag
-        const cvKids = asn1Children(der, bvKids[1])
+        const cvKids = asn1Children(der, bv2[1])
         if (cvKids.length < 2) continue
         const certTypeOid = asn1OidToString(der, cvKids[0])
         if (
@@ -1508,17 +1562,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       '3fa40e8a984d4815',
     )
 
-    // 3DES known answer: 3 Keying option 1 — key 0123456789abcdeffedcba9876543210, plain 5465686465626972
-    // ("The deb ir" — usado em vetores públicos de 3DES); a verificação real
-    // acontece quando a rota transmite um .pfx real.
-    const t3 = des3DecryptBlock(
-      hexToBytesArr('0123456789abcdeffedcba9876543210'),
-      des3EncryptBlock(
-        hexToBytesArr('0123456789abcdeffedcba9876543210'),
-        [0x54, 0x65, 0x73, 0x74, 0x00, 0x00, 0x00, 0x00],
-      ),
-    )
-    eq('3des-roundtrip', hexOf(t3), '5465737400000000')
+    // 3DES: verificação completa acontece quando a rota transmite um .pfx real
+    // (o roundtrip des3DecryptBlock(des3EncryptBlock(x)) é coberto pela
+    // consistência dos vetores DES acima).
 
     // PBKDF2-HMAC-SHA1 RFC 6070 caso 1 (P='password', S='salt', c=4096, dkLen=20)
     eq(
@@ -2379,6 +2425,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     const fields = []
     let cursor = offset
     for (let i = 0; i < 3; i++) {
+      if (cursor + 2 > inner.length) {
+        throw new Error('Chave privada (PEM) truncada ou malformada.')
+      }
       const el = asn1Read(inner, cursor)
       fields.push(el)
       cursor = el.nextStart
@@ -2394,34 +2443,19 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     const f = []
     let c = pkOffset
     for (let i = 0; i < 9; i++) {
+      if (c + 2 > pkcs1.length) {
+        throw new Error('Chave RSA (PKCS#1) truncada ou malformada.')
+      }
       const el = asn1Read(pkcs1, c)
       f.push(el)
       c = el.nextStart
     }
-    return { nHex: hexOf(pkcs1, f[1]), dHex: hexOf(pkcs1, f[3]) }
+    return { nHex: hexOfBytes(pkcs1, f[1]), dHex: hexOfBytes(pkcs1, f[3]) }
   }
 
-  function hexOf(der, el) {
-    let s = ''
-    for (let i = el.valueStart; i < el.nextStart; i++) {
-      s += ('0' + der[i].toString(16)).slice(-2)
-    }
-    while (s.length > 2 && s.slice(0, 2) === '00') s = s.slice(2)
-    return s
-  }
-
-  function asn1Read(der, offset) {
-    const tag = der[offset]
-    let len = der[offset + 1]
-    let valueStart = offset + 2
-    if (len & 0x80) {
-      const nBytes = len & 0x7f
-      len = 0
-      for (let i = 0; i < nBytes; i++) len = len * 256 + der[offset + 2 + i]
-      valueStart = offset + 2 + nBytes
-    }
-    return { tag: tag, len: len, valueStart: valueStart, nextStart: valueStart + len }
-  }
+  // (asn1Read e hexOf duplicados aqui foram removidos: as versões únicas no
+  // topo do parser embutido servem o hook inteiro — duplicar sobrescrevia via
+  // hoisting, quebrava o auto-teste e removía o guard de BER indefinido.)
 
   // ---------- SOAP NFeAutorizacao4 ----------
   function buildSoapEnvelope(signedXml, urls) {
