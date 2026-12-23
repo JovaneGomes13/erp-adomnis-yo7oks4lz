@@ -1905,6 +1905,14 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 
     const cnpjEmit = onlyDigits(emitData.document)
     const ufEmitCode = ufToCode(emitData.uf || emitData.city_code || '')
+    console.log(
+      '[nfe-transmit] buildNfeXml lido: doc=' +
+        cnpjEmit +
+        ' itens=' +
+        (items.length || 0) +
+        ' dest=' +
+        (destData.document || ''),
+    )
     if (!cnpjEmit || cnpjEmit.length !== 14) {
       throw new Error('CNPJ do emitente ausente ou inválido nos dados fiscais da empresa.')
     }
@@ -2099,11 +2107,31 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 
   function jsonOf(v) {
     if (v === null || v === undefined || v === '') return null
-    // Estruturas lidas do record no JSVM são refletidas do Go: round-trip JSON
-    // garante objeto JS puro (acesso .document etc. funciona).
+    // Campo JSON do record chega como slice de bytes do Go (types.JsonRaw):
+    // array-like de números 0-255. Reconstrói a string antes do JSON.parse.
+    if (
+      typeof v === 'object' &&
+      typeof v.length === 'number' &&
+      (v.length === 0 || typeof v[0] === 'number')
+    ) {
+      try {
+        let s = ''
+        for (let i = 0; i < v.length; i++) s += String.fromCharCode(v[i])
+        return JSON.parse(s)
+      } catch (e) {
+        return null
+      }
+    }
     if (typeof v === 'object') {
       try {
-        return JSON.parse(JSON.stringify(v))
+        const obj = JSON.parse(JSON.stringify(v))
+        // Round-trip de slice refletido pode virar array de bytes: decodifica também.
+        if (Array.isArray(obj) && obj.length > 0 && typeof obj[0] === 'number') {
+          let s = ''
+          for (let i = 0; i < obj.length; i++) s += String.fromCharCode(obj[i])
+          return JSON.parse(s)
+        }
+        return obj
       } catch (e) {
         return null
       }
