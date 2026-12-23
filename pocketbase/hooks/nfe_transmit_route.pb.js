@@ -2829,3 +2829,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     })
   }
 })
+
+// Marcador de carregamento (top-level indentado — exigência do deployer de
+// pb_hooks): aparece no stream 'hooks' a cada load/deploy e prova que este
+// arquivo compilou na JSVM com a rota registrada (ausência de 'Invalid module').
+console.log(
+  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido)',
+)
