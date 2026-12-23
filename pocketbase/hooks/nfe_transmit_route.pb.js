@@ -2099,7 +2099,15 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 
   function jsonOf(v) {
     if (v === null || v === undefined || v === '') return null
-    if (typeof v === 'object') return v
+    // Estruturas lidas do record no JSVM são refletidas do Go: round-trip JSON
+    // garante objeto JS puro (acesso .document etc. funciona).
+    if (typeof v === 'object') {
+      try {
+        return JSON.parse(JSON.stringify(v))
+      } catch (e) {
+        return null
+      }
+    }
     try {
       return JSON.parse(String(v))
     } catch {
