@@ -2349,6 +2349,65 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     }
   }
 
+  // Rascunhos criados por versões anteriores podem ter ficado com emit_data
+  // vazio ou incompleto (o preenchimento antigo engolia falhas em silêncio).
+  // Antes de montar o XML, repopula o emitente a partir da empresa da nota —
+  // mesmo preenchimento de createDraftNoteForSale. Só sobrescreve quando o
+  // CNPJ armazenado NÃO é válido (14 dígitos), para não tocar em nota íntegra.
+  function refreshEmitDataFromCompany(note) {
+    const emitData = jsonOf(note.get('emit_data')) || {}
+    if (onlyDigits(emitData.document).length === 14) return
+    const noteCompany = String(note.get('company') || '')
+    if (!noteCompany) return
+    try {
+      const comp = $app.findRecordById('companies', noteCompany)
+      if (!comp) return
+      // endereço: campo estruturado quando existir; senão parseia o texto legado
+      const compStreet = String(comp.get('street') || '')
+      const compNumber = String(comp.get('number') || '')
+      const compDistrict = String(comp.get('neighborhood') || '')
+      const compCity = String(comp.get('city') || '')
+      const compUf = String(comp.get('state') || '')
+      const compCep = String(comp.get('zip_code') || '')
+      let st = compStreet
+      let nu = compNumber
+      let di = compDistrict
+      let ci = compCity
+      let uf = compUf
+      if (!st) {
+        const compEnd = String(comp.get('endereco') || '')
+        const endParts = compEnd.split(',').map(function (s) {
+          return s.trim()
+        })
+        st = endParts[0] || ''
+        if (endParts.length > 1 && !nu) nu = endParts[1]
+        if (endParts.length > 2 && !di) di = endParts.slice(2).join(', ')
+      }
+      if (!uf) uf = 'CE'
+      emitData.name = String(comp.get('name') || '')
+      emitData.document = onlyDigits(String(comp.get('cnpj') || ''))
+      emitData.street = st
+      emitData.number = nu || 'S/N'
+      emitData.complement = String(comp.get('complement') || '')
+      emitData.district = di
+      emitData.city = ci
+      emitData.uf = uf
+      emitData.city_code = ''
+      emitData.cep = onlyDigits(compCep)
+      emitData.phone = String(comp.get('phone') || '')
+      note.set('emit_data', emitData)
+      $app.save(note)
+      console.log('[nfe-transmit] emit_data vazio/invalido — repopulado da empresa ' + noteCompany)
+    } catch (errEmitRefresh) {
+      // não interrompe: a validação do CNPJ em buildNfeXml devolve o erro claro
+      console.log(
+        '[nfe-transmit] refresh do emit_data falhou: ' +
+          ((errEmitRefresh && (errEmitRefresh.message || errEmitRefresh)) ||
+            String(errEmitRefresh)),
+      )
+    }
+  }
+
   // ---------- assinatura XMLDSig enveloped (RSA-SHA1, C14N excl. comments) ----------
   function signXml(xml, privateKeyPem, certPem) {
     const startTag = xml.match(/<infNFe[^>]*>/)
@@ -2772,6 +2831,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           '. Verifique se a senha está correta.',
       })
     }
+
+    // Repopula o emit_data quando o rascunho antigo ficou vazio/incompleto
+    // (bug "CNPJ do emitente ausente ou inválido"): antes de montar o XML,
+    // o emitente é recarregado da empresa da nota.
+    refreshEmitDataFromCompany(note)
 
     // ---------- 3) monta o XML da NFe (modelo 55, leiaute 4.00) ----------
     let xmlOut
