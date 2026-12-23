@@ -1725,27 +1725,40 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       '0c60c80f961f0e71f3a9b524af6012062fe037a6',
     )
 
-    // KDF PKCS#12 (RFC 7292 §B.2) — vetor oficial do Apêndice B (SHA-1, id=1):
-    // passwd BMPString "smeg" (terminador 0000 é adicionado dentro do pkcs12Kdf),
-    // salt 0a58cf64530d823f, iter=1000, 24 bytes → chave do
-    // pbeWithSHAAnd3-KeyTripleDES-CBC (mesmo vetor do BouncyCastle PKCS12Test /
-    // Go x/crypto / wolfSSL test_pkcs12.c). É o caso exato do .pfx do usuário.
+    // KDF PKCS#12 (RFC 7292 §B.2) — vetores OFICIAIS da tabela PKCS12 do OpenSSL
+    // (test/recipes/30-test_evp_data/evppbe.txt, idênticos ao BouncyCastle
+    // PKCS12Test / Go x/crypto, que citam drh-consultancy). É o caso exato do
+    // .pfx do usuário (pbeWithSHAAnd3-KeyTripleDES-CBC, SHA-1).
+    // ATENÇÃO: 27e90d7e...5e9d5fe3d62b73aa é o vetor SHA-256/iter=1 do wolfSSL —
+    // NÃO é o valor SHA-1/iter=1000; a confusão anterior fez o selftest validar
+    // o KDF contra o número errado.
+    // Vetor 1: passwd BMP "smeg" (0073006D006500670000; o terminador 0000 é
+    // adicionado dentro do pkcs12Kdf), salt 0a58cf64530d823f, iter=1.
     eq(
-      'pkcs12-kdf-smeg-key',
-      hexOf(
-        pkcs12Kdf(sha1RawBytes, 20, 64, 1, 'smeg', hexToBytesArr('0a58cf64530d823f'), 1000, 24),
-      ),
-      '27e90d7ed5a1c411ba878bc090f5cebe5e9d5fe3d62b73aa',
+      'pkcs12-kdf-smeg-id1',
+      hexOf(pkcs12Kdf(sha1RawBytes, 20, 64, 1, 'smeg', hexToBytesArr('0a58cf64530d823f'), 1, 24)),
+      '8aaae6297b6cb04642ab5b077851284eb7128f1a2a7fbca3',
     )
-    // id=2 (IV, 8 bytes) segue o MESMO caminho de derivação, só muda o byte de
-    // propósito (2 em vez de 1). Valor derivado registrado no log para
-    // conferência externa — sem assert, para não gerar falso negativo no
-    // selftest caso o parágrafo B citado divergisse de fonte a fonte.
-    console.log(
-      '[nfe-transmit] KDF RFC7292 id=2 IV(smeg)=' +
-        hexOf(
-          pkcs12Kdf(sha1RawBytes, 20, 64, 2, 'smeg', hexToBytesArr('0a58cf64530d823f'), 1000, 8),
-        ),
+    eq(
+      'pkcs12-kdf-smeg-id2',
+      hexOf(pkcs12Kdf(sha1RawBytes, 20, 64, 2, 'smeg', hexToBytesArr('0a58cf64530d823f'), 1, 8)),
+      '79993dfe048d3b76',
+    )
+    // Vetor 2: passwd BMP "queeg", salt 1682c0fc5b3f7ec5, iter=1000 (id=1).
+    eq(
+      'pkcs12-kdf-queeg-id1',
+      hexOf(
+        pkcs12Kdf(sha1RawBytes, 20, 64, 1, 'queeg', hexToBytesArr('1682c0fc5b3f7ec5'), 1000, 24),
+      ),
+      '483dd6e919d7de2e8e648ba8f862f3fbfbdc2bcb2c02957f',
+    )
+    // Vetor 3: passwd BMP "queeg", salt 263216fcc2fab31c, iter=1000 (id=3/MAC).
+    eq(
+      'pkcs12-kdf-queeg-id3',
+      hexOf(
+        pkcs12Kdf(sha1RawBytes, 20, 64, 3, 'queeg', hexToBytesArr('263216fcc2fab31c'), 1000, 20),
+      ),
+      '5ec4c7a80df652294c3925b6489a7ab857c83476',
     )
 
     // AES-128 decrypt — FIPS 197 Appendix C.1 known answer:
@@ -3191,11 +3204,12 @@ console.log(
 // aparece nos logs (source: hooks) imediatamente após o deploy, sem depender
 // de um POST. Repete em forma compacta o SHA-1 e o KDF — as versões canônicas
 // vivem DENTRO do callback da rota (declarações de topo não são visíveis de
-// dentro dos callbacks nesta JSVM) — e confere o vetor oficial do Apêndice B
-// do RFC 7292 (mesmo vetor do BouncyCastle PKCS12Test, Go x/crypto/pkcs12 e
-// wolfSSL test_pkcs12.c): BMPString "smeg" (terminador 0000 embutido no KDF),
-// salt 0a58cf64530d823f, iter=1000, id=1, 24 bytes → chave do
-// pbeWithSHAAnd3-KeyTripleDES-CBC, o caso exato do .pfx do usuário.
+// dentro dos callbacks nesta JSVM) — e confere o vetor oficial da tabela
+// PKCS12 do OpenSSL (evppbe.txt = RFC 7292 Apêndice B): BMPString "smeg"
+// (terminador 0000 embutido no KDF), salt 0a58cf64530d823f, iter=1, id=1,
+// 24 bytes → 8aaae629...2a7fbca3 (id=2/IV → 79993dfe048d3b76).
+// ATENÇÃO: 27e90d7e...62b73aa é o vetor SHA-256/iter=1 do wolfSSL — nunca usar
+// aqui como esperado de SHA-1.
 try {
   var kdfSha1Load = function (bytes) {
     var h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
@@ -3296,18 +3310,18 @@ try {
     return s
   }
   var kdfSaltLoad = [0x0a, 0x58, 0xcf, 0x64, 0x53, 0x0d, 0x82, 0x3f]
-  var kdfGotLoad = hexLoad(kdfPkcs12Load(kdfSha1Load, 20, 64, 1, 'smeg', kdfSaltLoad, 1000, 24))
-  var kdfIvLoad = hexLoad(kdfPkcs12Load(kdfSha1Load, 20, 64, 2, 'smeg', kdfSaltLoad, 1000, 8))
-  if (kdfGotLoad === '27e90d7ed5a1c411ba878bc090f5cebe5e9d5fe3d62b73aa') {
+  var kdfGotLoad = hexLoad(kdfPkcs12Load(kdfSha1Load, 20, 64, 1, 'smeg', kdfSaltLoad, 1, 24))
+  var kdfIvLoad = hexLoad(kdfPkcs12Load(kdfSha1Load, 20, 64, 2, 'smeg', kdfSaltLoad, 1, 8))
+  if (kdfGotLoad === '8aaae6297b6cb04642ab5b077851284eb7128f1a2a7fbca3') {
     console.log(
-      '[nfe-transmit] KDF RFC7292 (carga) OK — vetor smeg id=1 confere (chave 3DES, iter=1000); id=2 IV=' +
+      '[nfe-transmit] KDF RFC7292 (carga) OK — vetor smeg id=1 confere (chave 3DES, iter=1, SHA-1); id=2 IV=' +
         kdfIvLoad,
     )
   } else {
     console.error(
       '[nfe-transmit] KDF RFC7292 (carga) FALHOU — got ' +
         kdfGotLoad +
-        ', want 27e90d7ed5a1c411ba878bc090f5cebe5e9d5fe3d62b73aa',
+        ', want 8aaae6297b6cb04642ab5b077851284eb7128f1a2a7fbca3',
     )
   }
 } catch (errKdfLoad) {
