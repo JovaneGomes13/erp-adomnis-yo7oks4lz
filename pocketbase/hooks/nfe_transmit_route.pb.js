@@ -1782,6 +1782,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     try {
       return $security.decrypt(passwordEnc, key) || ''
     } catch (err) {
+      console.log('[nfe-transmit] decryptStoredPassword falhou: ' + (err.message || err))
       return ''
     }
   }
@@ -2668,19 +2669,34 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     return signedXml.substring(start, end + 6)
   }
 
-  function soapSend(url, soapBody, pem, soapAction) {
-    const resp = $httpClient.send({
-      url: url,
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/soap+xml; charset=utf-8; action=' + soapAction,
-        SOAPAction: soapAction,
-      },
-      body: soapBody,
-      tlsClientCert: pem.cert,
-      tlsClientKey: pem.key,
-      timeout: 45,
-    })
+  function soapSend(url, soapBody, certPath, keyPath, soapAction) {
+    // $http.send (JSVM): mTLS via tlsClientCert/tlsClientKey = CAMINHOS de
+    // arquivo no disco (PEM já gravado pela etapa soap do handler). Não existe
+    // $httpClient na JSVM — a chamada antiga morria com erro 500 silencioso
+    // antes mesmo de sair daqui.
+    let resp
+    try {
+      resp = $http.send({
+        url: url,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/soap+xml; charset=utf-8; action=' + soapAction,
+          SOAPAction: soapAction,
+        },
+        body: soapBody,
+        tlsClientCert: certPath,
+        tlsClientKey: keyPath,
+        timeout: 45,
+      })
+    } finally {
+      // nenhum artefato de chave privada sobra no disco após a chamada
+      try {
+        $os.remove(certPath)
+      } catch (errC1) {}
+      try {
+        $os.remove(keyPath)
+      } catch (errC2) {}
+    }
     if (resp.statusCode >= 400) {
       throw new Error('HTTP ' + resp.statusCode + ' da SEFAZ: ' + String(resp.body).slice(0, 300))
     }
@@ -2872,6 +2888,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     try {
       pfxData = resolveCertPfxBytes(certRec)
     } catch (errResolve) {
+      console.log(
+        '[nfe-transmit] ERRO na etapa certificado (leitura do .pfx): ' +
+          (errResolve.message || errResolve),
+      )
       return e.json(400, {
         ok: false,
         error: 'Falha ao acessar arquivo do certificado: ' + (errResolve.message || errResolve),
@@ -2883,6 +2903,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     try {
       pem = pfxBytesToPem(pfxData.bytes, passphrase)
     } catch (errPem) {
+      console.log(
+        '[nfe-transmit] ERRO na etapa certificado (extração PEM do .pfx): ' +
+          (errPem.message || errPem),
+      )
       return e.json(400, {
         ok: false,
         error:
@@ -2892,6 +2916,16 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       })
     }
 
+    console.log(
+      '[nfe-transmit] etapa certificado — PEM extraído do .pfx (path=' +
+        String(pfxData.path || '') +
+        ', key=' +
+        String(pem.key.length) +
+        ' chars, cert=' +
+        String(pem.cert.length) +
+        ' chars)',
+    )
+
     // Repopula o emit_data quando o rascunho antigo ficou vazio/incompleto
     // (bug "CNPJ do emitente ausente ou inválido"): antes de montar o XML,
     // o emitente é recarregado da empresa da nota.
@@ -2900,8 +2934,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     // ---------- 3) monta o XML da NFe (modelo 55, leiaute 4.00) ----------
     let xmlOut
     try {
+      console.log('[nfe-transmit] etapa xml — montando o XML da NFe (leiaute 4.00)')
       xmlOut = buildNfeXml(note, emitter, ambiente)
     } catch (errXml) {
+      console.log('[nfe-transmit] ERRO na etapa xml (buildNfeXml): ' + (errXml.message || errXml))
       return e.json(400, {
         ok: false,
         error: 'Falha ao montar o XML da NFe: ' + (errXml.message || errXml),
@@ -2911,8 +2947,14 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     // Assina (XMLDSig enveloped, RSA-SHA1) — pure JS
     let signed
     try {
+      console.log(
+        '[nfe-transmit] etapa assinatura — assinando o XML (RSA-SHA1, chave PEM de ' +
+          String(pem.key.length) +
+          ' chars)',
+      )
       signed = signXml(xmlOut.xml, pem.key, pem.cert)
     } catch (errSign) {
+      console.log('[nfe-transmit] ERRO na etapa assinatura: ' + (errSign.message || errSign))
       return e.json(400, {
         ok: false,
         error: 'Falha ao assinar o XML da NFe: ' + (errSign.message || errSign),
@@ -2928,7 +2970,15 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       if (!note.get('series')) note.set('series', String(xmlOut.serie))
       note.set('status', 'processando')
       $app.save(note)
+      console.log(
+        '[nfe-transmit] etapa persist — XML assinado gravado na nota (' +
+          signed.length +
+          ' chars, status=processando)',
+      )
     } catch (errSave) {
+      console.log(
+        '[nfe-transmit] ERRO na etapa persist (save da nota): ' + (errSave.message || errSave),
+      )
       return e.json(500, {
         ok: false,
         error: 'Falha ao salvar o XML assinado na nota: ' + (errSave.message || errSave),
@@ -2937,12 +2987,68 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 
     // ---------- 4) SOAP NFeAutorizacao4 ----------
     const urls = sefazUrl(ambiente)
-    const soap = buildSoapEnvelope(signed, urls)
 
-    let soapResp
+    // mTLS: $http.send lê cert/key de CAMINHOS no disco (não aceita PEM em
+    // memória e NÃO existe $httpClient na JSVM) — mesmo padrão da rota NFS-e.
+    let soap = ''
+    let soapResp = ''
+    let pemCertPath = ''
+    let pemKeyPath = ''
     try {
-      soapResp = soapSend(urls.nfeAutorizacao, soap, pem, urls.action)
+      soap = buildSoapEnvelope(signed, urls)
+
+      const pfxDir = String(pfxData.path || '').replace(/\/[^/]+$/, '')
+      const candDirs = []
+      if (pfxDir) candDirs.push(pfxDir)
+      try {
+        const tmpDir = String($os.tempDir() || '')
+        if (tmpDir) candDirs.push(tmpDir)
+      } catch (errTmp) {}
+      candDirs.push('pb_data')
+      const mtlsBase = 'nfe_mtls_' + $security.randomString(10)
+      const triedDirs = []
+      for (let di = 0; di < candDirs.length; di++) {
+        const cPath = candDirs[di] + '/' + mtlsBase
+        try {
+          $os.writeFile(cPath + '.crt', pem.cert)
+          $os.writeFile(cPath + '.key', pem.key)
+          pemCertPath = cPath + '.crt'
+          pemKeyPath = cPath + '.key'
+          triedDirs.push(candDirs[di] + ' -> OK')
+          break
+        } catch (errW) {
+          triedDirs.push(candDirs[di] + ' -> ' + String(errW).slice(0, 80))
+        }
+      }
+      if (!pemCertPath) {
+        throw new Error(
+          'sem diretório gravável para preparar o mTLS (testados: ' + triedDirs.join(' | ') + ')',
+        )
+      }
+      console.log(
+        '[nfe-transmit] etapa soap — enviando NFeAutorizacao4 à SEFAZ (' +
+          urls.nfeAutorizacao +
+          ', envelope=' +
+          soap.length +
+          ' chars, mTLS=' +
+          pemCertPath +
+          ')',
+      )
+      soapResp = soapSend(urls.nfeAutorizacao, soap, pemCertPath, pemKeyPath, urls.action)
+      console.log(
+        '[nfe-transmit] etapa parse — resposta recebida (' +
+          soapResp.length +
+          ' chars), interpretando cStat/xMotivo',
+      )
     } catch (errSoap) {
+      // limpa os PEMs do mTLS (caso tenham chegado a ser gravados)
+      try {
+        if (pemCertPath) $os.remove(pemCertPath)
+      } catch (errCl1) {}
+      try {
+        if (pemKeyPath) $os.remove(pemKeyPath)
+      } catch (errCl2) {}
+      console.log('[nfe-transmit] ERRO na etapa soap/envio: ' + (errSoap.message || errSoap))
       // Erro de COMUNICAÇÃO (sem credenciamento na SEFAZ, timeout, rede): registra
       // como 'erro' na nota com motivo legível e responde 200 ok:false.
       const motivo = 'Erro de comunicação com a SEFAZ: ' + (errSoap.message || errSoap)
@@ -2951,6 +3057,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         note.set('motivo_rejeicao', motivo)
         $app.save(note)
       } catch (saveErr) {
+        console.log(
+          '[nfe-transmit] ERRO ao registrar o erro de comunicação na nota: ' +
+            (saveErr.message || saveErr),
+        )
         return e.json(500, {
           ok: false,
           error: motivo + ' (e falha ao registrar: ' + (saveErr.message || saveErr) + ')',
@@ -2966,6 +3076,16 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 
     // ---------- 5) interpreta o retorno ----------
     const parsed = parseAutorizacaoRet(soapResp)
+    console.log(
+      '[nfe-transmit] etapa retorno — cStat=' +
+        (parsed.cStat || '(vazio)') +
+        ' xMotivo=' +
+        (parsed.xMotivo || '(vazio)') +
+        ' nProt=' +
+        (parsed.nProt || '(vazio)') +
+        ' nRec=' +
+        (parsed.nRec || '(vazio)'),
+    )
     try {
       if (parsed.cStat === '100' || parsed.cStat === '104') {
         note.set('status', 'autorizada')
@@ -3003,12 +3123,20 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         note_id: note.id,
       })
     } catch (errParseSave) {
+      console.log(
+        '[nfe-transmit] ERRO ao gravar o retorno da SEFAZ: ' +
+          (errParseSave.message || errParseSave),
+      )
       return e.json(500, {
         ok: false,
         error: 'Falha ao gravar o retorno da SEFAZ: ' + (errParseSave.message || errParseSave),
       })
     }
   } catch (errFatal) {
+    console.log(
+      '[nfe-transmit] ERRO FATAL não tratado (fora das etapas): ' +
+        (errFatal.message || String(errFatal)),
+    )
     return e.json(500, {
       ok: false,
       error: 'Erro interno na transmissão: ' + (errFatal.message || String(errFatal)),
