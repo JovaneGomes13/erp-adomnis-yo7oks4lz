@@ -470,9 +470,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       13, 6, 15, 0, 9, 10, 4, 5, 3,
     ],
     [
-      12, 1, 10, 15, 9, 2, 6, 8, 0, 13, 3, 4, 14, 7, 5, 11, 10, 15, 4, 2, 7, 12, 9, 5, 6, 11, 1, 3,
-      11, 12, 0, 5, 9, 5, 6, 3, 4, 2, 14, 11, 6, 7, 12, 0, 13, 10, 8, 15, 1, 4, 2, 8, 9, 15, 5, 3,
-      12, 13, 7, 0, 14, 10, 0, 6,
+      12, 1, 10, 15, 9, 2, 6, 8, 0, 13, 3, 4, 14, 7, 5, 11, 10, 15, 4, 2, 7, 12, 9, 5, 6, 1, 13, 14,
+      0, 11, 3, 8, 9, 14, 15, 5, 2, 8, 12, 3, 7, 0, 4, 10, 1, 13, 11, 6, 4, 3, 2, 12, 9, 5, 15, 10,
+      11, 14, 1, 7, 6, 0, 8, 13,
     ],
     [
       4, 11, 2, 14, 15, 0, 8, 13, 3, 12, 9, 7, 5, 10, 6, 1, 13, 0, 11, 7, 4, 9, 1, 10, 14, 3, 5, 12,
@@ -982,7 +982,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 
     let hashFn = null
     let u = 20
-    let v = 8
+    // v = tamanho do bloco de entrada do hash (RFC 7292 §B.2): 64 bytes para
+    // SHA-1 e MD5. Antes estava 8 — o KDF saía errado e o 3DES descriptografava
+    // lixo (primeiro byte 0x27 em vez de SEQUENCE 0x30).
+    let v = 64
     let keyLen = 0
     let ivLen = 0
     let blockFn = null
@@ -993,7 +996,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // pbeWithSHAAnd3-KeyTripleDES-CBC / pbeWithMD5And3DES-CBC
       hashFn = oid === '1.2.840.113549.1.12.1.3' ? sha1RawBytes : md5RawBytes
       u = oid === '1.2.840.113549.1.12.1.3' ? 20 : 16
-      v = 8
+      v = 64
       keyLen = 24
       ivLen = 8
       blockFn = des3DecryptBlock
@@ -1001,7 +1004,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // pbeWithSHAAnd40-bitRC2-CBC / pbeWithMD2AndRC2-CBC (raro)
       hashFn = oid === '1.2.840.113549.1.12.1.5' ? sha1RawBytes : md5RawBytes
       u = oid === '1.2.840.113549.1.12.1.5' ? 20 : 16
-      v = 8
+      v = 64
       keyLen = 5
       ivLen = 8
       blockFn = null // RC2 com keyLen 5 → precisa do effBits; tratado abaixo
@@ -1009,7 +1012,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // pbeWithSHAAnd128BitRC2-CBC
       hashFn = sha1RawBytes
       u = 20
-      v = 8
+      v = 64
       keyLen = 16
       ivLen = 8
       blockFn = null
