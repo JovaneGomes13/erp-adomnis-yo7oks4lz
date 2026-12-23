@@ -638,7 +638,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     for (let i = T; i < 128; i++) L[i] = RC2_PITABLE[(L[i - 1] + L[i - T]) & 0xff]
     const T8 = Math.floor((effKeyBits + 7) / 8)
     let TM = 255
-    if (effKeyBits < T8 * 8) TM = 255 - Math.pow(2, T8 * 8 - effKeyBits) + 1
+    // RFC 2268 §2: TM = 255 MOD 2^(8 + T1 - 8*T8) — para T1 < 8*T8 isso é
+    // 2^(8+T1-8*T8) - 1 (T1=63 → 0x7f; antes estava 254, o vetor rc2-63 divergia)
+    if (effKeyBits < T8 * 8) TM = Math.pow(2, 8 + effKeyBits - 8 * T8) - 1
     L[128 - T8] = RC2_PITABLE[L[128 - T8] & TM]
     for (let i = 127 - T8; i >= 0; i--) L[i] = RC2_PITABLE[(L[i + 1] ^ L[i + T8]) & 0xff]
     const K = new Array(64)
@@ -1030,10 +1032,14 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         iv,
       )
     } else {
-      const effBits = keyLen === 5 ? 40 : 64
+      // pbeWithSHAAnd128BitRC2-CBC → 128 bits efetivos; 40-bit RC2 → 40
+      const effBits = keyLen === 5 ? 40 : keyLen * 8
       plain = rc2CbcDecrypt(key, effBits, dataBytes, iv)
     }
-    return { plain: plain, iterations: kdfIters, salt: kdfSalt }
+    // Retorna os BYTES em claro (os chamadores aplicam stripPkcs7 por conta
+    // própria) — antes retornava {plain:...} e o stripPkcs7 do chamador caía
+    // sobre um objeto, corrompendo a chave.
+    return plain
   }
 
   function readAsn1Int(der, el) {
@@ -1340,39 +1346,44 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       }
       lastSeenBags.push(bagOid + ':' + valueOid)
 
-      if (bagOid === '1.2.840.113549.1.12.10.1.2') {
-        // pkcs-12keyBag / pkcs8ShroudedKeyBag
-        if (valueOid === '1.2.840.113549.1.5.13') {
-          // EncryptedPrivateKeyInfo(PBES2)
-          const epKids = asn1Children(der, bv2[1])
-          if (epKids.length < 2) continue
-          const alg3Kids = asn1Children(der, epKids[0])
-          if (alg3Kids.length < 2) continue
-          const dec = pbes2Decrypt(der, alg3Kids[1], asn1BytesOf(der, epKids[1]), passwordGlobal)
-          setKeyInfo(stripPkcs7(dec))
-        } else if (valueOid.indexOf('1.2.840.113549.1.12.1.') === 0) {
-          // EncryptedPrivateKeyInfo(PKCS12-PBE)
-          const epKids = asn1Children(der, bv2[1])
-          if (epKids.length < 2) continue
-          const alg3Kids = asn1Children(der, epKids[0])
-          if (alg3Kids.length < 2) continue
-          const dec = pkcs12PbeDecrypt(
-            valueOid,
-            der,
-            alg3Kids[1],
-            asn1BytesOf(der, epKids[1]),
-            passwordGlobal,
-          )
-          setKeyInfo(stripPkcs7(dec))
-        } else if (valueOid === '1.2.840.113549.1.7.1') {
-          // keyBag: PKCS#8 claro
-          if (bv2.length < 2) throw new Error('keyBag sem conteúdo PKCS#8.')
-          setKeyInfo(asn1BytesOf(der, bv2[1]))
-        } else {
-          // bag de chave com OID desconhecido — tenta PKCS#8 claro mesmo assim
-          if (bv2.length < 2) throw new Error('Bag de chave privada sem conteúdo PKCS#8.')
-          setKeyInfo(asn1BytesOf(der, bv2[1]))
+      if (bagOid === '1.2.840.113549.1.12.10.1.1') {
+        // pkcs-12keyBag (RFC 7292 §4.2.1): bagValue = PrivateKeyInfo (PKCS#8 claro)
+        lastKeyBagAlg = 'keyBag (PKCS#8 claro)'
+        setKeyInfo(pkcs8Normalize(asn1BytesOf(der, bagSeqEl)))
+      } else if (bagOid === '1.2.840.113549.1.12.10.1.2') {
+        // pkcs8ShroudedKeyBag (RFC 7292 §4.2.2): bagValue = EncryptedPrivateKeyInfo
+        //   SEQUENCE { AlgorithmIdentifier SEQUENCE { pbeOID, params },
+        //              encryptedData OCTET STRING }
+        // ATENÇÃO: bv2[0] é a AlgorithmIdentifier (SEQUENCE), NÃO um OID —
+        // decodificá-lo como OID dava lixo e o código caia no fallback que
+        // entregava o ciphertext cru como se fosse PKCS#8
+        // ("PrivateKeyInfo (PKCS#8) incompleto").
+        const epKids = asn1Children(der, bagSeqEl)
+        if (epKids.length < 2) {
+          lastKeyBagAlg = 'pkcs8ShroudedKeyBag (EncryptedPrivateKeyInfo incompleto)'
+          continue
         }
+        const algIdKids = asn1Children(der, epKids[0])
+        if (algIdKids.length < 2) {
+          lastKeyBagAlg = 'pkcs8ShroudedKeyBag (AlgorithmIdentifier incompleto)'
+          continue
+        }
+        const pbeOid = asn1OidToString(der, algIdKids[0])
+        lastKeyBagAlg = 'pkcs8ShroudedKeyBag alg=' + pbeOid
+        const cipherBytes = asn1BytesOf(der, epKids[1])
+        let dec
+        if (pbeOid === '1.2.840.113549.1.5.13') {
+          // PBES2/PBKDF2
+          dec = pbes2Decrypt(der, algIdKids[1], cipherBytes, passwordGlobal)
+        } else if (pbeOid.indexOf('1.2.840.113549.1.12.1.') === 0) {
+          // PKCS12-PBE (SHA1+3DES, SHA1+RC2 40/128, MD5+3DES...)
+          dec = pkcs12PbeDecrypt(pbeOid, der, algIdKids[1], cipherBytes, passwordGlobal)
+        } else {
+          throw new Error('Algoritmo do pkcs8ShroudedKeyBag não suportado: ' + pbeOid)
+        }
+        dec = stripPkcs7(dec)
+        lastKeyInfoLen = dec.length
+        setKeyInfo(pkcs8Normalize(dec))
       } else if (bagOid === '1.2.840.113549.1.12.10.1.3') {
         // certBag — RFC 7292 §4.2.3:
         //   CertBag ::= SEQUENCE { certId OID, certValue [0] EXPLICIT OCTET STRING }
@@ -1418,6 +1429,47 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // quando o certificado X.509 não é encontrado (próximo teste diz o que o
   // parser enxergou na estrutura).
   let lastSeenBags = []
+  // Diagnóstico do bag da chave: algoritmo/OID lido e tamanho do plaintext —
+  // entram no erro quando a PrivateKeyInfo não valida (mesma técnica do
+  // lastSeenBags dos certificados).
+  let lastKeyBagAlg = ''
+  let lastKeyInfoLen = 0
+
+  // O DER descriptografado do bag de chave pode vir com wrap de OCTET STRING
+  // (ou duplo wrap) antes da SEQUENCE da PrivateKeyInfo — desembrulhar.
+  function pkcs8Normalize(bytes) {
+    let b = bytes
+    let guard = 0
+    while (b && b.length > 2 && b[0] === 0x04 && guard < 3) {
+      const os = asn1Read(b, 0)
+      if (!os || os.nextStart > b.length) break
+      b = b.slice(os.valueStart, os.nextStart)
+      guard++
+    }
+    return b
+  }
+
+  // Valida a PrivateKeyInfo (PKCS#8): SEQUENCE { version 0, AlgorithmIdentifier,
+  // privateKey OCTET STRING } — lança erro com o que foi encontrado.
+  function validatePkcs8(der) {
+    if (!der || typeof der.length !== 'number' || der.length < 8) {
+      throw new Error('PKCS#8 vazio ou curto (' + ((der && der.length) || 0) + ' bytes)')
+    }
+    if (der[0] !== 0x30) {
+      throw new Error('PKCS#8 não começa com SEQUENCE (primeiro byte 0x' + hexOf([der[0]]) + ')')
+    }
+    const seq = asn1Read(der, 0)
+    const kids = asn1Children(der, seq)
+    if (kids.length < 3) {
+      throw new Error('PrivateKeyInfo com ' + kids.length + ' campos (esperados >= 3)')
+    }
+    if (readAsn1Int(der, kids[0]) !== 0) {
+      throw new Error('version da PrivateKeyInfo != 0')
+    }
+    if (kids[2].tag !== 0x04) {
+      throw new Error('privateKey não é OCTET STRING (tag 0x' + hexOf([kids[2].tag]) + ')')
+    }
+  }
 
   function extractCertAndKeyFromPfx(pfxBytes, password) {
     passwordGlobal = String(password || '')
@@ -1439,6 +1491,37 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     // Casamento cert ↔ chave (RFC 5280): compara a chave pública do certificado
     // com a chave privada (n^e do RSA); cai para o primeiro cert quando não der.
     const keyPkcs8 = res.keyInfoBytes
+    // Diagnóstico: valida a PrivateKeyInfo ANTES de usar; se inválida, o erro
+    // traz algoritmo/OID do bag da chave, tamanho do plaintext e bags vistos.
+    try {
+      validatePkcs8(keyPkcs8)
+    } catch (errPk8) {
+      const vistos = (lastSeenBags && lastSeenBags.join(', ')) || 'nenhum SafeBag reconhecido'
+      const tamPlain = lastKeyInfoLen || (keyPkcs8 && keyPkcs8.length) || 0
+      console.log(
+        'pkcs12: chave privada inválida — ' +
+          (errPk8.message || errPk8) +
+          '; bag da chave: ' +
+          (lastKeyBagAlg || '?') +
+          '; plaintext=' +
+          tamPlain +
+          ' bytes' +
+          '; bags vistos: ' +
+          vistos,
+      )
+      throw new Error(
+        'Chave privada inválida no arquivo .pfx (' +
+          (errPk8.message || errPk8) +
+          '; algoritmo do bag da chave: ' +
+          (lastKeyBagAlg || '?') +
+          '; plaintext=' +
+          tamPlain +
+          ' bytes' +
+          '; bags: ' +
+          vistos +
+          '). Verifique se a senha está correta.',
+      )
+    }
     let chosen = res.certs[0]
     try {
       const rsaPriv = rsaPrivParamsFromPkcs8(keyPkcs8)
@@ -1548,12 +1631,15 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     )
     // MD5('abc')
     eq('md5-abc', hexOf(md5RawBytes([0x61, 0x62, 0x63])), '900150983cd24fb0d6963f7d28e17f72')
-    // HMAC-SHA1 RFC 2202 #1
+    // HMAC-SHA1 RFC 2202 #1 — a chave do vetor são VINTE bytes 0x0b
     eq(
       'hmac-sha1-1',
       hexOf(
         hmacSha1(
-          [0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b],
+          [
+            0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b,
+            0x0b, 0x0b, 0x0b, 0x0b, 0x0b, 0x0b,
+          ],
           [0x48, 0x69, 0x20, 0x54, 0x68, 0x65, 0x72, 0x65],
         ),
       ),
