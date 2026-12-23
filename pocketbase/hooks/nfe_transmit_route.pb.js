@@ -1273,17 +1273,24 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         if (edKids.length < 2) continue
         const eci2 = asn1Children(safeContentBytes, edKids[1])
         if (eci2.length < 3) continue
-        // EncryptedContentInfo: [contentType, alg, OCTET STRING cifrado];
-        // com a opção de conteúdo ausente o cipher chega como OCTET STRING.
+        // EncryptedContentInfo: [contentType, alg, [0] EXPLICIT OCTET STRING
+        // cifrado]; alguns geradores trazem a OCTET STRING direto (sem o wrap
+        // [0]) — desembrulhar antes de pegar os bytes cifrados, senão o header
+        // A0/04 entra na cifra e a descriptografia sai corrompida.
         const alg2Kids = asn1Children(safeContentBytes, eci2[1])
         if (alg2Kids.length < 2) continue
         const oid2 = asn1OidToString(safeContentBytes, alg2Kids[0])
+        let cipherOctet2 = eci2[2]
+        if (cipherOctet2 && cipherOctet2.tag !== 0x04) {
+          const ciphKids2 = asn1Children(safeContentBytes, cipherOctet2)
+          if (ciphKids2.length > 0 && ciphKids2[0].tag === 0x04) cipherOctet2 = ciphKids2[0]
+        }
         let dec
         if (oid2 === '1.2.840.113549.1.5.13') {
           dec = pbes2Decrypt(
             safeContentBytes,
             alg2Kids[1],
-            asn1BytesOf(safeContentBytes, eci2[2]),
+            asn1BytesOf(safeContentBytes, cipherOctet2),
             password,
           )
         } else if (oid2.indexOf('1.2.840.113549.1.12.1.') === 0) {
@@ -1291,7 +1298,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             oid2,
             safeContentBytes,
             alg2Kids[1],
-            asn1BytesOf(safeContentBytes, eci2[2]),
+            asn1BytesOf(safeContentBytes, cipherOctet2),
             password,
           )
         } else {
@@ -1322,9 +1329,16 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       const bagSeqEl = bvKids.length === 1 ? bvKids[0] : bagValueEl
       const bv2 = asn1Children(der, bagSeqEl)
       if (bv2.length < 1) {
-        throw new Error('Bag PKCS#12 sem conteúdo reconhecível (' + bagOid + ').')
+        lastSeenBags.push(bagOid + ' (sem conteúdo)')
+        continue
       }
-      const valueOid = asn1OidToString(der, bv2[0])
+      let valueOid = ''
+      try {
+        valueOid = asn1OidToString(der, bv2[0])
+      } catch (errVo) {
+        valueOid = '(oid ilegível)'
+      }
+      lastSeenBags.push(bagOid + ':' + valueOid)
 
       if (bagOid === '1.2.840.113549.1.12.10.1.2') {
         // pkcs-12keyBag / pkcs8ShroudedKeyBag
@@ -1360,23 +1374,37 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           setKeyInfo(asn1BytesOf(der, bv2[1]))
         }
       } else if (bagOid === '1.2.840.113549.1.12.10.1.3') {
-        // certBag
-        const cvKids = asn1Children(der, bv2[1])
-        if (cvKids.length < 2) continue
-        const certTypeOid = asn1OidToString(der, cvKids[0])
-        if (
-          certTypeOid === '1.2.840.113549.1.9.22.1' ||
-          certTypeOid === '1.2.840.113549.1.9.22.2'
-        ) {
-          // x509Certificate/sdsiCertificate: OCTET STRING com o DER do cert
-          const certBytes = asn1BytesOf(der, cvKids[1])
-          let certDer = certBytes
-          if (certBytes.length > 0 && certBytes[0] === 0x04) {
-            const os2 = asn1Read(certBytes, 0)
-            certDer = certBytes.slice(os2.valueStart, os2.nextStart)
+        // certBag — RFC 7292 §4.2.3:
+        //   CertBag ::= SEQUENCE { certId OID, certValue [0] EXPLICIT OCTET STRING }
+        // O tipo do certificado é o certId (aqui valueOid, lido de bv2[0]):
+        //   1.2.840.113549.1.9.22.1 = x509Certificate
+        //   1.2.840.113549.1.9.22.2 = sdsiCertificate
+        // O DER do certificado X.509 fica na OCTET STRING dentro do [0].
+        if (valueOid === '1.2.840.113549.1.9.22.1' || valueOid === '1.2.840.113549.1.9.22.2') {
+          let certDer = null
+          let cvInner = []
+          try {
+            cvInner = asn1Children(der, bv2[1])
+          } catch (errCv) {
+            cvInner = []
+          }
+          if (cvInner.length === 1 && cvInner[0].tag === 0x04) {
+            // caminho comum: certValue [0] EXPLICIT → OCTET STRING com o DER
+            certDer = asn1BytesOf(der, cvInner[0])
+          } else if (bv2[1].tag === 0x04) {
+            // variação: certValue já é a própria OCTET STRING (sem o wrap [0])
+            certDer = asn1BytesOf(der, bv2[1])
+          } else {
+            // variação: certValue [0] IMPLICIT (octets do DER direto no valor)
+            certDer = asn1BytesOf(der, bv2[1])
+          }
+          // alguns geradores aninham a OCTET STRING duas vezes
+          if (certDer && certDer.length > 0 && certDer[0] === 0x04) {
+            const os2 = asn1Read(certDer, 0)
+            certDer = certDer.slice(os2.valueStart, os2.nextStart)
           }
           // só interessa SEQUENCE (certificado X.509 de verdade)
-          if (certDer.length > 0 && certDer[0] === 0x30) certs.push(certDer)
+          if (certDer && certDer.length > 0 && certDer[0] === 0x30) certs.push(certDer)
         }
       }
     }
@@ -1386,15 +1414,26 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // PBES2; variável de módulo setada antes de cada readPfx (JSVM sem closures
   // complexas).
   let passwordGlobal = ''
+  // Diagnóstico: OIDs dos SafeBags vistos na última leitura do .pfx — logados
+  // quando o certificado X.509 não é encontrado (próximo teste diz o que o
+  // parser enxergou na estrutura).
+  let lastSeenBags = []
 
   function extractCertAndKeyFromPfx(pfxBytes, password) {
     passwordGlobal = String(password || '')
+    lastSeenBags = []
     const res = readPfx(pfxBytes, passwordGlobal)
     if (!res.keyInfoBytes) {
       throw new Error('Chave privada não encontrada no arquivo .pfx.')
     }
     if (!res.certs.length) {
-      throw new Error('Certificado X.509 não encontrado no arquivo .pfx.')
+      const vistos = (lastSeenBags && lastSeenBags.join(', ')) || 'nenhum SafeBag reconhecido'
+      console.log('pkcs12: certificado X.509 não encontrado — SafeBags/OIDs vistos: ' + vistos)
+      throw new Error(
+        'Certificado X.509 não encontrado no arquivo .pfx (bags vistos: ' +
+          vistos +
+          '). Verifique se a senha está correta e se o arquivo contém o certificado.',
+      )
     }
 
     // Casamento cert ↔ chave (RFC 5280): compara a chave pública do certificado
