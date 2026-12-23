@@ -1149,34 +1149,46 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     if (authSafeKids.length < 2) throw new Error('AuthSafe do PKCS#12 incompleto.')
 
     const contentTypeOid = asn1OidToString(der, authSafeKids[0])
-    if (contentTypeOid !== '1.2.840.113549.1.7.6') {
-      throw new Error('AuthSafe não é encryptedData PKCS#7: ' + contentTypeOid)
-    }
-
-    const contentKids = asn1Children(der, authSafeKids[1])
-    if (contentKids.length === 0) throw new Error('EncryptedData PKCS#7 vazio.')
-    const encData = asn1Children(der, contentKids[0])
-    if (encData.length < 2) throw new Error('EncryptedData PKCS#7 incompleto.')
-    // [0] version, [1] EncryptedContentInfo
-    const encContentInfo = encData[1]
-    const eciKids = asn1Children(der, encContentInfo)
-    if (eciKids.length < 2) throw new Error('EncryptedContentInfo incompleto.')
-
-    const encContentType = asn1OidToString(der, eciKids[0])
-    const contentEncAlgEl = eciKids[1]
-    const algKids = asn1Children(der, contentEncAlgEl)
-    if (algKids.length < 2) throw new Error('Algoritmo de cifragem do AuthSafe sem parâmetros.')
-
-    const pbeOid = asn1OidToString(der, algKids[0])
+    // RFC 7292: o AuthSafe EXTERNO do PFX normalmente é um ContentInfo
+    // pkcs7-data (1.2.840.113549.1.7.1) cujo conteúdo é o DER dos SafeContents
+    // (SafeBags) em claro — a senha protege o shroudedKeyBag (PKCS-12 PBE) e o
+    // MAC, não o AuthSafe externo. Alguns geradores exportam pkcs7-encryptedData
+    // (1.2.840.113549.1.7.6); nesse caso decripta com a senha antes de parsear.
     let plain
-    if (pbeOid === '1.2.840.113549.1.5.13') {
-      plain = pbes2Decrypt(der, algKids[1], asn1BytesOf(der, eciKids[2]), password)
-    } else if (pbeOid.indexOf('1.2.840.113549.1.12.1.') === 0) {
-      plain = pkcs12PbeDecrypt(pbeOid, der, algKids[1], asn1BytesOf(der, eciKids[2]), password)
+    if (contentTypeOid === '1.2.840.113549.1.7.1') {
+      // pkcs7-data: [0] EXPLICIT → OCTET STRING contendo DER dos SafeContents
+      const dataKids = asn1Children(der, authSafeKids[1])
+      if (dataKids.length === 0) throw new Error('AuthSafe pkcs7-data vazio.')
+      plain = asn1BytesOf(der, dataKids[0])
+    } else if (contentTypeOid === '1.2.840.113549.1.7.6') {
+      const contentKids = asn1Children(der, authSafeKids[1])
+      if (contentKids.length === 0) throw new Error('EncryptedData PKCS#7 vazio.')
+      const encData = asn1Children(der, contentKids[0])
+      if (encData.length < 2) throw new Error('EncryptedData PKCS#7 incompleto.')
+      // [0] version, [1] EncryptedContentInfo
+      const encContentInfo = encData[1]
+      const eciKids = asn1Children(der, encContentInfo)
+      if (eciKids.length < 2) throw new Error('EncryptedContentInfo incompleto.')
+
+      const contentEncAlgEl = eciKids[1]
+      const algKids = asn1Children(der, contentEncAlgEl)
+      if (algKids.length < 2) throw new Error('Algoritmo de cifragem do AuthSafe sem parâmetros.')
+
+      const pbeOid = asn1OidToString(der, algKids[0])
+      if (pbeOid === '1.2.840.113549.1.5.13') {
+        plain = pbes2Decrypt(der, algKids[1], asn1BytesOf(der, eciKids[2]), password)
+      } else if (pbeOid.indexOf('1.2.840.113549.1.12.1.') === 0) {
+        plain = pkcs12PbeDecrypt(pbeOid, der, algKids[1], asn1BytesOf(der, eciKids[2]), password)
+      } else {
+        throw new Error('Algoritmo de cifragem do AuthSafe não suportado: ' + pbeOid)
+      }
+      plain = stripPkcs7(plain)
     } else {
-      throw new Error('Algoritmo de cifragem do AuthSafe não suportado: ' + pbeOid)
+      throw new Error(
+        'Tipo de conteúdo do AuthSafe não suportado (esperado pkcs7-data ou pkcs7-encryptedData): ' +
+          contentTypeOid,
+      )
     }
-    plain = stripPkcs7(plain)
 
     // plain = Data: OCTET STRING contendo BER de AuthenticatedSafe (SEQUENCE de ContentInfo)
     // Pode ser um OCTET STRING explícito ou o conteúdo direto — tratar ambos
