@@ -2355,8 +2355,30 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // mesmo preenchimento de createDraftNoteForSale. Só sobrescreve quando o
   // CNPJ armazenado NÃO é válido (14 dígitos), para não tocar em nota íntegra.
   function refreshEmitDataFromCompany(note) {
-    const emitData = jsonOf(note.get('emit_data')) || {}
-    if (onlyDigits(emitData.document).length === 14) return
+    // NÃO mutar o objeto lido do record: no JSVM ele é estrutura refletida do Go
+    // ("Can't set property ... on Go slice"). Lê só o CNPJ atual via round-trip
+    // JSON (produz objetos JS puros) para o guard de 14 dígitos.
+    let currentDoc = ''
+    let currentRaw = note.get('emit_data')
+    if (currentRaw !== null && currentRaw !== undefined && String(currentRaw) !== '') {
+      let parsed = null
+      try {
+        parsed =
+          typeof currentRaw === 'string'
+            ? JSON.parse(currentRaw)
+            : JSON.parse(JSON.stringify(currentRaw))
+      } catch (errParse) {
+        parsed = null
+      }
+      if (parsed && typeof parsed === 'object' && parsed.length === undefined) {
+        try {
+          currentDoc = String(parsed.document || '')
+        } catch (errDoc) {
+          currentDoc = ''
+        }
+      }
+    }
+    if (onlyDigits(currentDoc).length === 14) return
     const noteCompany = String(note.get('company') || '')
     if (!noteCompany) return
     try {
@@ -2384,18 +2406,20 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         if (endParts.length > 2 && !di) di = endParts.slice(2).join(', ')
       }
       if (!uf) uf = 'CE'
-      emitData.name = String(comp.get('name') || '')
-      emitData.document = onlyDigits(String(comp.get('cnpj') || ''))
-      emitData.street = st
-      emitData.number = nu || 'S/N'
-      emitData.complement = String(comp.get('complement') || '')
-      emitData.district = di
-      emitData.city = ci
-      emitData.uf = uf
-      emitData.city_code = ''
-      emitData.cep = onlyDigits(compCep)
-      emitData.phone = String(comp.get('phone') || '')
-      note.set('emit_data', emitData)
+      // objeto JS puro novo (literal), nunca a estrutura refletida do record
+      const novoEmit = {}
+      novoEmit.name = String(comp.get('name') || '')
+      novoEmit.document = onlyDigits(String(comp.get('cnpj') || ''))
+      novoEmit.street = st
+      novoEmit.number = nu || 'S/N'
+      novoEmit.complement = String(comp.get('complement') || '')
+      novoEmit.district = di
+      novoEmit.city = ci
+      novoEmit.uf = uf
+      novoEmit.city_code = ''
+      novoEmit.cep = onlyDigits(compCep)
+      novoEmit.phone = String(comp.get('phone') || '')
+      note.set('emit_data', novoEmit)
       $app.save(note)
       console.log('[nfe-transmit] emit_data vazio/invalido — repopulado da empresa ' + noteCompany)
     } catch (errEmitRefresh) {
