@@ -2773,20 +2773,41 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     // arquivo no disco (PEM já gravado pela etapa soap do handler). Não existe
     // $httpClient na JSVM — a chamada antiga morria com erro 500 silencioso
     // antes mesmo de sair daqui.
+    //
+    // Alinhado EXATAMENTE ao mTLS que funciona na NFS-e (nfse_transmit_route,
+    // 0.0.294): (1) Content-Type simples "application/soap+xml; charset=utf-8"
+    // — a NFS-e NÃO acrescenta o parâmetro "action=" nem header SOAPAction;
+    // (2) tlsClientCA opcional — na SEFAZ Ceará a lista de CAs do
+    // CertificateRequest não bate com a CA do A1 e a crypto/tls do Go deixa de
+    // apresentar o certificado do cliente ("tls: handshake failure"); com o
+    // bundle raiz do próprio sistema em tlsClientCA o par CRT+KEY volta a sair
+    // no handshake (mesma correção de comportamento do frones/nfe p/ Sefaz-RS).
     let resp
     try {
-      resp = $http.send({
+      const sendConfig = {
         url: url,
         method: 'POST',
         headers: {
-          'Content-Type': 'application/soap+xml; charset=utf-8; action=' + soapAction,
-          SOAPAction: soapAction,
+          'Content-Type': 'application/soap+xml; charset=utf-8',
         },
         body: soapBody,
         tlsClientCert: certPath,
         tlsClientKey: keyPath,
         timeout: 45,
-      })
+      }
+      try {
+        const sysRoots = $os.readFile('/etc/ssl/certs/ca-certificates.crt')
+        if (sysRoots && (typeof sysRoots.length !== 'number' || sysRoots.length > 0)) {
+          sendConfig.tlsClientCA = caBundlePath
+        }
+      } catch (errCa) {
+        console.log(
+          '[nfe-transmit] etapa soap — bundle CA do sistema indisponível (' +
+            (errCa.message || errCa) +
+            '); seguindo sem tlsClientCA',
+        )
+      }
+      resp = $http.send(sendConfig)
     } finally {
       // nenhum artefato de chave privada sobra no disco após a chamada
       try {
@@ -3131,7 +3152,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           soap.length +
           ' chars, mTLS=' +
           pemCertPath +
-          ')',
+          ' [' +
+          pem.cert.length +
+          ' chars cert / ' +
+          pem.key.length +
+          ' chars key])',
       )
       soapResp = soapSend(urls.nfeAutorizacao, soap, pemCertPath, pemKeyPath, urls.action)
       console.log(
@@ -3150,7 +3175,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       console.log('[nfe-transmit] ERRO na etapa soap/envio: ' + (errSoap.message || errSoap))
       // Erro de COMUNICAÇÃO (sem credenciamento na SEFAZ, timeout, rede): registra
       // como 'erro' na nota com motivo legível e responde 200 ok:false.
-      const motivo = 'Erro de comunicação com a SEFAZ: ' + (errSoap.message || errSoap)
+      const motivo =
+        'Erro de comunicação com a SEFAZ: ' +
+        (errSoap.message || errSoap) +
+        '. Verifique se o certificado A1 é válido (e-CNPJ em dia) e se a empresa está credenciada no ambiente ' +
+        ambiente +
+        '.'
       try {
         note.set('status', 'erro')
         note.set('motivo_rejeicao', motivo)

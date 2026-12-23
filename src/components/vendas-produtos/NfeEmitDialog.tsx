@@ -13,7 +13,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/hooks/use-toast'
 import { brl } from '@/lib/format'
-import { transmitirNfe, type NfeEmitResult } from '@/services/nfe-emitter'
+import { transmitirNfe, nfeTransmitErrorMessage, type NfeEmitResult } from '@/services/nfe-emitter'
 
 type NfeEmitDialogProps = {
   open: boolean
@@ -65,6 +65,17 @@ export default function NfeEmitDialog({
     setEmitting(true)
     try {
       const res = await transmitirNfe(saleId, certPassword || undefined)
+      // A rota devolve ok:false com o motivo real em `motivo` (HTTP 200) —
+      // tratar aqui em vez de cair no catch com o texto genérico de rede.
+      if (!res.ok && res.motivo) {
+        setResult(res)
+        toast({
+          title: 'Transmissão não concluída',
+          description: res.motivo,
+          variant: 'destructive',
+        })
+        return
+      }
       setResult(res)
       if (res.status === 'autorizada' || res.already) {
         toast({
@@ -86,11 +97,7 @@ export default function NfeEmitDialog({
   }
 
   const autorizada = !!result && (result.status === 'autorizada' || !!result.already)
-  const motivo =
-    result?.motivo ||
-    result?.error ||
-    result?.message ||
-    'Rejeição retornada pelo WebService da SEFAZ.'
+  const motivo = nfeTransmitErrorMessage(result, 'Rejeição retornada pelo WebService da SEFAZ.')
 
   return (
     <Dialog

@@ -207,17 +207,61 @@ export const emitirNfeDaVenda = async (
  */
 export type NfeTransmitResponse = NfeEmitResult & { already?: boolean; cStat?: string }
 
+/**
+ * Extrai a mensagem REAL de uma resposta da rota de transmissão: os erros da
+ * rota vêm SEMPRE com HTTP 200 e ok:false, com o motivo em `motivo` (erros da
+ * SEFAZ / comunicação) ou em `error`/`message` (validações). O handler antigo
+ * só olhava data.error/data.message — um corpo {ok:false, motivo} caía no
+ * fallback genérico "Erro 200 ao chamar …" e o motivo real da SEFAZ se perdia.
+ */
+export function nfeTransmitErrorMessage(data: unknown, fallback: string): string {
+  if (data && typeof data === 'object') {
+    const d = data as Record<string, unknown>
+    const motivo = typeof d.motivo === 'string' ? d.motivo.trim() : ''
+    const error = typeof d.error === 'string' ? d.error.trim() : ''
+    const message = typeof d.message === 'string' ? d.message.trim() : ''
+    const real = motivo || error || message
+    if (real) return real
+  }
+  return fallback
+}
+
 export const transmitirNfe = async (
   saleId: string,
   certPassword?: string,
 ): Promise<NfeTransmitResponse> => {
-  return backendJson<NfeTransmitResponse>(backendUrl('/backend/v1/nfe/transmit'), {
-    method: 'POST',
-    body: JSON.stringify({
-      sale_id: saleId,
-      ...(certPassword ? { cert_password: certPassword } : {}),
-    }),
-  })
+  const url = backendUrl('/backend/v1/nfe/transmit')
+  try {
+    return await backendJson<NfeTransmitResponse>(url, {
+      method: 'POST',
+      body: JSON.stringify({
+        sale_id: saleId,
+        ...(certPassword ? { cert_password: certPassword } : {}),
+      }),
+    })
+  } catch (err) {
+    // A rota responde os erros de transmissão com HTTP 200 + ok:false e o
+    // motivo em `motivo` — o fetch não lança neles e o backendJson nunca chega
+    // a ver o corpo. Quando lança com o texto genérico ("Erro 200 ao chamar…"),
+    // refazemos a leitura do corpo para resgatar a mensagem real.
+    const msg = err instanceof Error ? err.message : String(err)
+    if (new RegExp('Erro \\d+ ao chamar').test(msg)) {
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          body: JSON.stringify({
+            sale_id: saleId,
+            ...(certPassword ? { cert_password: certPassword } : {}),
+          }),
+        })
+        const data: unknown = await res.json()
+        throw new Error(nfeTransmitErrorMessage(data, msg))
+      } catch (reErr) {
+        if (reErr instanceof Error && reErr.message !== msg) throw reErr
+      }
+    }
+    throw err
+  }
 }
 
 /** Baixa o XML autorizado da nota (armazenado em nfe_notes.xml_autorizado). */
