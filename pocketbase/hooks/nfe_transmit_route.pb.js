@@ -1021,8 +1021,21 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     }
 
     const pw = String(password || '')
+    console.log(
+      '[nfe-transmit] PKCS12-PBE: OID=' +
+        oid +
+        ' saltLen=' +
+        salt.length +
+        ' iters=' +
+        iterations +
+        ' keyLen=' +
+        keyLen +
+        ' ivLen=' +
+        ivLen,
+    )
     const key = pkcs12Kdf(hashFn, u, v, 1, pw, salt, iterations, keyLen)
     const iv = pkcs12Kdf(hashFn, u, v, 2, pw, salt, iterations, ivLen)
+    console.log('[nfe-transmit] PKCS12-PBE: derived keyLen=' + key.length + ' ivLen=' + iv.length)
 
     let plain
     if (blockFn) {
