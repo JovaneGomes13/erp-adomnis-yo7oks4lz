@@ -230,38 +230,48 @@ export const transmitirNfe = async (
   saleId: string,
   certPassword?: string,
 ): Promise<NfeTransmitResponse> => {
+  // UM POST por chamada — o caminho antigo (backendJson + catch) reenviava a
+  // requisição SEM o header Authorization para "resgatar" o motivo de um corpo
+  // ok:false, gerando o segundo POST (401) e o toast falso "Sessão expirada"
+  // por cima do resultado real da SEFAZ.
   const url = backendUrl('/backend/v1/nfe/transmit')
+  const token = pb.authStore.token
+  if (!token) throw new Error('Sessão expirada — faça login novamente.')
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: token,
+    },
+    body: JSON.stringify({
+      sale_id: saleId,
+      ...(certPassword ? { cert_password: certPassword } : {}),
+    }),
+  })
+
+  let data: NfeTransmitResponse | null = null
   try {
-    return await backendJson<NfeTransmitResponse>(url, {
-      method: 'POST',
-      body: JSON.stringify({
-        sale_id: saleId,
-        ...(certPassword ? { cert_password: certPassword } : {}),
-      }),
-    })
-  } catch (err) {
-    // A rota responde os erros de transmissão com HTTP 200 + ok:false e o
-    // motivo em `motivo` — o fetch não lança neles e o backendJson nunca chega
-    // a ver o corpo. Quando lança com o texto genérico ("Erro 200 ao chamar…"),
-    // refazemos a leitura do corpo para resgatar a mensagem real.
-    const msg = err instanceof Error ? err.message : String(err)
-    if (new RegExp('Erro \\d+ ao chamar').test(msg)) {
-      try {
-        const res = await fetch(url, {
-          method: 'POST',
-          body: JSON.stringify({
-            sale_id: saleId,
-            ...(certPassword ? { cert_password: certPassword } : {}),
-          }),
-        })
-        const data: unknown = await res.json()
-        throw new Error(nfeTransmitErrorMessage(data, msg))
-      } catch (reErr) {
-        if (reErr instanceof Error && reErr.message !== msg) throw reErr
-      }
-    }
-    throw err
+    data = (await res.json()) as NfeTransmitResponse
+  } catch {
+    /* corpo vazio */
   }
+
+  // "Sessão expirada" SÓ aqui: resposta 401 da rota (token realmente inválido).
+  if (res.status === 401) {
+    throw new Error(nfeTransmitErrorMessage(data, 'Sessão expirada. Faça login novamente.'))
+  }
+  if (!res.ok) {
+    // Erros de transmissão vêm com HTTP 200 + ok:false; qualquer outro status
+    // mostra o motivo/error do corpo quando existir (nunca "sessão").
+    throw new Error(
+      nfeTransmitErrorMessage(data, `Erro ${res.status} ao chamar a rota de transmissão NFe.`),
+    )
+  }
+  // HTTP 200: a rota responde com o corpo completo (ok:true autorizada, ou
+  // ok:false + motivo da SEFAZ/erro de comunicação) — o modal trata o corpo
+  // e mostra o resultado REAL; nunca reinterpretamos 200 como erro de sessão.
+  return data || { ok: false, status: 'erro', motivo: 'Resposta vazia da rota de transmissão.' }
 }
 
 /** Baixa o XML autorizado da nota (armazenado em nfe_notes.xml_autorizado). */

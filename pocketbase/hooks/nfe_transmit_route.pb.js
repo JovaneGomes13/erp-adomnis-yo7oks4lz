@@ -2771,6 +2771,293 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     return signedXml.substring(start, end + 6)
   }
 
+  // ---------- Cadeia ICP-Brasil (bundle CA da etapa soap) ----------
+  // O /etc/ssl/certs/ca-certificates.crt da VM NÃO contém as raízes
+  // ICP-Brasil: a validação do certificado do web-service da SEFAZ falhava com
+  // "x509: certificate signed by unknown authority" (0.0.297). Aqui as raízes
+  // oficiais do ITI (AC Raiz Brasileira v5, v10, v11 e v12 — RSA-4096,
+  // acraiz.icpbrasil.gov.br) e as intermediárias SSL vistas nos serviços DF-e
+  // (AC Certisign ICP-Brasil SSL EV G4 e AC SOLUTI SSL EV G4, para o caso de o
+  // servidor NÃO enviar a intermediária) são embutidas, gravadas em disco e
+  // usadas como tlsClientCA. Fonte: repo público sinete-dev/sinete
+  // (spikes/s2-tls/icp/icp-brasil-bundle.json, versão 2026.09.25, extraído do
+  // ACcompactado.zip oficial da AC Raiz).
+  // Escapada documentada: env NFE_TLS_INSECURE=1 desliga a validação do
+  // certificado do servidor APENAS nesta conexão SOAP (o mTLS A1 continua
+  // sendo apresentado). Não afeta NFS-e nem nenhuma outra chamada.
+  const ICP_BRASIL_CA_PEM =
+    [
+      '-----BEGIN CERTIFICATE-----',
+      'MIIGrDCCBJSgAwIBAgIJANLVi0S/gZNCMA0GCSqGSIb3DQEBDQUAMIGYMQswCQYD',
+      'VQQGEwJCUjETMBEGA1UECgwKSUNQLUJyYXNpbDE9MDsGA1UECww0SW5zdGl0dXRv',
+      'IE5hY2lvbmFsIGRlIFRlY25vbG9naWEgZGEgSW5mb3JtYWNhbyAtIElUSTE1MDMG',
+      'A1UEAwwsQXV0b3JpZGFkZSBDZXJ0aWZpY2Fkb3JhIFJhaXogQnJhc2lsZWlyYSB2',
+      'MTAwHhcNMTkwNzAxMTkxNTU5WhcNMzIwNzAxMTIwMDU5WjCBmDELMAkGA1UEBhMC',
+      'QlIxEzARBgNVBAoMCklDUC1CcmFzaWwxPTA7BgNVBAsMNEluc3RpdHV0byBOYWNp',
+      'b25hbCBkZSBUZWNub2xvZ2lhIGRhIEluZm9ybWFjYW8gLSBJVEkxNTAzBgNVBAMM',
+      'LEF1dG9yaWRhZGUgQ2VydGlmaWNhZG9yYSBSYWl6IEJyYXNpbGVpcmEgdjEwMIIC',
+      'IjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAk3AxKl1ZtP0pNyjChqO7qNkn',
+      '+/sClZeqiV/Kd7KnnbkDbI2y3VWcUG7feCE/deIxot6GH6JXncRG794UZl+4doD0',
+      'D0/cEwBd4DvrDSZm0RT40xhmYYOTxZDJxv+coTHdmsT5aNmSkktfjzYX4HQHh/7M',
+      'em+kTOpT/3E4K6B7KVs9HkOT7nXx5yU1qYbVWqI0qpJM9mOTSFx8C9HiKcHvLCvt',
+      '1ioXKPAmFuHPkayOcXP2MXeb+VRNjWKU4E+L2t5uZPKVx1M/9i1DztlLb4K8OfYg',
+      'GaPDUSF1sxnoGk5qZHLleO6KjCpmuQepmgsBvxi2YNO7X2YUwQQx1AXNSolgtkAR',
+      '5gt+1WzxhbFUhItQqlhqxgWHefLmiT5T/Ctz/P2v+zSO4efkkIzsi1iwD+ypZvM2',
+      'lnIvB24RcSN6jzmCahLPX4CwjwIK6JsSoMVxIhpZHCguUP4LXqP8IWUZ6WgS/4zB',
+      '7B9E0EICl2rM1PRy+6ulv+ZOW256e8a0pijUB+hXM1msUq9L92476FAAX8va3sP7',
+      '+Uut94+bGHmubcTLImWUPrxNT7QyrvE3FyHicfiHioeFL2oV4cXTLZrEq2wS8R4P',
+      'KPdSzNn5Z9e2uMEGYQaSNO+OwvVycpIhOBOqrm12wJ9ZhWKtM5UOo34/o37r5ZBI',
+      'TYXAGbhqQDB9mWXwH+0CAwEAAaOB9jCB8zBOBgNVHSAERzBFMEMGBWBMAQEAMDow',
+      'OAYIKwYBBQUHAgEWLGh0dHA6Ly9hY3JhaXouaWNwYnJhc2lsLmdvdi5ici9EUENh',
+      'Y3JhaXoucGRmMEAGA1UdHwQ5MDcwNaAzoDGGL2h0dHA6Ly9hY3JhaXouaWNwYnJh',
+      'c2lsLmdvdi5ici9MQ1JhY3JhaXp2MTAuY3JsMB8GA1UdIwQYMBaAFHTzfv/8n1N6',
+      '8Xzrqz6kptoYukVjMB0GA1UdDgQWBBR0837//J9TevF866s+pKbaGLpFYzAPBgNV',
+      'HRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjANBgkqhkiG9w0BAQ0FAAOCAgEA',
+      'eCNhBSuy/Ih/T+1VOtAJju85SrtoE3vET1qXASpmjQllDHG/ph7VFNRAkC+gha+B',
+      'CbjoA5oJ/8wwl+Qdp1KGz6nXXFTLx3osU+kjm0srmBf9nyXHPqvFyvBeB0A7sYb7',
+      'TmII9GKD20oCxsdkccR/oE/JuTaNnGq0GYZ2aDb5v62uLi21Y6P9UBiTxZqQ4ojW',
+      'ET6kXNjlK238jpXv17FR8Sg3VusCvX7Q8eJkavvHHZDeWck2fSA+ycAc2JeL2Z0B',
+      'MSxGWpH32WM9J8+6XqCJUXHiWEV0zCE8wDYiYC+047pTxQI/gB/FcU7jvylh98DJ',
+      'kQPHd/Tp6Og3ynlDA9n9uBbxYHVRZs9vsZ/7xTFaxRe+zk8dhgKgZ/3RrcMFB570',
+      '2t8LFbyuUE/kQVY6rZ0QJ9qMWQ7VPLRwRhiMeU3k8WDJb/tBbOXHBqldTbWyQ+mp',
+      'MEDWhbrzE/IED82wAuO23Tb05cYk2xC7+Izef8fSc3XdJDuPSbcDpWukzyCDtSEH',
+      'isLiGEtIbYRiPsF3czlQPsnIEVoTTCWxHCH1zYR6zScSv18Qh69qVe2J40K5jZoP',
+      'GEOhq/oKhVJQAdvAFW5Odp7mF3Tk9nivjjsctJSxY26LFiV5GRV+07SSse4ti0aO',
+      'jO5PLg5SWjfcOtBG2rz02EIvQAmLcb0kGBtfdj0lW/w=',
+      '-----END CERTIFICATE-----',
+      '-----BEGIN CERTIFICATE-----',
+      'MIIGqzCCBJOgAwIBAgIIJCtg1M1DaX8wDQYJKoZIhvcNAQENBQAwgZgxCzAJBgNV',
+      'BAYTAkJSMRMwEQYDVQQKDApJQ1AtQnJhc2lsMT0wOwYDVQQLDDRJbnN0aXR1dG8g',
+      'TmFjaW9uYWwgZGUgVGVjbm9sb2dpYSBkYSBJbmZvcm1hY2FvIC0gSVRJMTUwMwYD',
+      'VQQDDCxBdXRvcmlkYWRlIENlcnRpZmljYWRvcmEgUmFpeiBCcmFzaWxlaXJhIHYx',
+      'MTAeFw0xOTA3MDExOTI2MThaFw0zMjA3MDExMjAwMThaMIGYMQswCQYDVQQGEwJC',
+      'UjETMBEGA1UECgwKSUNQLUJyYXNpbDE9MDsGA1UECww0SW5zdGl0dXRvIE5hY2lv',
+      'bmFsIGRlIFRlY25vbG9naWEgZGEgSW5mb3JtYWNhbyAtIElUSTE1MDMGA1UEAwws',
+      'QXV0b3JpZGFkZSBDZXJ0aWZpY2Fkb3JhIFJhaXogQnJhc2lsZWlyYSB2MTEwggIi',
+      'MA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoICAQDvQeJBy6FC33tklKzM+KfxxyjZ',
+      'WxtAQrNf1IP5zOcAHZtfWAmMVryPEX0Mk+/5OfDp2iwr1wNREHqG2PBEWLPDxjFg',
+      'SZSpLT/ciHpG/DM7/IN9OgV+OWmEr7WsqeAttQIuxEBOmMx8J81GnPB3dbZ+e7lv',
+      'j/TiA18NaH/BsFyEgpBIWijUE8f2Q0AYX2pNDiwDPRKN3z4HlP3FQ8stjGp8zSZL',
+      'cjOpVhAI7k9hWuEaidMWFrA6oxJOZT2KV58kTTAln+3Oh3c4t4e495TJnC5XVge+',
+      'BmLV9u215vJEjMC5Hr6nmOnpegpZmbBsVcn+wnduhVpQc7PY/KCWxHDx/vwuRKvY',
+      'gz3kv62LidzJd173vfafR9I9iXY2UXvNnrRPHEUoSiQSXKvCYjTK+J+i7QDmYdMk',
+      'd/Bimc6syHr6P4XNMFACPVkFMqKsfcE/SXJ6Xh8tg4R8AKXokCJisEVJZLiFMkeY',
+      'Wl2SNkdD5s3B5erkr9etZqg5bUKOSHNXoU3oPT9ac5jk8Z6QwoeLbKSNsFDcnKV+',
+      '49N1+DGdov7BbQIo8fFai9wBV0gVd8caPIfjTe2sczmPS6S1Z+7weEgLS8z78Bfh',
+      'uLLLUebu2zhB0B9NZPfT9EIOB4kWM/cgFx8FDBTR9GMawqdazc4pqN4UAxsHjbt9',
+      'X1X0sNhAiifKyyFYTQIDAQABo4H2MIHzME4GA1UdIARHMEUwQwYFYEwBAQAwOjA4',
+      'BggrBgEFBQcCARYsaHR0cDovL2FjcmFpei5pY3BicmFzaWwuZ292LmJyL0RQQ2Fj',
+      'cmFpei5wZGYwQAYDVR0fBDkwNzA1oDOgMYYvaHR0cDovL2FjcmFpei5pY3BicmFz',
+      'aWwuZ292LmJyL0xDUmFjcmFpenYxMS5jcmwwHwYDVR0jBBgwFoAUnK1i4ZftgJ5z',
+      'OR7cUb7HBMvYHqkwHQYDVR0OBBYEFJytYuGX7YCeczke3FG+xwTL2B6pMA8GA1Ud',
+      'EwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMA0GCSqGSIb3DQEBDQUAA4ICAQB+',
+      'C+Lw1ggdNWrkEnKR0nQlQz8X2BhwL8COfCIBmO0Qdgl/RqCTLkXsWTpLpM15hk36',
+      'N8JBb/SmAURjnw5DaycEyW0W+c4dwRJT9rRbQTNSQTpUSsI+5nDyWUJu92Gl5Tpt',
+      'JpNNg7DJeyxPd1l/dVdfds8oqm8KMNcBph06Rde6doITcDJh4jxucPnWnTrIJXbp',
+      '6qLaSXEcXkdjtn8UMvqtAcxT20GwlsA9dvWUmAtUXgWioeTzCeosB79/9pdPaKaS',
+      'KzWWv+MKK7Z8/HGfnIdq9VuILTX/DZvlM6z3a0JXrFygXWx5D2HiARNd6F75V73A',
+      'DxIEvke86zUxJSvATDeDbrRgoupdYOptlGAhzn+jyEhPj9CX01qxZYeOf7VZspFs',
+      'v36EbGAx7nJrbUW4ERZYm3SobSn9jbhX/jD9JZVDlZ/7OCq15jCal3ogxOQNM8vw',
+      'EZgtsxEdTF+EvrpFdLHAjbnAZr5VjELIU3VoLDAXiSUyAy3FVhFLEEBg5FveS8Wm',
+      '8PGhsJmtpAnRa3RB6g7JnRHv2vOVGfY+rCVkkCNpBUio2IWhSK9OG8DELKsg32ki',
+      '4zVX5OX5Or5yXq7L7R0R9Ga8pFhhAHqReYyJRQOiIe5v9G9pf2RGnp/LxIaQ2m+d',
+      'NR/O7f67apKi55sVISTxnHYC4vz6MjovxtwxRUI/aw=',
+      '-----END CERTIFICATE-----',
+      '-----BEGIN CERTIFICATE-----',
+      'MIIGrDCCBJSgAwIBAgIJAOGP9LYdB70PMA0GCSqGSIb3DQEBDQUAMIGYMQswCQYD',
+      'VQQGEwJCUjETMBEGA1UECgwKSUNQLUJyYXNpbDE9MDsGA1UECww0SW5zdGl0dXRv',
+      'IE5hY2lvbmFsIGRlIFRlY25vbG9naWEgZGEgSW5mb3JtYWNhbyAtIElUSTE1MDMG',
+      'A1UEAwwsQXV0b3JpZGFkZSBDZXJ0aWZpY2Fkb3JhIFJhaXogQnJhc2lsZWlyYSB2',
+      'MTIwHhcNMjQxMDIyMTQ0MTI0WhcNMzcxMDIyMTIwMDI0WjCBmDELMAkGA1UEBhMC',
+      'QlIxEzARBgNVBAoMCklDUC1CcmFzaWwxPTA7BgNVBAsMNEluc3RpdHV0byBOYWNp',
+      'b25hbCBkZSBUZWNub2xvZ2lhIGRhIEluZm9ybWFjYW8gLSBJVEkxNTAzBgNVBAMM',
+      'LEF1dG9yaWRhZGUgQ2VydGlmaWNhZG9yYSBSYWl6IEJyYXNpbGVpcmEgdjEyMIIC',
+      'IjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEA5PolCsI88igf+CyoE7HeF4sv',
+      'WLSCE/C9XO+en7Uj6J5+zYu/G1k2kHXMvHeOrNOK67FHxXc9n/3uhqbmJYVfm77W',
+      '3Ds7dIXRhDf86x7tRIQXB9biea9NAuXcgelIw1QLwi2lF3ACdaqEfN+fdYDO6pHC',
+      'K1FCEjfIld1bNSvcUB/ah4DzPjEkJPrToYo2s9J5R6NEuzBpf0HluB+Xi/9km6OS',
+      'PeJPepCCNxVsnshbOpQCCAtsoSx6zxeOWZ8WeVHWk/RZiFSNMkaJSPdlVfRkCOdv',
+      'gK5nhBpLSU1giO98HDrho3FxR3mjPQ2sSda7E7fE2IqP4xTtnS4sz5Ug9bZxcVDK',
+      'X58ysavZPRj2Qh+vooxbGItRRZq81XsOhutk+p0o6HgGh4JxnmpuUdhsUQayoc/Z',
+      '7AsPHpe7NTiiJfkSIXJk3mGsrHrsh66n4SIEijKyhcykDDmSbPiLPG1IO8B9awUI',
+      'YMsOeVDFei95IEK6CbKhIOqTzlcgQzQ9YVXOzqzJ1Ok53RQq5CDcX0XAH/eJiWRy',
+      'WqvyyLA1N9i46cfRF9hK/Ws/TyrM7kjp795VmjP+hnLqA4vJtx1uNApok24TUPDB',
+      '6YLA1yb9ITz8qbcwJ1KvhgWZzWu5m8tZ+3X2OjFZDuSUo5LtyOAiEurREE50QwFl',
+      'D/pOoTNNVTZ4C6Hfr3sCAwEAAaOB9jCB8zBOBgNVHSAERzBFMEMGBWBMAQEAMDow',
+      'OAYIKwYBBQUHAgEWLGh0dHA6Ly9hY3JhaXouaWNwYnJhc2lsLmdvdi5ici9EUENh',
+      'Y3JhaXoucGRmMEAGA1UdHwQ5MDcwNaAzoDGGL2h0dHA6Ly9hY3JhaXouaWNwYnJh',
+      'c2lsLmdvdi5ici9MQ1JhY3JhaXp2MTIuY3JsMB8GA1UdIwQYMBaAFGrBeteSwbpp',
+      'Ttbi88KZhIm+VXQOMB0GA1UdDgQWBBRqwXrXksG6aU7W4vPCmYSJvlV0DjAPBgNV',
+      'HRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwIBBjANBgkqhkiG9w0BAQ0FAAOCAgEA',
+      'FdInyigGs5T9LIzxQp9bDaAjmyIeB/LkRHlVYVedlKGIX2lTbLEKtlc/z+/dYi9v',
+      'lFxhb1xuOgDFt/Cu1lHUm/U9RVtn5HimLbYtA7TQD5FN1Jdgf24k8zwQXTa2Rv93',
+      'jD3R3JmI0/mTSXEUTgyDzPwKnxxZIi4vltJYNqBhwaVH2+aA1FZpDWlx8iB8bKGG',
+      'L7yw2+0baEuCKuxzBKaZTZwmAHbmvFys2hrTdCr/znz4yg8613WU8ebMNYDl2Ojf',
+      'jBCWcpcCAsSuO+A9I+DWtxdIG9Q2DaQzXXrXrbU6cdZGMQoPogslZIYvLOnaAalh',
+      'jmNz4Yq5COBJ2cXapriMmCw+TJj/j4/SKB2EDaDzfRNY+Pea0tMHCt9bXlaSnumJ',
+      'T6d6ZIyQYmRnjNp+pf6Wfg9r6yiTeldfo+QnzOqn0nRwh+ltMzMfdsyZ8CiNTf60',
+      'EV4+I1pPLyZn+9nC68i4OFGYzmtO91E4/YTET2HoTIGISkcMobPdnIBW+fU8afkc',
+      'IAFEJOXdl2RzFX8DuUCHtQXVmBV5DdX04SAYIqiwUtbCnUVD344sAdY8AgjpiTR8',
+      'fryJ2NmkY2srZh/RHz+VG9Fxv4hLPdajws60RXU0Nipau8hCqDpS7mHP2IeujLbL',
+      '6sxQa2iPlKWyI3ZsA+W5zVbDmNx5Lnh785pEVk8hhPg=',
+      '-----END CERTIFICATE-----',
+      '-----BEGIN CERTIFICATE-----',
+      'MIIGoTCCBImgAwIBAgIBATANBgkqhkiG9w0BAQ0FADCBlzELMAkGA1UEBhMCQlIx',
+      'EzARBgNVBAoMCklDUC1CcmFzaWwxPTA7BgNVBAsMNEluc3RpdHV0byBOYWNpb25h',
+      'bCBkZSBUZWNub2xvZ2lhIGRhIEluZm9ybWFjYW8gLSBJVEkxNDAyBgNVBAMMK0F1',
+      'dG9yaWRhZGUgQ2VydGlmaWNhZG9yYSBSYWl6IEJyYXNpbGVpcmEgdjUwHhcNMTYw',
+      'MzAyMTMwMTM4WhcNMjkwMzAyMjM1OTM4WjCBlzELMAkGA1UEBhMCQlIxEzARBgNV',
+      'BAoMCklDUC1CcmFzaWwxPTA7BgNVBAsMNEluc3RpdHV0byBOYWNpb25hbCBkZSBU',
+      'ZWNub2xvZ2lhIGRhIEluZm9ybWFjYW8gLSBJVEkxNDAyBgNVBAMMK0F1dG9yaWRh',
+      'ZGUgQ2VydGlmaWNhZG9yYSBSYWl6IEJyYXNpbGVpcmEgdjUwggIiMA0GCSqGSIb3',
+      'DQEBAQUAA4ICDwAwggIKAoICAQD3LXgabUWsF+gUXw/6YODeF2XkqEyfk3VehdsI',
+      'x+3/ERgdjCS/ouxYR0Epi2hdoMUVJDNf3XQfjAWXJyCoTneHYAl2McMdvoqtLB2i',
+      'leQlJiis0fTtYTJayee9BAIdIrCor1Lc0vozXCpDtq5nTwhjIocaZtcuFsdrkl+n',
+      'bfYxl5m7vjTkTMS6j8ffjmFzbNPDlJuV3Vy7AzapPVJrMl6UHPXCHMYMzl0KxR/4',
+      '7S5XGgmLYkYt8bNCHA3fg07y+Gtvgu+SNhMPwWKIgwhYw+9vErOnavRhOimYo4M2',
+      'AwNpNK0OKLI7Im5V094jFp4Ty+mlmfQH00k8nkSUEN+1TGGkhv16c2hukbx9iCfb',
+      'mk7im2hGKjQA8eH64VPYoS2qdKbPbd3xDDHN2croYKpy2U2oQTVBSf9hC3o6fKo3',
+      'zp0U3dNiw7ZgWKS9UwP31Q0gwgB1orZgLuF+LIppHYwxcTG/AovNWa4sTPukMiX2',
+      'L+p7uIHExTZJJU4YoDacQh/mfbPIz3261He4YFmQ35sfw3eKHQSOLyiVfev/n0l/',
+      'r308PijEd+d+Hz5RmqIzS8jYXZIeJxym4mEjE1fKpeP56Ea52LlIJ8ZqsJ3xzHWu',
+      '3WkAVz4hMqrX6BPMGW2IxOuEUQyIaCBg1lI6QLiPMHvo2/J7gu4YfqRcH6i27W3H',
+      'yzamEQIDAQABo4H1MIHyME4GA1UdIARHMEUwQwYFYEwBAQAwOjA4BggrBgEFBQcC',
+      'ARYsaHR0cDovL2FjcmFpei5pY3BicmFzaWwuZ292LmJyL0RQQ2FjcmFpei5wZGYw',
+      'PwYDVR0fBDgwNjA0oDKgMIYuaHR0cDovL2FjcmFpei5pY3BicmFzaWwuZ292LmJy',
+      'L0xDUmFjcmFpenY1LmNybDAfBgNVHSMEGDAWgBRpqL512cTvbOcTReRhbuVo+LZA',
+      'XjAdBgNVHQ4EFgQUaai+ddnE72znE0XkYW7laPi2QF4wDwYDVR0TAQH/BAUwAwEB',
+      '/zAOBgNVHQ8BAf8EBAMCAQYwDQYJKoZIhvcNAQENBQADggIBABRt2/JiWapef7o/',
+      'plhR4PxymlMIp/JeZ5F0BZ1XafmYpl5g6pRokFrIRMFXLyEhlgo51I05InyCc9Td',
+      '6UXjlsOASTc/LRavyjB/8NcQjlRYDh6xf7OdP05mFcT/0+6bYRtNgsnUbr10pfsK',
+      '/UzyUvQWbumGS57hCZrAZOyd9MzukiF/azAa6JfoZk2nDkEudKOY8tRyTpMmDzN5',
+      'fufPSC3v7tSJUqTqo5z7roN/FmckRzGAYyz5XulbOc5/UsAT/tk+KP/clbbqd/hh',
+      'evmmdJclLr9qWZZcOgzuFU2YsgProtVu0fFNXGr6KK9fu44pOHajmMsTXK3X7r/P',
+      'wh19kFRow5F3RQMUZC6Re0YLfXh+ypnUSCzA+uL4JPtHIGyvkbWiulkustpOKUSV',
+      'wBPzvA2sQUOvqdbAR7C8jcHYFJMuK2HZFji7pxcWWab/NKsFcJ3sluDjmhizpQax',
+      'bYTfAVXu3q8yd0su/BHHhBpteyHvYyyz0Eb9LUysR2cMtWvfPU6vnoPgYvOGO1Cz',
+      'iyGEsgKULkCH4o2Vgl1gQuKWO4V68rFW8a/jvq28sbY+y/Ao0I5ohpnBcQOAawiF',
+      'bz6yJtObajYMuztDDP8oY656EuuJXBJhuKAJPI/7WDtgfV8ffOh/iQGQATVMtgDN',
+      '0gv8bn5NdUX8UMNX1sHhU3H1UpoW',
+      '-----END CERTIFICATE-----',
+      '-----BEGIN CERTIFICATE-----',
+      'MIIIsDCCBpigAwIBAgIJAPYXuQkC4L9RMA0GCSqGSIb3DQEBDQUAMIGYMQswCQYD',
+      'VQQGEwJCUjETMBEGA1UECgwKSUNQLUJyYXNpbDE9MDsGA1UECww0SW5zdGl0dXRv',
+      'IE5hY2lvbmFsIGRlIFRlY25vbG9naWEgZGEgSW5mb3JtYWNhbyAtIElUSTE1MDMG',
+      'A1UEAwwsQXV0b3JpZGFkZSBDZXJ0aWZpY2Fkb3JhIFJhaXogQnJhc2lsZWlyYSB2',
+      'MTAwHhcNMjMwNDEyMTkxNzM4WhcNMzIwNzAxMTIwMDU5WjCBhTELMAkGA1UEBhMC',
+      'QlIxEzARBgNVBAoTCklDUC1CcmFzaWwxNTAzBgNVBAsTLEF1dG9yaWRhZGUgQ2Vy',
+      'dGlmaWNhZG9yYSBSYWl6IEJyYXNpbGVpcmEgdjEwMSowKAYDVQQDEyFBQyBDZXJ0',
+      'aXNpZ24gSUNQLUJyYXNpbCBTU0wgRVYgRzQwggIiMA0GCSqGSIb3DQEBAQUAA4IC',
+      'DwAwggIKAoICAQDQct9IditBEfAPOBzRPOJOHepm9WFBATLxnH0Nv6ltZ9EJbgL5',
+      'J48zqLVG9IeoenHwNhJ3d5qUMdyiQeRWLI/aCgMdgMKV0P3Ki+OOdMnt/9Qvc5EY',
+      'idZ/jQL8mOgPEu4IFhFUTfXz4IiVER5iFM1C5ymEl4WLUUd6yJDo2M9fKPnaqo/5',
+      'Lshupi+/5bZUbYaPwMco8TXapGyOM4NiDPnU5dJP5nSS8JDHEPGb2D9hIldvFYjX',
+      '95HY2vCqt7dyNgHLF3jfSI2idQH9LIQhSFwTFtMIXqcBym8r7b8ClVm8WNsze9jU',
+      'o4r082ObBFo4cpOF9j4sZQd0QHDu/GH2QyEjzDGjTKY7ggvcUutYT/i/BrBTjDDs',
+      'vaUT6fYlXAvkBNvES8M+3S3jQM+dKV+XWkACMHqGaUrE0zD0LAlz2hGug61gvxZs',
+      'CUbpaU0M1DKh0uzkCqJNA2hZ/wQsZgrhdyQUm7RbPzSsWpkXjZzr+otvALhtRqk3',
+      'uR2LHu0BOmaOl9e7pUVxJOtbx65Ik54N09HzePl6azwNAKXDBg0OXaYvhVfq3Lrq',
+      '4YSke3V4rBg54aRPO0EFzWFU7zk1zju3rl+6mk9MSbOoijw2efrDDA+zqSiFTT07',
+      'FFXZLnaauPuV9wchb6dQWcyKYQtO5J54MJyLPVIEL3wMlPznpQSmFt2nYwIDAQAB',
+      'o4IDDDCCAwgwggH0BgNVHSAEggHrMIIB5zBDBgVgTAEBADA6MDgGCCsGAQUFBwIB',
+      'FixodHRwOi8vYWNyYWl6LmljcGJyYXNpbC5nb3YuYnIvRFBDYWNyYWl6LnBkZjCB',
+      'ggYGYEwBAYEKMHgwdgYIKwYBBQUHAgEWamh0dHA6Ly9pY3AtYnJhc2lsLmNlcnRp',
+      'c2lnbi5jb20uYnIvcmVwb3NpdG9yaW8vZHBjL2FjX2NlcnRpc2lnbl9pY3BfYnJf',
+      'c3NsL0RQQ19BQ19DZXJ0aXNpZ25fSWNwX0JyX1NzbC5wZGYwgYIGBmBMAQIBajB4',
+      'MHYGCCsGAQUFBwIBFmpodHRwOi8vaWNwLWJyYXNpbC5jZXJ0aXNpZ24uY29tLmJy',
+      'L3JlcG9zaXRvcmlvL2RwYy9hY19jZXJ0aXNpZ25faWNwX2JyX3NzbC9EUENfQUNf',
+      'Q2VydGlzaWduX0ljcF9Ccl9Tc2wucGRmMIGCBgZgTAECA2UweDB2BggrBgEFBQcC',
+      'ARZqaHR0cDovL2ljcC1icmFzaWwuY2VydGlzaWduLmNvbS5ici9yZXBvc2l0b3Jp',
+      'by9kcGMvYWNfY2VydGlzaWduX2ljcF9icl9zc2wvRFBDX0FDX0NlcnRpc2lnbl9J',
+      'Y3BfQnJfU3NsLnBkZjAHBgVngQwBATAIBgZngQwBAgIwQAYDVR0fBDkwNzA1oDOg',
+      'MYYvaHR0cDovL2FjcmFpei5pY3BicmFzaWwuZ292LmJyL0xDUmFjcmFpenYxMC5j',
+      'cmwwHwYDVR0jBBgwFoAUdPN+//yfU3rxfOurPqSm2hi6RWMwHQYDVR0OBBYEFBdJ',
+      '00a4aaQuPwmDThSNST6Q1QwoMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQD',
+      'AgGGMB0GA1UdJQQWMBQGCCsGAQUFBwMBBggrBgEFBQcDAjBMBggrBgEFBQcBAQRA',
+      'MD4wPAYIKwYBBQUHMAKGMGh0dHA6Ly9hY3JhaXouaWNwYnJhc2lsLmdvdi5ici9J',
+      'Q1AtQnJhc2lsdjEwLmNydDANBgkqhkiG9w0BAQ0FAAOCAgEAXLB21PoAICiLK590',
+      'v8SRCrtbfoN/ZXVmKHBZgWzzr4I4KFDhNoRGEoQPj3ylhJ4BlzuWOi5ejMiOCXlC',
+      '3O+VAra2rgiu4JoXn7PJc8kV8Mr4d3JBdTln8YC6HqTBPPIHJSKPaYpBGLUCoUwv',
+      '1eyRUMfgvW314mKqCzuRIIuymwcTs0spQHfAFINTB8C+6w5vJMOyb1NSWuAhwd3Z',
+      'tBevwrl7cxv96rBQ0eLq0BZrVyUizROcYrNjHJNwHJnbLW5VTuUk1HjB/T+Ksz6N',
+      'oZFUPVP3P33lE4Q954omtzlp1Fw5dhDV82Ev7ZCFEWLa9hIN+tLlArPuSB5wsY/C',
+      'tmXji8cvsqT0/p51tjH0PIVWYgmVLJYODAiF1wmiRfP3RdkQXEWbtn88N/PWOYpy',
+      'V+fWlwYBjAzRk2skKykXLFfNGI0lITdja/EnT9kV9H5o8zNZVqtx3nWAs4phKe4d',
+      '+MNX+bPL50/SPvryVnWCMp3xn5JMpDKuzQAiuL/bfKrusUnlPyk5eJ9ccguZUvwJ',
+      'anMTjJIWcxPLtWmL9/H3vkZM5emfMMhjI0MztGtgceZmMekNv5QnvHY76BAyD2s7',
+      '0VeTxbulv08YYiL9UH8bo+KR/cwBOpmIs+vBTCh7Aur+jXPeXu+Ojw7KR6O7UIkO',
+      '1U/gzI17QlsOPG5VI+Rgp1Nmrsc=',
+      '-----END CERTIFICATE-----',
+      '-----BEGIN CERTIFICATE-----',
+      'MIIHtDCCBZygAwIBAgIJANjGl6F55VD+MA0GCSqGSIb3DQEBDQUAMIGYMQswCQYD',
+      'VQQGEwJCUjETMBEGA1UECgwKSUNQLUJyYXNpbDE9MDsGA1UECww0SW5zdGl0dXRv',
+      'IE5hY2lvbmFsIGRlIFRlY25vbG9naWEgZGEgSW5mb3JtYWNhbyAtIElUSTE1MDMG',
+      'A1UEAwwsQXV0b3JpZGFkZSBDZXJ0aWZpY2Fkb3JhIFJhaXogQnJhc2lsZWlyYSB2',
+      'MTAwHhcNMjMwMzIyMTgwOTExWhcNMzIwNzAxMTIwMDU5WjB3MQswCQYDVQQGEwJC',
+      'UjETMBEGA1UEChMKSUNQLUJyYXNpbDE1MDMGA1UECxMsQXV0b3JpZGFkZSBDZXJ0',
+      'aWZpY2Fkb3JhIFJhaXogQnJhc2lsZWlyYSB2MTAxHDAaBgNVBAMTE0FDIFNPTFVU',
+      'SSBTU0wgRVYgRzQwggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoICAQDHv3Kv',
+      'oEPrNrzImIPn17GI5vdoVxghsm6EVLMUjnM4JdCpDED+0BqZF0kycyZaiWt7jqSR',
+      'vcGm66RKzSGcHJlUgahp9qcXAmSwMn00pwvgBKb+4htp48vQc1/5MWpaBzQW4Di/',
+      'tWvNkh9URtMyhtltf2u3s9r5vgF12ff7mCu3oj0bDBIaGs/a9EtMKoCfw/ziKUp7',
+      '11JYu1fbIWVOgbW9iHE24oiE33LGLm+uToCWpjGL3n9D+q+ryfIYFoes6gPCYYSt',
+      'udDUB9lfpe83IOVcVslL3DmYd2oEncGCogO3qzaMSH3OVLMO4Rg5edERpMw5U0tA',
+      'MeyO0k5/tmnFfUM476lZl+ce2Ol56p7R2yjKxHJizeCOSmwDE5FXz7ll+Zq9C7QW',
+      'UzoPQtyT739UGEeBRTAz4KsO77frCtdifGRvX3lMfI8qeMnfvf08BK9e2dRkCHwD',
+      'iv23Aw7QIixDS9PiSsMxObgjHwroEqAAN2Mwz1B1zAuzZVUH7k6MyQQ/II/GDUpT',
+      'jT4VKnhjdIfz5aEFHx7By2XjMkx1hyeONLS/2SoDnKitE9yY/PASqWDCPCpSoJ+x',
+      'fEdyZvoawEbJfL+CMhU5I7IXgf9f7gibghIc2CG4bf6dfVAdPcGkYkcjw21dtq/G',
+      '1V2dHpOX67BbihThAVr8Z7NTgVAv4nC6MPpAywIDAQABo4ICHzCCAhswggEHBgNV',
+      'HSAEgf8wgfwwQwYFYEwBAQAwOjA4BggrBgEFBQcCARYsaHR0cDovL2FjcmFpei5p',
+      'Y3BicmFzaWwuZ292LmJyL0RQQ2FjcmFpei5wZGYwUAYGYEwBAYECMEYwRAYIKwYB',
+      'BQUHAgEWOGh0dHA6Ly9jY2QuYWNzb2x1dGkuY29tLmJyL2RvY3MvZHBjLWFjLXNv',
+      'bHV0aS1zc2wtZXYucGRmMFAGBmBMAQIBcDBGMEQGCCsGAQUFBwIBFjhodHRwOi8v',
+      'Y2NkLmFjc29sdXRpLmNvbS5ici9kb2NzL2RwYy1hYy1zb2x1dGktc3NsLWV2LnBk',
+      'ZjAHBgVngQwBATAIBgZngQwBAgIwQAYDVR0fBDkwNzA1oDOgMYYvaHR0cDovL2Fj',
+      'cmFpei5pY3BicmFzaWwuZ292LmJyL0xDUmFjcmFpenYxMC5jcmwwHwYDVR0jBBgw',
+      'FoAUdPN+//yfU3rxfOurPqSm2hi6RWMwHQYDVR0OBBYEFP4GuSyVfi/m0Lio8S+3',
+      '8i6F1dfAMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgGGMB0GA1UdJQQW',
+      'MBQGCCsGAQUFBwMBBggrBgEFBQcDAjBMBggrBgEFBQcBAQRAMD4wPAYIKwYBBQUH',
+      'MAKGMGh0dHA6Ly9hY3JhaXouaWNwYnJhc2lsLmdvdi5ici9JQ1AtQnJhc2lsdjEw',
+      'LmNydDANBgkqhkiG9w0BAQ0FAAOCAgEAABxayeHitwL18QeXSQvRZ2eiNb82IlYT',
+      'uvER4JRMzZDWoamKOqmD7KXSSj+sdBThYiRkkNiVFiMn2qoYAdylI2I4w1npbxyr',
+      'ukfXQ7tadTEiMCFva0uHHw9lpBx+oyy9rcLM7qC5qquksyhC222Yt3WbqC6Fla+L',
+      'o3GlTOpogqexeyc9hgvAQxeMmq+xyDcjSLzKmmRmMKQ9y3w7wpufXTO/0K5uOLLZ',
+      'sfyXZTw+MYYeIk2+GNv1qQBbWo3gmwlD1W0pJEHe+/KxiCRkDHpJY7Lk2Rm4bSDZ',
+      'Rr4Bn8bk/XJWpiu7Fm9b8piPKjTtstDYTzu40ccPRh9UCWDUz4nKF97dXjIgYf+a',
+      'TA0vnKdlnpPUDeBVpfyXavhGf/akFh5AO7/v6xkzWOUlawn5g614mWhOQ6ITwmua',
+      'y1spnpBO684d0bynFQfMoZGS5fdKoYKKDzp29xhBm3s9WD1f/oP79Ie0eDribpOv',
+      'j3Xsjz72MTG4+UVxuv0OIYuXDc8x1foMzVOco6DxuLel6KG5RH+m0tWmX4ouCgBK',
+      'TNUQC70AWHBa4PCF5YA7H8qVnH2EUBPo3rxOY0wN6GzyMbg9+D9l5e2Xcg7/ytqY',
+      'BIBnZKLPjzS3OqUsM9UgUKGwcEnaHnmRxH8vyVEMGnoK1cZNf9uDM9sMGgQUzKwV',
+      'wixwyINOM8U=',
+      '-----END CERTIFICATE-----',
+    ].join('\n') + '\n'
+
+  function writeIcpCaBundle() {
+    let dir = ''
+    try {
+      dir = String($os.tempDir() || '')
+    } catch (errTmpCa) {
+      dir = ''
+    }
+    if (!dir) dir = 'pb_data'
+    const path = dir + '/icp_brasil_ca_bundle.pem'
+    let pem = ICP_BRASIL_CA_PEM
+    // Concatena o bundle do sistema (quando legível): tlsClientCA substitui a
+    // raiz do pool, e manter as raízes públicas garante que hosts não-ICP
+    // (se a SEFAZ redirecionar, por exemplo) continuem validando.
+    try {
+      const sysBytes = $os.readFile('/etc/ssl/certs/ca-certificates.crt')
+      const sysPem = sysBytes ? String(sysBytes) : ''
+      if (sysPem.indexOf('BEGIN CERTIFICATE') >= 0) {
+        pem = pem + '\n' + sysPem
+      }
+    } catch (errSysCa) {}
+    $os.writeFile(path, pem)
+    return path
+  }
+
   function soapSend(url, soapBody, certPath, keyPath, soapAction) {
     // $http.send (JSVM): mTLS via tlsClientCert/tlsClientKey = CAMINHOS de
     // arquivo no disco (PEM já gravado pela etapa soap do handler). Não existe
@@ -2798,29 +3085,57 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         tlsClientKey: keyPath,
         timeout: 45,
       }
-      try {
-        // tlsClientCA recebe o CAMINHO literal do bundle de CAs raiz do
-        // sistema (mesmo valor usado com sucesso no mTLS da NFS-e na
-        // plataforma). NÃO usar variável de escopo aqui — a JSVM não define
-        // `caBundlePath` e o erro "caBundlePath is not defined" esvaziava o
-        // tlsClientCA, fazendo o Go não apresentar o certificado cliente.
-        const CA_BUNDLE_SYSTEM = '/etc/ssl/certs/ca-certificates.crt'
-        const sysRoots = $os.readFile(CA_BUNDLE_SYSTEM)
-        const sysRootsLen = sysRoots && sysRoots.length
-        if (typeof sysRootsLen === 'number' ? sysRootsLen > 0 : !!sysRoots) {
-          sendConfig.tlsClientCA = CA_BUNDLE_SYSTEM
-          console.log('[nfe-transmit] etapa soap — tlsClientCA=' + CA_BUNDLE_SYSTEM)
-        } else {
-          console.log(
-            '[nfe-transmit] etapa soap — bundle CA do sistema vazio; seguindo sem tlsClientCA',
-          )
-        }
-      } catch (errCa) {
+      // Fallback DOCUMENTADO (escapada): env NFE_TLS_INSECURE=1 desliga a
+      // verificação do certificado do servidor APENAS nesta conexão SOAP —
+      // o mTLS A1 continua sendo apresentado e nenhuma outra chamada
+      // (NFS-e, emitter, webhooks) é afetada. Sem esse env, a validação
+      // contra a cadeia ICP-Brasil SEMPRE fica ligada.
+      const insecure = String($os.getenv('NFE_TLS_INSECURE') || '') === '1'
+      if (insecure) {
+        sendConfig.skipTlsVerify = true
+        sendConfig.tlsInsecureSkipVerify = true
         console.log(
-          '[nfe-transmit] etapa soap — bundle CA do sistema indisponível (' +
-            (errCa.message || errCa) +
-            '); seguindo sem tlsClientCA',
+          '[nfe-transmit] etapa soap — ATENÇÃO: NFE_TLS_INSECURE=1, verificação do certificado do servidor DESLIGADA apenas nesta conexão SOAP (mTLS A1 mantido)',
         )
+      } else {
+        // tlsClientCA recebe o CAMINHO literal de um arquivo PEM no disco
+        // (mesmo mecanismo de tlsClientCert/tlsClientKey). O bundle do
+        // sistema (/etc/ssl/certs/ca-certificates.crt) NÃO contém as raízes
+        // ICP-Brasil — era a causa do "x509: certificate signed by unknown
+        // authority" (0.0.297). O bundle gravado aqui une as raízes ITI +
+        // intermediárias SSL dos DF-e com o bundle do sistema.
+        try {
+          const icpPath = writeIcpCaBundle()
+          sendConfig.tlsClientCA = icpPath
+          console.log(
+            '[nfe-transmit] etapa soap — tlsClientCA=' + icpPath + ' (cadeia ICP-Brasil embutida)',
+          )
+        } catch (errCa) {
+          console.log(
+            '[nfe-transmit] etapa soap — falha ao gravar o bundle ICP-Brasil (' +
+              (errCa.message || errCa) +
+              '); tentando fallback para o bundle do sistema',
+          )
+          try {
+            const CA_BUNDLE_SYSTEM = '/etc/ssl/certs/ca-certificates.crt'
+            const sysRoots = $os.readFile(CA_BUNDLE_SYSTEM)
+            const sysRootsLen = sysRoots && sysRoots.length
+            if (typeof sysRootsLen === 'number' ? sysRootsLen > 0 : !!sysRoots) {
+              sendConfig.tlsClientCA = CA_BUNDLE_SYSTEM
+              console.log('[nfe-transmit] etapa soap — tlsClientCA=' + CA_BUNDLE_SYSTEM)
+            } else {
+              console.log(
+                '[nfe-transmit] etapa soap — bundle CA do sistema vazio; seguindo sem tlsClientCA',
+              )
+            }
+          } catch (errCa2) {
+            console.log(
+              '[nfe-transmit] etapa soap — bundle CA do sistema indisponível (' +
+                (errCa2.message || errCa2) +
+                '); seguindo sem tlsClientCA',
+            )
+          }
+        }
       }
       resp = $http.send(sendConfig)
     } finally {
