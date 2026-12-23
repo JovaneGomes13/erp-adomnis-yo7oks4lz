@@ -2642,6 +2642,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     return out
   }
 
+  // Lê n e d da chave privada (PEM PKCS#1 "RSA PRIVATE KEY" ou PKCS#8
+  // "PRIVATE KEY"). O PEM gerado por pkcs8ToRsaPrivatePem já contém o corpo
+  // PKCS#1 (conteúdo interno do PKCS#8), por isso o caso PKCS#1 é o caminho
+  // principal: os 9 campos começam NO VALOR da SEQUENCE externa — e NÃO em
+  // fields[2].valueStart (que, em PKCS#1, é o publicExponent e não a chave;
+  // era isso que produzia "PKCS#1 truncada ou malformada").
   function parseRsaPrivateKey(pem) {
     const body = pem
       .replace(/-----BEGIN PRIVATE KEY-----/, '')
@@ -2650,32 +2656,76 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       .replace(/-----END RSA PRIVATE KEY-----/, '')
       .replace(/\s+/g, '')
     const der = b64ToBytes(body)
+    // Diagnóstico: tamanho do DER lido do PEM e primeiros bytes (tag/len)
+    try {
+      console.log(
+        '[nfe-transmit] etapa assinatura — chave privada: DER lido do PEM com ' +
+          String(der.length) +
+          ' bytes; primeiros bytes: ' +
+          bytesToHex(der.slice(0, 8)) +
+          ' hex',
+      )
+    } catch (errDiag) {}
+    if (!der || der.length < 8) {
+      throw new Error(
+        'Chave privada (PEM): DER vazio ou curto (' + ((der && der.length) || 0) + ' bytes).',
+      )
+    }
     const seq = asn1Read(der, 0)
-    let inner = der
-    let offset = seq.valueStart
-    const fields = []
-    let cursor = offset
-    for (let i = 0; i < 3; i++) {
-      if (cursor + 2 > inner.length) {
-        throw new Error('Chave privada (PEM) truncada ou malformada.')
-      }
-      const el = asn1Read(inner, cursor)
-      fields.push(el)
-      cursor = el.nextStart
+    if (seq.tag !== 0x30) {
+      throw new Error(
+        'Chave privada (PEM): DER não começa com SEQUENCE (primeiro byte 0x' +
+          ('0' + der[0].toString(16)).slice(-2) +
+          ').',
+      )
+    }
+    const fields = asn1Children(der, seq)
+    if (fields.length < 3) {
+      throw new Error(
+        'Chave privada (PEM): SEQUENCE com ' + fields.length + ' campos (esperados >= 3).',
+      )
     }
     let pkcs1 = der
-    let pkOffset = fields[2].valueStart
+    let pkOffset = 0
     if (fields[0].tag === 0x02 && fields[1].tag === 0x30) {
-      if (fields[2].tag === 0x03) {
+      // PKCS#8: [version, AlgorithmIdentifier, privateKey OCTET STRING|BIT STRING]
+      if (fields[2].tag === 0x04) {
         pkcs1 = der
-        pkOffset = fields[2].valueStart + 1
+        pkOffset = fields[2].valueStart
+      } else if (fields[2].tag === 0x03) {
+        pkcs1 = der
+        pkOffset = fields[2].valueStart + 1 // BIT STRING: pula o byte de bits não usados
+      } else {
+        throw new Error(
+          'Chave privada (PKCS#8): privateKey não é OCTET/BIT STRING (tag 0x' +
+            ('0' + fields[2].tag.toString(16)).slice(-2) +
+            ').',
+        )
       }
+    } else if (fields[0].tag === 0x02 && fields[1].tag === 0x02) {
+      // PKCS#1 direto: [version, modulus, publicExponent, ...] — tudo INTEGER
+      pkcs1 = der
+      pkOffset = seq.valueStart
+    } else {
+      throw new Error(
+        'Chave privada (PEM): formato não reconhecido — nem PKCS#1 nem PKCS#8 (tags 0x' +
+          ('0' + fields[0].tag.toString(16)).slice(-2) +
+          '/0x' +
+          ('0' + fields[1].tag.toString(16)).slice(-2) +
+          ').',
+      )
     }
     const f = []
     let c = pkOffset
     for (let i = 0; i < 9; i++) {
       if (c + 2 > pkcs1.length) {
-        throw new Error('Chave RSA (PKCS#1) truncada ou malformada.')
+        throw new Error(
+          'Chave RSA (PKCS#1) truncada ou malformada (campo ' +
+            (i + 1) +
+            ' de 9, DER=' +
+            pkcs1.length +
+            ' bytes).',
+        )
       }
       const el = asn1Read(pkcs1, c)
       f.push(el)
