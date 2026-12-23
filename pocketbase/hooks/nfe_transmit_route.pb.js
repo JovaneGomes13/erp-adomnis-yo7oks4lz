@@ -2400,8 +2400,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   }
 
   // ---- pure-JS crypto: SHA-1 + RSA PKCS#1 v1.5 + base64 ----
-  function sha1Raw(bytes) {
-    return new SHA1().update(bytes).digest()
+  function sha1Raw(data) {
+    return new SHA1().update(data).digest()
   }
 
   function b64(bytes) {
@@ -2414,72 +2414,6 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     const bin = atob(String(b64str))
     const out = []
     for (let i = 0; i < bin.length; i++) out.push(bin.charCodeAt(i))
-    return out
-  }
-
-  function SHA1() {
-    this.h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
-    this.bytes = []
-  }
-  SHA1.prototype.update = function (s) {
-    for (let i = 0; i < s.length; i++) this.bytes.push(s.charCodeAt(i) & 0xff)
-    return this
-  }
-  SHA1.prototype.digest = function () {
-    const msg = this.bytes.slice()
-    const bitLen = msg.length * 8
-    msg.push(0x80)
-    while (msg.length % 64 !== 56) msg.push(0)
-    msg.push(0, 0, 0, 0)
-    msg.push((bitLen >>> 24) & 0xff, (bitLen >>> 16) & 0xff, (bitLen >>> 8) & 0xff, bitLen & 0xff)
-
-    const h = this.h.slice()
-    const w = new Array(80)
-    for (let i = 0; i < msg.length; i += 64) {
-      for (let t = 0; t < 16; t++) {
-        w[t] =
-          (msg[i + t * 4] << 24) |
-          (msg[i + t * 4 + 1] << 16) |
-          (msg[i + t * 4 + 2] << 8) |
-          msg[i + t * 4 + 3]
-      }
-      for (let t = 16; t < 80; t++) {
-        const n = w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16]
-        w[t] = (n << 1) | (n >>> 31)
-      }
-      let [a, b, c, d, e] = h
-      for (let t = 0; t < 80; t++) {
-        let f, k
-        if (t < 20) {
-          f = (b & c) | (~b & d)
-          k = 0x5a827999
-        } else if (t < 40) {
-          f = b ^ c ^ d
-          k = 0x6ed9eba1
-        } else if (t < 60) {
-          f = (b & c) | (b & d) | (c & d)
-          k = 0x8f1bbcdc
-        } else {
-          f = b ^ c ^ d
-          k = 0xca62c1d6
-        }
-        const temp = (((a << 5) | (a >>> 27)) + f + e + k + w[t]) | 0
-        e = d
-        d = c
-        c = (b << 30) | (b >>> 2)
-        b = a
-        a = temp
-      }
-      h[0] = (h[0] + a) | 0
-      h[1] = (h[1] + b) | 0
-      h[2] = (h[2] + c) | 0
-      h[3] = (h[3] + d) | 0
-      h[4] = (h[4] + e) | 0
-    }
-    const out = []
-    for (let i = 0; i < 5; i++) {
-      out.push((h[i] >>> 24) & 0xff, (h[i] >>> 16) & 0xff, (h[i] >>> 8) & 0xff, h[i] & 0xff)
-    }
     return out
   }
 
