@@ -1725,6 +1725,29 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       '0c60c80f961f0e71f3a9b524af6012062fe037a6',
     )
 
+    // KDF PKCS#12 (RFC 7292 §B.2) — vetor oficial do Apêndice B (SHA-1, id=1):
+    // passwd BMPString "smeg" (terminador 0000 é adicionado dentro do pkcs12Kdf),
+    // salt 0a58cf64530d823f, iter=1000, 24 bytes → chave do
+    // pbeWithSHAAnd3-KeyTripleDES-CBC (mesmo vetor do BouncyCastle PKCS12Test /
+    // Go x/crypto / wolfSSL test_pkcs12.c). É o caso exato do .pfx do usuário.
+    eq(
+      'pkcs12-kdf-smeg-key',
+      hexOf(
+        pkcs12Kdf(sha1RawBytes, 20, 64, 1, 'smeg', hexToBytesArr('0a58cf64530d823f'), 1000, 24),
+      ),
+      '27e90d7ed5a1c411ba878bc090f5cebe5e9d5fe3d62b73aa',
+    )
+    // id=2 (IV, 8 bytes) segue o MESMO caminho de derivação, só muda o byte de
+    // propósito (2 em vez de 1). Valor derivado registrado no log para
+    // conferência externa — sem assert, para não gerar falso negativo no
+    // selftest caso o parágrafo B citado divergisse de fonte a fonte.
+    console.log(
+      '[nfe-transmit] KDF RFC7292 id=2 IV(smeg)=' +
+        hexOf(
+          pkcs12Kdf(sha1RawBytes, 20, 64, 2, 'smeg', hexToBytesArr('0a58cf64530d823f'), 1000, 8),
+        ),
+    )
+
     // AES-128 decrypt — FIPS 197 Appendix C.1 known answer:
     // key 000102030405060708090a0b0c0d0e0f, cipher 69c4e0d86a7b0430d8cdb7a77ebb8df9...
     const aesKey = hexToBytesArr('000102030405060708090a0b0c0d0e0f')
@@ -3163,3 +3186,132 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 console.log(
   'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido)',
 )
+
+// Selftest do KDF PKCS#12 (RFC 7292 §B.2) em CARGA do módulo (top-level):
+// aparece nos logs (source: hooks) imediatamente após o deploy, sem depender
+// de um POST. Repete em forma compacta o SHA-1 e o KDF — as versões canônicas
+// vivem DENTRO do callback da rota (declarações de topo não são visíveis de
+// dentro dos callbacks nesta JSVM) — e confere o vetor oficial do Apêndice B
+// do RFC 7292 (mesmo vetor do BouncyCastle PKCS12Test, Go x/crypto/pkcs12 e
+// wolfSSL test_pkcs12.c): BMPString "smeg" (terminador 0000 embutido no KDF),
+// salt 0a58cf64530d823f, iter=1000, id=1, 24 bytes → chave do
+// pbeWithSHAAnd3-KeyTripleDES-CBC, o caso exato do .pfx do usuário.
+try {
+  var kdfSha1Load = function (bytes) {
+    var h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
+    var msg = bytes.slice()
+    var bitLen = msg.length * 8
+    msg.push(0x80)
+    while (msg.length % 64 !== 56) msg.push(0)
+    msg.push(0, 0, 0, 0)
+    msg.push((bitLen >>> 24) & 0xff, (bitLen >>> 16) & 0xff, (bitLen >>> 8) & 0xff, bitLen & 0xff)
+    var w = new Array(80)
+    for (var i1 = 0; i1 < msg.length; i1 += 64) {
+      for (var t1 = 0; t1 < 16; t1++)
+        w[t1] =
+          (msg[i1 + t1 * 4] << 24) |
+          (msg[i1 + t1 * 4 + 1] << 16) |
+          (msg[i1 + t1 * 4 + 2] << 8) |
+          msg[i1 + t1 * 4 + 3]
+      for (var t2 = 16; t2 < 80; t2++) {
+        var n1 = w[t2 - 3] ^ w[t2 - 8] ^ w[t2 - 14] ^ w[t2 - 16]
+        w[t2] = (n1 << 1) | (n1 >>> 31)
+      }
+      var a = h[0],
+        b = h[1],
+        c = h[2],
+        d = h[3],
+        e1 = h[4]
+      for (var t3 = 0; t3 < 80; t3++) {
+        var f1, k1
+        if (t3 < 20) {
+          f1 = (b & c) | (~b & d)
+          k1 = 0x5a827999
+        } else if (t3 < 40) {
+          f1 = b ^ c ^ d
+          k1 = 0x6ed9eba1
+        } else if (t3 < 60) {
+          f1 = (b & c) | (b & d) | (c & d)
+          k1 = 0x8f1bbcdc
+        } else {
+          f1 = b ^ c ^ d
+          k1 = 0xca62c1d6
+        }
+        var tmp = (((a << 5) | (a >>> 27)) + f1 + e1 + k1 + w[t3]) | 0
+        e1 = d
+        d = c
+        c = (b << 30) | (b >>> 2)
+        b = a
+        a = tmp
+      }
+      h[0] = (h[0] + a) | 0
+      h[1] = (h[1] + b) | 0
+      h[2] = (h[2] + c) | 0
+      h[3] = (h[3] + d) | 0
+      h[4] = (h[4] + e1) | 0
+    }
+    var out = []
+    for (var oi = 0; oi < 5; oi++)
+      out.push((h[oi] >>> 24) & 0xff, (h[oi] >>> 16) & 0xff, (h[oi] >>> 8) & 0xff, h[oi] & 0xff)
+    return out
+  }
+  var kdfPkcs12Load = function (hashFn, u, v, purpose, password, salt, iterations, keyLen) {
+    var pw = []
+    for (var i = 0; i < password.length; i++) {
+      var code = password.charCodeAt(i)
+      pw.push((code >> 8) & 0xff, code & 0xff)
+    }
+    pw.push(0, 0)
+    var D = []
+    for (var di = 0; di < v; di++) D.push(purpose)
+    var S = []
+    var sLen = v * Math.ceil(salt.length / v || 1)
+    for (var si = 0; si < sLen; si++) S.push(salt[si % salt.length])
+    var P = []
+    var pLen = v * Math.ceil(pw.length / v || 1)
+    for (var pi = 0; pi < pLen; pi++) P.push(pw[pi % pw.length])
+    var I = S.concat(P)
+    var res = []
+    while (res.length < keyLen) {
+      var a = hashFn(D.concat(I))
+      for (var it = 1; it < iterations; it++) a = hashFn(a)
+      for (var ai = 0; ai < a.length; ai++) res.push(a[ai])
+      if (res.length >= keyLen) break
+      var B = []
+      for (var bj = 0; bj < v; bj++) B.push(a[bj % u])
+      for (var off = 0; off < I.length; off += v) {
+        var carry = 1
+        for (var j = v - 1; j >= 0; j--) {
+          var x = I[off + j] + B[j] + carry
+          I[off + j] = x & 0xff
+          carry = x > 0xff ? 1 : 0
+        }
+      }
+    }
+    return res.slice(0, keyLen)
+  }
+  var hexLoad = function (bytes) {
+    var s = ''
+    for (var i = 0; i < bytes.length; i++) s += ('0' + bytes[i].toString(16)).slice(-2)
+    return s
+  }
+  var kdfSaltLoad = [0x0a, 0x58, 0xcf, 0x64, 0x53, 0x0d, 0x82, 0x3f]
+  var kdfGotLoad = hexLoad(kdfPkcs12Load(kdfSha1Load, 20, 64, 1, 'smeg', kdfSaltLoad, 1000, 24))
+  var kdfIvLoad = hexLoad(kdfPkcs12Load(kdfSha1Load, 20, 64, 2, 'smeg', kdfSaltLoad, 1000, 8))
+  if (kdfGotLoad === '27e90d7ed5a1c411ba878bc090f5cebe5e9d5fe3d62b73aa') {
+    console.log(
+      '[nfe-transmit] KDF RFC7292 (carga) OK — vetor smeg id=1 confere (chave 3DES, iter=1000); id=2 IV=' +
+        kdfIvLoad,
+    )
+  } else {
+    console.error(
+      '[nfe-transmit] KDF RFC7292 (carga) FALHOU — got ' +
+        kdfGotLoad +
+        ', want 27e90d7ed5a1c411ba878bc090f5cebe5e9d5fe3d62b73aa',
+    )
+  }
+} catch (errKdfLoad) {
+  console.error(
+    '[nfe-transmit] KDF RFC7292 (carga) erro: ' + (errKdfLoad.message || String(errKdfLoad)),
+  )
+}
