@@ -1929,15 +1929,18 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     return (Number(n) || 0).toFixed(2)
   }
 
-  // Webservice de autorização — SEFAZ Ceará (CE tem webservice próprio)
+  // Webservice de autorização — SEFAZ Ceará. Desde 03/2024 a homologação do
+  // CE é atendida pelo SVRS (Sefaz-RS virtual): nfe-homologacao.svrs.rs.gov.br
+  // (nfeh.sefaz.ce.gov.br responde handshake failure). Produção do CE segue
+  // webservice próprio.
   function sefazUrl(ambiente) {
-    const hom = 'https://nfeh.sefaz.ce.gov.br/nfe2/services/NfeAutorizacao4?WSDL'
+    const hom = 'https://nfe-homologacao.svrs.rs.gov.br/nfe2/services/NfeAutorizacao4?WSDL'
     const prod = 'https://nfe.sefaz.ce.gov.br/nfe2/services/NfeAutorizacao4?WSDL'
     const isHom = ambiente !== 'producao'
     return {
       nfeAutorizacao: isHom ? hom : prod,
       nfeRetAutorizacao: isHom
-        ? 'https://nfeh.sefaz.ce.gov.br/nfe2/services/NfeRetAutorizacao4?WSDL'
+        ? 'https://nfe-homologacao.svrs.rs.gov.br/nfe2/services/NfeRetAutorizacao4?WSDL'
         : 'https://nfe.sefaz.ce.gov.br/nfe2/services/NfeRetAutorizacao4?WSDL',
       action: '"http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4/nfeAutorizacaoLote"',
       isHom: isHom,
@@ -2796,9 +2799,21 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         timeout: 45,
       }
       try {
-        const sysRoots = $os.readFile('/etc/ssl/certs/ca-certificates.crt')
-        if (sysRoots && (typeof sysRoots.length !== 'number' || sysRoots.length > 0)) {
-          sendConfig.tlsClientCA = caBundlePath
+        // tlsClientCA recebe o CAMINHO literal do bundle de CAs raiz do
+        // sistema (mesmo valor usado com sucesso no mTLS da NFS-e na
+        // plataforma). NÃO usar variável de escopo aqui — a JSVM não define
+        // `caBundlePath` e o erro "caBundlePath is not defined" esvaziava o
+        // tlsClientCA, fazendo o Go não apresentar o certificado cliente.
+        const CA_BUNDLE_SYSTEM = '/etc/ssl/certs/ca-certificates.crt'
+        const sysRoots = $os.readFile(CA_BUNDLE_SYSTEM)
+        const sysRootsLen = sysRoots && sysRoots.length
+        if (typeof sysRootsLen === 'number' ? sysRootsLen > 0 : !!sysRoots) {
+          sendConfig.tlsClientCA = CA_BUNDLE_SYSTEM
+          console.log('[nfe-transmit] etapa soap — tlsClientCA=' + CA_BUNDLE_SYSTEM)
+        } else {
+          console.log(
+            '[nfe-transmit] etapa soap — bundle CA do sistema vazio; seguindo sem tlsClientCA',
+          )
         }
       } catch (errCa) {
         console.log(
