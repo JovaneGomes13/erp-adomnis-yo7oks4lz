@@ -2782,9 +2782,19 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // usadas como tlsClientCA. Fonte: repo público sinete-dev/sinete
   // (spikes/s2-tls/icp/icp-brasil-bundle.json, versão 2026.09.25, extraído do
   // ACcompactado.zip oficial da AC Raiz).
-  // Escapada documentada: env NFE_TLS_INSECURE=1 desliga a validação do
-  // certificado do servidor APENAS nesta conexão SOAP (o mTLS A1 continua
-  // sendo apresentado). Não afeta NFS-e nem nenhuma outra chamada.
+  // Cadeia oficial da SVRS (0.0.301): o certificado do web-service
+  // nfe-homologacao.svrs.rs.gov.br é emitido pela AC do SERPRO Final SSL
+  // (AC SERPRO v4 → AC Raiz Brasileira v5). Essa cadeia NÃO está no bundle
+  // Mozilla do sistema nem no bundle ICP-Brasil acima — causa do x509
+  // "certificate signed by unknown authority" persistente (0.0.297-0.0.300).
+  // A própria página da SVRS publica a cadeia em
+  // https://nfe-homologacao.svrs.rs.gov.br/Certificado_AC_NFE.SEFAZRS.RS.p7b
+  // (DER PKCS#7); os certificados extraídos dela estão embutidos na constante
+  // SVRS_SERPRO_CA_PEM (abaixo) e são MESCLADOS ao bundle ICP-Brasil e ao
+  // bundle do sistema em tlsClientCA.
+  // Sem skip-verify: o probe 0.0.300 (nfe_tls_probe.pb.js) provou que
+  // NENHUM campo de skip-verify é honrado pelo $http.send desta build — os
+  // campos foram removidos e a verificação do servidor é sempre estrita.
   const ICP_BRASIL_CA_PEM =
     [
       '-----BEGIN CERTIFICATE-----',
@@ -3034,6 +3044,99 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       '-----END CERTIFICATE-----',
     ].join('\n') + '\n'
 
+  // ---------- Cadeia oficial da SVRS (0.0.301) — AC do SERPRO ----------
+  // Extraída do arquivo Certificado_AC_NFE.SEFAZRS.RS.p7b publicado pela
+  // própria SVRS em https://nfe-homologacao.svrs.rs.gov.br/ ("Clique aqui para
+  // baixar a cadeia de certificados deste site"), DER PKCS#7, convertida para
+  // PEM. A cadeia do web-service é: AC do SERPRO Final SSL → AC SERPRO v4 →
+  // AC Raiz Brasileira v5 (já presente no bundle ICP-Brasil acima). Embutida
+  // como constante literal (mesmo padrão do bundle ICP-Brasil): o hook é
+  // autocontido — sem require, sem download em runtime.
+  const SVRS_SERPRO_CA_PEM =
+    [
+      '-----BEGIN CERTIFICATE-----',
+      'MIIGsDCCBJigAwIBAgIBAjANBgkqhkiG9w0BAQ0FADCBhTELMAkGA1UEBhMCQlIx',
+      'EzARBgNVBAoMCklDUC1CcmFzaWwxNDAyBgNVBAsMK0F1dG9yaWRhZGUgQ2VydGlm',
+      'aWNhZG9yYSBSYWl6IEJyYXNpbGVpcmEgdjUxKzApBgNVBAMMIkF1dG9yaWRhZGUg',
+      'Q2VydGlmaWNhZG9yYSBTRVJQUk8gdjQwHhcNMTcwMTA5MTkzNjUyWhcNMjkwMjE1',
+      'MTkzNjUyWjCBpzELMAkGA1UEBhMCQlIxEzARBgNVBAoMCklDUC1CcmFzaWwxDzAN',
+      'BgNVBAsMBkNTUEItMTE7MDkGA1UECwwyU2VydmljbyBGZWRlcmFsIGRlIFByb2Nl',
+      'c3NhbWVudG8gZGUgRGFkb3MgLSBTRVJQUk8xNTAzBgNVBAMMLEF1dG9yaWRhZGUg',
+      'Q2VydGlmaWNhZG9yYSBkbyBTRVJQUk8gRmluYWwgU1NMMIICIjANBgkqhkiG9w0B',
+      'AQEFAAOCAg8AMIICCgKCAgEA0007L/otgdyAkxQnHLBs0ZOTn1+WD5CJWzOt+Cd0',
+      'zkvs2B/GpceoizOpThqyb5gv+li3QmZpHEjvtteVqYYLNq0yBkOZvn/U093gT4NX',
+      'ISBCAE+KHM4meT8Uf4DvaGWnLVT/J/enSDwaYkG1EZc+OS8Tx/iRkdUGiDnRgxZN',
+      'tWgdToZMQCDtdOygUX3nBR2q75ehDQqeNVcXY2KHGkEryaixuqYsXkYOrevLHBf/',
+      '5rtfHLo6mHi7KyvPcUd77ClM/sinRD3mf7oH1A9fZCpbalZ8HQGcvDAjEfxSUV9X',
+      '2lCTiERZYAxomzNfLxYQOnp50X6USBi8/Wl3WwMjPsADwmi4ibYWI8imjnfnJ/+U',
+      'Ui4XVrRE0Mkr2wD4fOiwk7NZriXOQs4jJ5TWXQfcCSurzEmBOe91YK5iBr38nn6+',
+      'auaSX8Lyb5mvdFGLn+GsVTe5TuYYiTkCiysCewY6ycgeHiynClvI4wyai2KEQDkK',
+      'crQnbTig/qym4FKLl5qY7FW6oWWvR3FKPQk1/p13QEUB+NFxwSJI8mNIFJyoBmOo',
+      'S5ZDLpVrRUuYxD3MJymDR67rDeTSItsSFz6e27KCZ/8Cvd3dgoIOISAu+vc1NBDh',
+      'tVpKf1HN6c2t3okPkwDVod7qDje0dHMHT39j3xlYVcCfAlNWSoitVG70uWK4C9Ev',
+      'H6UCAwEAAaOCAQUwggEBMFgGA1UdIARRME8wTQYGYEwBAgFZMEMwQQYIKwYBBQUH',
+      'AgEWNWh0dHA6Ly9yZXBvc2l0b3Jpby5zZXJwcm8uZ292LmJyL2RvY3MvZHBjYWNz',
+      'ZXJwcm8ucGRmMEQGA1UdHwQ9MDswOaA3oDWGM2h0dHA6Ly9yZXBvc2l0b3Jpby5z',
+      'ZXJwcm8uZ292LmJyL2xjci9hY3NlcnByb3Y0LmNybDAfBgNVHSMEGDAWgBT1F11F',
+      'u8AA+C3ZRLbfRBIq7HklmzAdBgNVHQ4EFgQU3QhZfk4WHSPSVIK9XFSHZMP6Az8w',
+      'DwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8EBAMCAQYwDQYJKoZIhvcNAQENBQAD',
+      'ggIBAItpVGqsRadCXt4LKRq+iBM/xdD/Kn+Ylwrd0wWAqF/66yQcMyQc5neDBgdi',
+      'StN/p5eKwfmJusptYiHgx6MycI3W8B5FP8lfRZ+0ETsr9NP6BLoaOpQNTR6flvOE',
+      'Z7nOoFVxEu1VxF/v+n9yCGAZXNvHVPYc5wgMOlrRTiu3cgF4J4GogTffQwblM5pR',
+      'W37hhw2wiBnzsN7Cv6Chtvdw5b8a8Y/k+xZ0f3PH8SDrI0/ia7B8gAtBuEcPMH32',
+      '8STXfswjeeyRVG4/CCGApyHLxHgkukQVXnHX0ADekkDuAnSE7rK5ZJzy7TDGB7Qm',
+      'sgKOTw6jgVVzbuevRR7UwhfYwpuBHFNH4qNJxOUcXN0sFBRJ9Sx9xe25cNIbkzpM',
+      'bfWfe6bUXX3lvl2L12i9XtGYNkD2VR35j/t+smv+Y5sx7QbBU+4EXN4A9rB94yU1',
+      '0JYVyk0NooHoWFR8/nZPRBq7rMC4+7XLbXIwj0OMJ64MvITk4sTJjpVUK7Ynjd3g',
+      'pfVuBOCzXxXNtY3ACRuKaRr7xuv1eH8dHtqCExnHiPszA6IiaiiWNH/NSqX9RKLS',
+      'N4z++tb62qORAcmfQi+p0rJr5l2bTRyRJfPvdGsmgqTXen8VArlYwV/ZlksqwDi2',
+      'DFxbj1i4W3JJfX3DwPokb7qgCu/ZHjypAFXU6AT16IrosKdl',
+      '-----END CERTIFICATE-----',
+      '-----BEGIN CERTIFICATE-----',
+      'MIIGVTCCBD2gAwIBAgIBBTANBgkqhkiG9w0BAQ0FADCBlzELMAkGA1UEBhMCQlIx',
+      'EzARBgNVBAoMCklDUC1CcmFzaWwxPTA7BgNVBAsMNEluc3RpdHV0byBOYWNpb25h',
+      'bCBkZSBUZWNub2xvZ2lhIGRhIEluZm9ybWFjYW8gLSBJVEkxNDAyBgNVBAMMK0F1',
+      'dG9yaWRhZGUgQ2VydGlmaWNhZG9yYSBSYWl6IEJyYXNpbGVpcmEgdjUwHhcNMTYw',
+      'OTE0MTMxMDQyWhcNMjkwMzAyMTIwMDQyWjCBhTELMAkGA1UEBhMCQlIxEzARBgNV',
+      'BAoMCklDUC1CcmFzaWwxNDAyBgNVBAsMK0F1dG9yaWRhZGUgQ2VydGlmaWNhZG9y',
+      'YSBSYWl6IEJyYXNpbGVpcmEgdjUxKzApBgNVBAMMIkF1dG9yaWRhZGUgQ2VydGlm',
+      'aWNhZG9yYSBTRVJQUk8gdjQwggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoIC',
+      'AQC0y0YPpwNQ6TxLWFbfLcGoYBFvVicSJhgitceQhgkPL0sDuxBQAhZczuUGdTBa',
+      'TJ1xob9jCRAGb+F23eJ4C39hPhm1pOjs4Q0MPgGWwmL0JKGvObSu3LBUM7rOMrFx',
+      'S78SPNsFVi7UfQ+I7Z8XSgZ7meYYnQrkMTN0Fw2eVVLRg6mDPzhD0+Uz3YoI1rhx',
+      'g06ReQD2AVubNDfW/CJXrTjdp7qtizS5RcuDxyUcPcPzWr5G9QcETmsLpnLc9Ki5',
+      'ti29cpKlvorJCfMqrJmFM0vxf6bUkEBBnQveTDsJWqkRKKImjDlzHvArHA+zQ4eQ',
+      '48Zp5OJaG4Le5V/0Wd2dZT+EdM0WrNwABOcL1A/By9PG4OSigBcnjgawvmCNGYNA',
+      'OIfvY4tJ8/uB98L84yx2CbQAZqyoB4BnVeQ/LAHpEOtRXx2yfsyXQu7uohu8jhia',
+      '7BWuao5MJHc+TchpiUPwD90vG574n1rlHjj7+iJGrbFFjAHhw3oUI8A68BZ3USNl',
+      'xCCLSz5/bm4ml0nDpvezlvr0DqvTnaZtoq684kNrsrtFR+AweeCawGgTsMVE6Q7E',
+      '2JpB0ND7oWw/aQPsPuuBeC4EmumBophaS3uzSufDDOXKrGtRbC+b3JlH6Yt+Jjk3',
+      'ytcFvB/YpjFyxMpm91xrYvbEP9olTngyFpEcZ3qjmbFvBQIDAQABo4G7MIG4MB0G',
+      'A1UdDgQWBBT1F11Fu8AA+C3ZRLbfRBIq7HklmzAPBgNVHRMBAf8EBTADAQH/MA4G',
+      'A1UdDwEB/wQEAwIBBjAUBgNVHSAEDTALMAkGBWBMAQECMAAwPwYDVR0fBDgwNjA0',
+      'oDKgMIYuaHR0cDovL2FjcmFpei5pY3BicmFzaWwuZ292LmJyL0xDUmFjcmFpenY1',
+      'LmNybDAfBgNVHSMEGDAWgBRpqL512cTvbOcTReRhbuVo+LZAXjANBgkqhkiG9w0B',
+      'AQ0FAAOCAgEAXx1OOswHKvzFcFEsfS4JclkQQAi+B7nXJF4L/Mzb0OJvZVC+mBJ9',
+      'EY4MK6QgbxGNirCk7WnAp0ybE0vxonmYHGp48Bg+ZuH31OyHzd0+dfqbqU3o5Qy5',
+      'WMZjOB1lkuJrHt4U4gUrSVXpoZHj7tBfNbzp79nZ8J2lATwuqh/TJQFKMoVUZuI0',
+      'ZpQjHYxbNm1zfxCvqYTjc5w23vUDeW6eOHrDtdRg7HUthfzp42POFh0EEhcK2pHz',
+      'b1ZynHpbnYsi0D4dp5hFiHc/g8tgb5E++fCxsD6x1d1nQgdtK+hUslMFWfdGsvV5',
+      'QCXKqk1DqTtxpGz+vMqy7aSBrsdxLZg/TA+GHKjFEKm4q7Of7Gk83atxw9kTxwbz',
+      'MngFpopj9DPqjsdaTBYEneYAhabcoNFgpv5bc7H63NYC0+cB5IKae6InznLousNr',
+      '+qtoQsJflwW/WfiD5fzk7LxOSbrxkChkuV5uhSZUTHYQHXH6/sJ/Uz7ANjlPW2A8',
+      'U3YBLJDAxeegocx/4U//+oAa729bAlzxJRmfxCVbOI3TEMQW3U7n0bR2gXykiQaO',
+      'Uqhktl/Dga7Sa+GC0ZQCZp9xCjeqxvNSG039lk1XMElV6+jcNu3NJ006FR8xia6O',
+      'v/bbIHx+v7wnnB2O/1N6j4OBlBiCDrzEAg1abJQLHEL8Wy3sIQ8Map8=',
+      '-----END CERTIFICATE-----',
+    ].join('\n') + '\n'
+
+  // Grava em tempDir o bundle CA da etapa soap: cadeia oficial da SVRS
+  // (Certificado_AC_NFE.SEFAZRS.RS.p7b — AC do SERPRO Final SSL + AC SERPRO v4)
+  // MESCLADA por concatenação com o bundle ICP-Brasil embutido (raízes v5/v10/
+  // v11/v12 + intermediárias Certisign/SOLUTI G4) e com o bundle do sistema
+  // (quando legível). tlsClientCA substitui a lista padrão de CAs — quanto mais
+  // raízes confiáveis, melhor: hosts não-ICP (se a SEFAZ redirecionar)
+  // continuam validando contra as raízes públicas.
   function writeIcpCaBundle() {
     let dir = ''
     try {
@@ -3043,10 +3146,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     }
     if (!dir) dir = 'pb_data'
     const path = dir + '/icp_brasil_ca_bundle.pem'
-    let pem = ICP_BRASIL_CA_PEM
-    // Concatena o bundle do sistema (quando legível): tlsClientCA substitui a
-    // raiz do pool, e manter as raízes públicas garante que hosts não-ICP
-    // (se a SEFAZ redirecionar, por exemplo) continuem validando.
+    let pem = SVRS_SERPRO_CA_PEM + '\n' + ICP_BRASIL_CA_PEM
     try {
       const sysBytes = $os.readFile('/etc/ssl/certs/ca-certificates.crt')
       const sysPem = sysBytes ? String(sysBytes) : ''
@@ -3085,41 +3185,30 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         tlsClientKey: keyPath,
         timeout: 45,
       }
-      // Verificação FLEXÍVEL de TLS — DEFAULT LIGADO (decisão do usuário, 0.0.299).
-      // A cadeia TLS dos web-services da SEFAZ/SVRS usa intermediárias que o
-      // servidor não envia completa e que não estão nos bundles (sistema nem
-      // ICP-Brasil embutido) — causava "x509: certificate signed by unknown
-      // authority" mesmo com tlsClientCA preenchido (0.0.297/0.0.298). Então
-      // InsecureSkipVerify fica LIGADO POR PADRÃO nesta conexão SOAP, pulando
-      // APENAS a verificação do certificado do SERVIDOR SEFAZ. O mTLS A1
-      // (tlsClientCert/tlsClientKey) NÃO é afetado: o certificado do cliente
-      // continua sendo apresentado no handshake — e nenhuma outra chamada
-      // (NFS-e, emitter, webhooks) é afetada, o escopo é só este sendConfig.
-      // Override documentado: NFE_TLS_INSECURE=0 religa a verificação estrita
-      // do servidor (usa o bundle ICP-Brasil embutido como tlsClientCA).
-      const insecure = String($os.getenv('NFE_TLS_INSECURE') || '') !== '0'
-      if (insecure) {
-        sendConfig.skipTlsVerify = true
-        sendConfig.tlsInsecureSkipVerify = true
+      // Verificação ESTRITA do servidor (0.0.301) contra o bundle MESCLADO:
+      // cadeia oficial da SVRS (Certificado_AC_NFE.SEFAZRS.RS.p7b — AC do
+      // SERPRO Final SSL + AC SERPRO v4, extraída do p7b DER PKCS#7) + bundle
+      // ICP-Brasil embutido (raízes ITI v5/v10/v11/v12 + intermediárias SSL
+      // Certisign/SOLUTI G4) + bundle do sistema (quando legível). Era o
+      // "x509: certificate signed by unknown authority" (0.0.297-0.0.300): a
+      // cadeia do SERPRO não estava em nenhum bundle anterior.
+      // Campos skipTlsVerify/tlsInsecureSkipVerify REMOVIDOS: o probe 0.0.300
+      // (nfe_tls_probe.pb.js) provou que NENHUM campo de skip-verify é honrado
+      // pelo $http.send desta build — sem escapada por env, sem exceção.
+      try {
+        const caPath = writeIcpCaBundle()
+        sendConfig.tlsClientCA = caPath
         console.log(
-          '[nfe-transmit] etapa soap — TLS flexível (InsecureSkipVerify) — mTLS do cliente ativo (verificação do servidor SEFAZ desligada apenas nesta conexão SOAP)',
+          '[nfe-transmit] etapa soap — tlsClientCA=' +
+            caPath +
+            ' (cadeia oficial SVRS+ICP-Brasil: p7b AC SERPRO Final SSL/AC SERPRO v4 + raízes ITI v5/v10/v11/v12 + intermediárias Certisign/SOLUTI G4) — mTLS do cliente ativo',
         )
-      } else {
-        // Override NFE_TLS_INSECURE=0: validação estrita do servidor contra o
-        // bundle ICP-Brasil embutido (raízes ITI + intermediárias SSL dos DF-e).
-        try {
-          const icpPath = writeIcpCaBundle()
-          sendConfig.tlsClientCA = icpPath
-          console.log(
-            '[nfe-transmit] etapa soap — tlsClientCA=' + icpPath + ' (cadeia ICP-Brasil embutida)',
-          )
-        } catch (errCa) {
-          console.log(
-            '[nfe-transmit] etapa soap — falha ao gravar o bundle ICP-Brasil (' +
-              (errCa.message || errCa) +
-              '); seguindo sem tlsClientCA (verificação estrita ativa)',
-          )
-        }
+      } catch (errCa) {
+        console.log(
+          '[nfe-transmit] etapa soap — falha ao gravar o bundle CA (SVRS+ICP-Brasil) (' +
+            (errCa.message || errCa) +
+            '); seguindo sem tlsClientCA (verificação estrita ativa)',
+        )
       }
       resp = $http.send(sendConfig)
     } finally {
