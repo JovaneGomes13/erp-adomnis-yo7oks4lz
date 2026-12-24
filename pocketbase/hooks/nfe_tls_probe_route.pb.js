@@ -4,9 +4,12 @@
  * na rota de transmissão (nfe_transmit_route.pb.js). TEMPORÁRIA: apagar depois
  * que a emissão real autorizar.
  *
- * - Autocontida (sem require): bundle PEM literal gravado em tempDir (nome
- *   ÚNICO por request + fallback pb_data — fix tempDir permission denied da
- *   0.0.302/0.0.303) e usado como tlsClientCA — MESMA composição do bundle da
+ * - Autocontida (sem require): bundle PEM literal gravado em pb_data (nome
+ *   ÚNICO por request, fallback tempDir — 0.0.305): o probe 0.0.304 provou que
+ *   com tlsClientCA apontando para bundle NO tempDir o x509 PERSISTE, enquanto
+ *   os campos TLS do $http.send comprovadamente leem arquivos de pb_data
+ *   (mTLS da NFS-e lê os PEMs de pb_data/storage) — por isso pb_data é o
+ *   PRIMEIRO diretório tentado.
  *   transmissão (0.0.302): cadeia da SVRS (p7b Certificado_AC_NFE.SEFAZRS.RS:
  *   AC SERPRO Final SSL + AC SERPRO v4), AC SERPRO SSL (serprossl.p7b), nova
  *   cadeia 17/03/2026 (AC SERPRO v5 + AC SERPRO Final v6) e bundle ICP-Brasil
@@ -308,20 +311,20 @@ routerAdd('GET', '/backend/v1/nfe/tls-probe', (e) => {
       '-----END CERTIFICATE-----',
     ].join('\n') + '\n'
 
-  // ESCRITA COM PROVA (fix tempDir permission denied, 0.0.304): grava em tempDir
-  // com nome ÚNICO por request (o probe 0.0.303 provou que o tempDir ACEITA
-  // gravação de nome novo — a trava era o path estático do arquivo pré-existente);
-  // se ainda assim falhar, cai para pb_data. Cada tentativa é logada com o erro
-  // exato, e o tamanho/quantidade de certs do bundle também.
+  // ESCRITA (0.0.305): grava em pb_data com nome ÚNICO por request (tempDir
+  // como fallback). Cada tentativa é logada com o erro exato, e o
+  // tamanho/quantidade de certs do bundle também.
   function writeProbeCaBundle() {
-    const tmpDirs = []
+    // 0.0.305: pb_data PRIMEIRO, tempDir como fallback — campos TLS do
+    // $http.send comprovadamente leem pb_data (mTLS da NFS-e); com bundle no
+    // tempDir o x509 persistiu no probe 0.0.304.
+    const tmpDirs = ['pb_data']
     try {
       const t = String($os.tempDir() || '')
       if (t) tmpDirs.push(t)
     } catch (errTmp) {
       tmpDirs.push('?tempDir:' + String(errTmp).slice(0, 60))
     }
-    tmpDirs.push('pb_data')
     const tried = []
     for (let di = 0; di < tmpDirs.length; di++) {
       const dir = tmpDirs[di]
@@ -345,11 +348,11 @@ routerAdd('GET', '/backend/v1/nfe/tls-probe', (e) => {
   console.log(
     '[nfe-tls-probe] tlsClientCA=' +
       caPath +
-      ' (bundle 0.0.304: ' +
+      ' (bundle 0.0.305: ' +
       (CA_PEM.match(/-----BEGIN CERTIFICATE-----/g) || []).length +
       ' certs, ' +
       CA_PEM.length +
-      ' chars — p7b SVRS AC SERPRO Final SSL/AC SERPRO v4 + AC SERPRO SSL + AC SERPRO v5/Final v6 + raízes ICP-Brasil v10/v12)',
+      ' chars — cadeia REAL servida pela SVRS capturada e conferida byte a byte: folha *.svrs.rs.gov.br <- AC do SERPRO SSLv1 (serial 00914878a822126353, RSA-4096) <- AC Raiz Brasileira v10 (self-signed, 2019-2032); intermediária e raiz JÁ estavam no bundle (AC SERPRO SSLv1 == SERPRO_SSL_CA_PEM, Raiz v10) — p7b SVRS + AC SERPRO SSL + AC SERPRO v5/Final v6 mantidos)',
   )
 
   // ---- Diagnóstico do material A1 (mesma fonte da rota de transmissão) ------
@@ -369,16 +372,35 @@ routerAdd('GET', '/backend/v1/nfe/tls-probe', (e) => {
     if (certList.length > 0) {
       const certRec = certList[0]
       const certFile = String(certRec.get('cert_file') || '')
-      const certCollectionId = String(certRec.collectionId || '')
-      const pfxCandidates = [
-        'pb_data/storage/' + certCollectionId + '/' + certRec.id + '/' + certFile,
-        'storage/' + certFile,
-      ]
+      // MESMA resolução de caminho da rota de transmissão (resolveCertPfxBytes,
+      // nfe_transmit_route.pb.js): collection().id + baseFilesPath() + caixa
+      // pb_data/storage — o caminho relativo 'storage/<arquivo>' da 0.0.302/304
+      // não existe (open storage/r_s_....pfx: no such file or directory).
+      let colId = ''
+      try {
+        colId = String(certRec.collection().id || '')
+      } catch (e) {}
+      if (!colId) {
+        try {
+          colId = String($app.findCollectionByNameOrId('nfse_certificates').id || '')
+        } catch (e) {}
+      }
+      let baseFilesPath = ''
+      try {
+        baseFilesPath = String(certRec.baseFilesPath() || '')
+      } catch (e) {}
+      const pfxCandidates = []
+      if (colId) pfxCandidates.push('pb_data/storage/' + colId + '/' + certRec.id + '/' + certFile)
+      if (baseFilesPath) {
+        pfxCandidates.push('pb_data/' + baseFilesPath + '/' + certFile)
+        pfxCandidates.push(baseFilesPath + '/' + certFile)
+      }
+      pfxCandidates.push('storage/' + certFile)
       let pfxInfo = 'arquivo não lido'
       for (let pi = 0; pi < pfxCandidates.length; pi++) {
         try {
           const pfxBytes = $os.readFile(pfxCandidates[pi])
-          if (pfxBytes && pfxBytes.length > 0) {
+          if (pfxBytes && (typeof pfxBytes.length !== 'number' || pfxBytes.length > 0)) {
             pfxInfo = pfxCandidates[pi] + ' (' + pfxBytes.length + ' bytes)'
             mtlsTestado = false
             break
@@ -410,6 +432,28 @@ routerAdd('GET', '/backend/v1/nfe/tls-probe', (e) => {
         (x509Desconhecido ? 'x509 PERSISTE — ' : '') +
         msg.slice(0, 500),
     )
+    // CONTROLE 0.0.305 no caminho de FALHA: mesmo $http.send com o MESMO
+    // tlsClientCA contra host público (cert do sistema). PASSAR com CA estranha
+    // => tlsClientCA está sendo IGNORADO pela build ($http.send não aplica
+    // CA custom); FALHAR com x509 => o campo é honrado e o x509 da SVRS é
+    // sobre o conteúdo do bundle.
+    let controleHonrado = 'não testado'
+    try {
+      const c = $http.send({
+        url: 'https://www.google.com/',
+        method: 'GET',
+        timeout: 20,
+        tlsClientCA: caPath,
+      })
+      controleHonrado = 'IGNORADO (controle passou com CA estranha: HTTP ' + c.statusCode + ')'
+    } catch (errCtrl) {
+      const mCtrl = String((errCtrl && errCtrl.message) || errCtrl)
+      controleHonrado = /x509|unknown authority/i.test(mCtrl)
+        ? 'HONRADO (controle falhou com x509: ' + mCtrl.slice(0, 120) + ')'
+        : 'inconclusivo (' + mCtrl.slice(0, 120) + ')'
+    }
+    console.log('[nfe-tls-probe] controle tlsClientCA: ' + controleHonrado)
+
     // Limpa o bundle do probe (o nome é único por request)
     try {
       $os.remove(caPath)
@@ -419,10 +463,34 @@ routerAdd('GET', '/backend/v1/nfe/tls-probe', (e) => {
       status: 0,
       erro: msg.slice(0, 500),
       x509_unknown_authority: x509Desconhecido,
+      controle_tlsClientCA: controleHonrado,
       cert_a1: certDiag,
       mtls_testado: mtlsTestado,
     })
   }
+  // CONTROLE 0.0.305: $http.send contra host público (cert ofertado pelo
+  // sistema) usando tlsClientCA apontando para o bundle ICP-Brasil — que NÃO
+  // contém a CA do host. Se este controle PASSAR (HTTP ok), tlsClientCA está
+  // sendo IGNORADO pelo $http.send desta build (nenhum CA custom aplicado);
+  // se falhar com x509, tlsClientCA está sendo honrado — e aí o resultado da
+  // SVRS acima é sobre o CONTEÚDO do bundle.
+  let controleHonrado = 'não testado'
+  try {
+    const c = $http.send({
+      url: 'https://www.google.com/',
+      method: 'GET',
+      timeout: 20,
+      tlsClientCA: caPath,
+    })
+    controleHonrado = 'IGNORADO (controle passou com CA estranha: HTTP ' + c.statusCode + ')'
+  } catch (errCtrl) {
+    const mCtrl = String((errCtrl && errCtrl.message) || errCtrl)
+    controleHonrado = /x509|unknown authority/i.test(mCtrl)
+      ? 'HONRADO (controle falhou com x509: ' + mCtrl.slice(0, 120) + ')'
+      : 'inconclusivo (' + mCtrl.slice(0, 120) + ')'
+  }
+  console.log('[nfe-tls-probe] controle tlsClientCA: ' + controleHonrado)
+
   // Limpa o bundle do probe (o nome é único por request)
   try {
     $os.remove(caPath)
@@ -433,7 +501,12 @@ routerAdd('GET', '/backend/v1/nfe/tls-probe', (e) => {
     status: resp.statusCode,
     erro: '',
     x509_unknown_authority: false,
+    controle_tlsClientCA: controleHonrado,
     cert_a1: certDiag,
     mtls_testado: mtlsTestado,
   })
 })
+
+// CONTROLE no caminho de FALHA também (0.0.305): o probe anterior só logava o
+// erro da SVRS; com o controle aqui dá para dizer nos logs se o x509 da SVRS é
+// sobre o conteúdo do bundle ou sobre o campo ignorado.

@@ -3287,6 +3287,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // .pfx no storage (pb_data/storage/...) e caindo para tempDir (que se
   // bloquear devolve o erro completo com o caminho) e pb_data. Nome ÚNICO por
   // request (randomString) evita a trava por path estático.
+  //
+  // 0.0.305 — ORDEM INVERTIDA: pb_data PRIMEIRO. O probe 0.0.304 provou que
+  // com o bundle gravado no tempDir (tlsClientCA=/data/.../.tmp/...) o x509
+  // persiste mesmo com tlsClientCA setado, enquanto os campos TLS do
+  // $http.send comprovadamente leem arquivos de pb_data (o mTLS da NFS-e lê
+  // os PEMs de pb_data/storage). tempDir vira fallback.
   function writeIcpCaBundle() {
     let pem =
       SVRS_SERPRO_CA_PEM +
@@ -3304,12 +3310,13 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       }
     } catch (errSysCa) {}
 
-    const tmpDirs = []
+    // 0.0.305: pb_data PRIMEIRO, tempDir como fallback (comentário do bloco
+    // 0.0.305 acima explica por quê — campos TLS do $http.send leem pb_data).
+    const tmpDirs = ['pb_data']
     try {
       const t = String($os.tempDir() || '')
       if (t) tmpDirs.push(t)
     } catch (errTmpCa) {}
-    tmpDirs.push('pb_data')
 
     const tried = []
     for (let di = 0; di < tmpDirs.length; di++) {
@@ -3323,7 +3330,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         const path = dir + '/icp_brasil_ca_bundle_' + $security.randomString(8) + '.pem'
         $os.writeFile(path, pem)
         console.log(
-          '[nfe-transmit] etapa soap — bundle CA gravado: ' +
+          '[nfe-transmit] etapa soap — bundle CA gravado (0.0.305): ' +
             path +
             ' (' +
             pem.length +
