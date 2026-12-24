@@ -3405,62 +3405,23 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // persiste mesmo com tlsClientCA setado, enquanto os campos TLS do
   // $http.send comprovadamente leem arquivos de pb_data (o mTLS da NFS-e lê
   // os PEMs de pb_data/storage). tempDir vira fallback.
-  // Caminho ABSOLUTO de um caminho possivelmente relativo (fix CURL_EXIT_26,
-  // 0.0.308): os logs da 0.0.307 mostraram o curl saindo com exit status 26
-  // (read error) — os argumentos de ARQUIVO passados ao curl
-  // ("pb_data/icp_brasil_ca_bundle_....pem", "pb_data/storage/.../....pfx")
-  // são RELATIVOS e o subprocesso curl roda com OUTRO working directory na
-  // VM, então não abre nenhum deles. O $os.writeFile/$os.readFile do processo
-  // PocketBase resolvem relativo ao pb_data dele; o subprocesso NÃO. Solução:
-  // derivar a raiz de pb_data de forma robusta a partir de __hooks
-  // (<raiz>/pb_hooks/../pb_data) — o MESMO caminho absoluto que os logs do
-  // probe mostram (/data/erp-financeiro-completo-0d7ff/pb_hooks) — e testar a
-  // existência real de cada candidato com $os.stat antes de escolher.
-  function pbDataAbsDir() {
-    const candidates = []
-    // 1) raiz derivada de __hooks: <hooks>/../pb_data (caminho absoluto real)
-    try {
-      const hooksAbs = String(__hooks || '')
-      if (hooksAbs) {
-        const root = hooksAbs.replace(/\/pb_hooks\/?$/, '')
-        if (root && root !== hooksAbs) candidates.push(root + '/pb_data')
-      }
-    } catch (errHooks) {}
-    // 2) tempDir da VM (absoluto: /data/.../.tmp) — sobe até a raiz do app
-    try {
-      const t = String($os.tempDir() || '')
-      if (t.indexOf('/') === 0) {
-        const m = t.match(/^(\/.+?)\/[^/]+\/[^/]+\/?$/) // /raiz/<algo>/.tmp
-        if (m && m[1]) candidates.push(m[1] + '/pb_data')
-      }
-    } catch (errTmp) {}
-    // 3) "pb_data" relativo — último recurso (cwd antigo)
-    candidates.push('pb_data')
-    for (let i = 0; i < candidates.length; i++) {
-      try {
-        $os.stat(candidates[i])
-        return candidates[i]
-      } catch (errStat) {}
-    }
-    return candidates[candidates.length - 1] || 'pb_data'
-  }
-  // Torna um caminho ABSOLUTO para o subprocesso curl: se já começa com '/',
-  // segue como está; se é relativo ao pb_data (pb_data/...), prefixa a raiz
-  // absoluta (pbDataAbsDir) removendo o prefixo duplicado. Caminhos do storage
-  // (pfxData.path) entram por aqui também.
-  function toAbsPath(p) {
-    let s = String(p || '')
-    if (!s) return s
-    if (s.indexOf('/') === 0) return s
-    const base = pbDataAbsDir()
-    if (s === 'pb_data') return base
-    if (s.indexOf('pb_data/') === 0) return base + '/' + s.slice('pb_data/'.length)
-    if (s.indexOf('pb_data\\') === 0) return base + '\\' + s.slice('pb_data\\'.length)
-    // relativo solto (ex.: "storage/.../arquivo.pfx" vindo do resolver) —
-    // resolve contra a raiz absoluta de pb_data.
-    return base.replace(/\/pb_data$/, '') + '/' + s
-  }
-  function writeIcpCaBundle() {
+  // REVERSÃO DO CAMINHO ABSOLUTO (fix CURL_EXIT_26 definitiva, 0.0.310): os
+  // logs 21:39/21:40 da 0.0.309 PROVARAM que $os.writeFile com caminho
+  // ABSOLUTO (/data/.../pb_data/...: "gravação OK, 27361 chars") NÃO é
+  // relido — nem pelo $os.readFile do próprio processo ("FALHA NA
+  // RELEITURA (open /data/...: ...)") nem pelo subprocesso curl (exit 26 =
+  // read error em TODAS as 4 tentativas). Sandbox/overlay: o caminho fixo
+  // /data/... quebra entre deploys e entre APIs do Goja. O padrão COMPROVADO
+  // é o do hook da NFS-e (nfse_transmit_route, mTLS via openssl subprocesso
+  // funcionando em produção): CAMINHOS RELATIVOS "pb_data/..." — o $os.cmd
+  // roda com cwd na raiz do processo, o MESMO cwd do $os.writeFile/
+  // $os.readFile. pbDataAbsDir/toAbsPath foram REMOVIDOS: nenhum arquivo que
+  // o curl consome (bundle CA, cert PEM, key PEM, envelope SOAP) usa mais
+  // caminho absoluto — writeIcpCaBundle() e soapSendCurl() agora derivam o
+  // diretório de trabalho do CAMINHO RELATIVO do certificado (dir do .pfx no
+  // storage, primeiro candidato da NFS-e) e a checagem pré-exec do curl só
+  // passa com RELEITURA REAL de cada arquivo.
+  function writeIcpCaBundle(dirHint) {
     let pem =
       SVRS_SERPRO_CA_PEM +
       '\n' +
@@ -3477,44 +3438,81 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       }
     } catch (errSysCa) {}
 
-    // 0.0.305: pb_data PRIMEIRO, tempDir como fallback (comentário do bloco
-    // 0.0.305 acima explica por quê — campos TLS do $http.send leem pb_data).
-    // 0.0.308: o "pb_data" agora é ABSOLUTO (pbDataAbsDir) — o curl do
-    // fallback precisa conseguir abrir o bundle com caminho absoluto.
-    const tmpDirs = [pbDataAbsDir()]
+    // 0.0.310 — candidatos RELATIVOS, padrão NFS-e: (1) o diretório do PEM do
+    // certificado (dir do .pfx no storage, "pb_data/storage/...") — o MESMO
+    // workDir do hook da NFS-e, que o openssl subprocesso lê sem problema;
+    // (2) "pb_data" relativo. O tempDir ($os.tempDir()) fica de FORA: os logs
+    // da 0.0.309 provaram que caminhos absolutos não são relidos nem pelo
+    // processo — só entram se ninguém relativo passar (e aí a releitura falha
+    // abertamente em vez de entregar bundle ilegível ao curl, exit 26).
+    const candDirs = []
+    if (dirHint) candDirs.push(String(dirHint))
+    candDirs.push('pb_data')
     try {
       const t = String($os.tempDir() || '')
-      if (t) tmpDirs.push(t)
+      if (t) candDirs.push(t)
     } catch (errTmpCa) {}
 
     const tried = []
-    for (let di = 0; di < tmpDirs.length; di++) {
-      const dir = tmpDirs[di]
+    for (let di = 0; di < candDirs.length; di++) {
+      const dir = candDirs[di]
       const probePath = dir + '/.nfe_ca_probe_' + $security.randomString(6)
       try {
         $os.writeFile(probePath, 'ok')
+        // CRITÉRIO DE ESCOLHA: a RELEITURA (não só a gravação). A 0.0.309
+        // mostrou gravação OK com releitura FALHA no caminho absoluto — o
+        // candidato só vale se $os.readFile devolver o que foi gravado.
+        let probeBack = ''
+        try {
+          probeBack = String($os.readFile(probePath) || '')
+        } catch (errRd) {
+          probeBack = ''
+        }
         try {
           $os.remove(probePath)
         } catch (errRmProbe) {}
+        if (probeBack !== 'ok') {
+          tried.push(dir + ' -> gravação OK mas RELEITURA falhou (padrão absoluto quebrado)')
+          continue
+        }
         const path = dir + '/icp_brasil_ca_bundle_' + $security.randomString(8) + '.pem'
         $os.writeFile(path, pem)
+        // prova REAL de releitura do bundle gravado (critério 1 da tarefa).
+        // $os.readFile pode devolver string OU bytes (array-like) — o tamanho
+        // vem de .length nos dois casos; PEM é ASCII, bytes == chars.
+        let backLen = 0
+        try {
+          const back = $os.readFile(path)
+          backLen = back == null ? 0 : Number(back.length) || 0
+        } catch (errRb) {
+          backLen = -1
+        }
+        const nCerts = (pem.match(/BEGIN CERTIFICATE/g) || []).length
         console.log(
-          '[nfe-transmit] etapa soap — bundle CA gravado (0.0.309): ' +
+          '[nfe-transmit] etapa soap — bundle CA gravado e relido (0.0.310): ' +
             path +
             ' (' +
             pem.length +
+            ' chars gravados, releitura ' +
+            backLen +
             ' chars, ' +
-            (pem.match(/BEGIN CERTIFICATE/g) || []).length +
+            nCerts +
             ' certs; diretório: ' +
             (tried.length === 0 ? dir + ' (OK, primeira tentativa)' : tried.join(' | ')) +
             ')',
         )
+        if (backLen !== pem.length) {
+          tried.push(dir + ' -> bundle gravado mas releitura ' + backLen + ' != ' + pem.length)
+          continue
+        }
         return path
       } catch (errW) {
         tried.push(dir + ' -> ' + String(errW).slice(0, 100))
       }
     }
-    throw new Error('sem diretório gravável para o bundle CA (testados: ' + tried.join(' | ') + ')')
+    throw new Error(
+      'sem diretório gravável E relível para o bundle CA (testados: ' + tried.join(' | ') + ')',
+    )
   }
   function soapSend(url, soapBody, certPath, keyPath, soapAction) {
     // $http.send (JSVM): mTLS via tlsClientCert/tlsClientKey = CAMINHOS de
@@ -3562,35 +3560,47 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       return s
     }
     function soapSendCurl(url, soapBody, certPath, keyPath) {
-      // 0.0.308 — o curl roda como SUBPROCESSO com outro working directory:
-      // TODOS os caminhos de arquivo (bundle CA, --cert, --key e o corpo do
-      // SOAP) viram ABSOLUTOS aqui (toAbsPath + pbDataAbsDir). O envelope SOAP
-      // é gravado em arquivo temporário absoluto e passado com
-      // --data-binary @<caminho_absoluto>. A linha de comando efetiva (mascarada),
-      // o exit code, o stdout e o stderr do curl vão ao log em TODOS os
-      // desfechos — o 0.0.307 só logava "exit status 26" sem stderr.
+      // 0.0.310 — REVERSÃO DOS CAMINHOS ABSOLUTOS (causa raiz do exit 26
+      // provada nos logs 21:39/21:40 da 0.0.309): $os.writeFile com caminho
+      // ABSOLUTO /data/.../pb_data/... grava OK mas NÃO é relido nem pelo
+      // $os.readFile do próprio processo nem pelo curl (exit 26 = read error
+      // em todas as 4 tentativas). O padrão COMPROVADO é o do hook da NFS-e
+      // (mTLS via openssl subprocesso funcionando): CAMINHOS RELATIVOS
+      // "pb_data/..." — o subprocesso $os.cmd roda com o MESMO cwd do
+      // $os.writeFile/$os.readFile do processo. O envelope SOAP é gravado em
+      // arquivo relativo e passado com --data-binary @<caminho_relativo>.
+      // A linha de comando (mascarada), o exit code, o stdout e o stderr do
+      // curl vão ao log em TODOS os desfechos.
       const curlBin = findBinLocal(['curl', '/usr/bin/curl', '/bin/curl', '/usr/local/bin/curl'])
       if (!curlBin) {
         throw new Error(
           'FALLBACK_CURL_INDISPONIVEL: nenhum binário curl na VM (curl, /usr/bin/curl, /bin/curl, /usr/local/bin/curl)',
         )
       }
-      const caPath = toAbsPath(writeIcpCaBundle())
-      const soapPath = pbDataAbsDir() + '/nfe_soap_' + $security.randomString(10) + '.xml'
-      const absCert = toAbsPath(certPath)
-      const absKey = toAbsPath(keyPath)
-      // existência + tamanho de CADA arquivo antes de chamar o curl — exit 26 é
-      // "curl não conseguiu abrir/ler um arquivo passado". 0.0.309: $os.stat
-      // devolve { size, isDir, ... } como PROPRIEDADES (o log antigo imprimia a
-      // função do objeto — uso errado); tamanho lido de volta com $os.readFile
-      // prova que o PROCESSO (não só o curl) consegue abrir cada arquivo.
+      // diretório de trabalho RELATIVO do curl = diretório do PEM do
+      // certificado (padrão NFS-e: dir do .pfx no storage, "pb_data/storage/
+      // ...", comprovadamente legível pelo subprocesso openssl). Sem caminho
+      // relativo derivável (pfx legado?), cai para "pb_data".
+      function relWorkDirOf(p) {
+        const s = String(p || '')
+        const slash = s.lastIndexOf('/')
+        if (slash <= 0) return 'pb_data'
+        const dir = s.slice(0, slash)
+        return dir.indexOf('/') === 0 ? 'pb_data' : dir
+      }
+      const workDir = relWorkDirOf(certPath)
+      const caPath = writeIcpCaBundle(workDir)
+      const soapPath = workDir + '/nfe_soap_' + $security.randomString(10) + '.xml'
+      const relCert = String(certPath)
+      const relKey = String(keyPath)
+      // CHECAGEM PRÉ-EXEC ABORTIVA: cada arquivo que o curl consome é STATADO
+      // e RELIDO ($os.readFile) — releitura falhou = ABORTA AQUI com o
+      // caminho exato do problema, ANTES de gastar o exec com exit 26 cego.
       function statSizeOf(p) {
         try {
           const st = $os.stat(p)
           if (!st || typeof st !== 'object') return 'stat sem objeto'
-          // 0.0.309: nesta build st.size pode ser MÉTODO (função nativa do
-          // binding Go) — era exatamente o que o log antigo imprimia
-          // ("function reflect.methodValueCall()"). Aceita os dois formatos.
+          // nesta build st.size pode ser MÉTODO (binding Go) — aceita os dois
           let v = st.size
           if (typeof v === 'function') {
             v = v()
@@ -3608,7 +3618,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       function readBackLenOf(p) {
         try {
           const b = $os.readFile(p)
-          return 'lido de volta: ' + (b ? String(b).length : 0) + ' chars'
+          const n = b ? String(b).length : 0
+          if (n <= 0) {
+            return 'FALHA NA RELEITURA (0 chars lidos)'
+          }
+          return 'releitura OK (' + n + ' bytes)'
         } catch (errRb) {
           return (
             'FALHA NA RELEITURA (' +
@@ -3620,17 +3634,32 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       function fileDiagOf(label, p) {
         return label + '=' + p + ' (' + statSizeOf(p) + '; ' + readBackLenOf(p) + ')'
       }
+      // aborta na 1ª releitura que falhar — o caminho exato do problema
+      // vai no erro e no log (nada de exit 26 cego)
+      function assertReadableOf(label, p) {
+        const diag = fileDiagOf(label, p)
+        if (diag.indexOf('FALHA NA RELEITURA') >= 0 || diag.indexOf('AUSENTE') >= 0) {
+          throw new Error(
+            'FALLBACK_CURL_ARQUIVO_ILEGIVEL: ' + diag + ' — curl abortado antes do exec.',
+          )
+        }
+        return diag
+      }
       try {
         $os.writeFile(soapPath, soapBody)
+        const diagCa = assertReadableOf('ca', caPath)
+        const diagCert = assertReadableOf('cert', relCert)
+        const diagKey = assertReadableOf('key', relKey)
+        const diagSoap = assertReadableOf('soap(envelope --data-binary)', soapPath)
         console.log(
-          '[nfe-transmit] fallback curl — arquivos antes do exec (0.0.309): ' +
-            fileDiagOf('ca', caPath) +
+          '[nfe-transmit] fallback curl — arquivos antes do exec (0.0.310): ' +
+            diagCa +
             ' | ' +
-            fileDiagOf('cert', absCert) +
+            diagCert +
             ' | ' +
-            fileDiagOf('key', absKey) +
+            diagKey +
             ' | ' +
-            fileDiagOf('soap(envelope --data-binary)', soapPath),
+            diagSoap,
         )
         const cmdArgs = [
           curlBin,
@@ -3638,9 +3667,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           '--cacert',
           caPath,
           '--cert',
-          absCert,
+          relCert,
           '--key',
-          absKey,
+          relKey,
           '-H',
           'Content-Type: application/soap+xml; charset=utf-8',
           '--data-binary',
