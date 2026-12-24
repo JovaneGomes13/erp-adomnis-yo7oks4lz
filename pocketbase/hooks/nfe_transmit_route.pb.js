@@ -3361,7 +3361,98 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     // apresentar o certificado do cliente ("tls: handshake failure"); com o
     // bundle raiz do próprio sistema em tlsClientCA o par CRT+KEY volta a sair
     // no handshake (mesma correção de comportamento do frones/nfe p/ Sefaz-RS).
-    let resp
+    // FALLBACK DE TRANSPORTE (0.0.307): o probe 0.0.306 provou ao vivo que
+    // tlsClientCA é IGNORADO pelo $http.send desta build (a verificação do
+    // SERVIDOR fica presa ao pacote de CAs do sistema, sem a cadeia SERPRO da
+    // SVRS). Quando o $http.send falha com erro de TLS, o SOAP vai POR CURL
+    // ($os.cmd — mesmo mecanismo comprovado da NFS-e p/ openssl), que aceita
+    // --cacert (CA customizada) E --cert/--key (mTLS A1 completo).
+    function findBinLocal(candidates) {
+      for (let i = 0; i < candidates.length; i++) {
+        try {
+          $os.stat(candidates[i])
+          return candidates[i]
+        } catch (errStat) {}
+      }
+      return ''
+    }
+    function cmdOutToString(raw) {
+      if (raw == null) return ''
+      if (typeof raw === 'string') return raw
+      const n = typeof raw.length === 'number' ? raw.length : 0
+      let s = ''
+      for (let i = 0; i < n; i += 4096) {
+        const chunk = []
+        const end = Math.min(i + 4096, n)
+        for (let j = i; j < end; j++) {
+          const v = Number(raw[j])
+          chunk.push(isNaN(v) ? 0 : v & 0xff)
+        }
+        s += String.fromCharCode.apply(null, chunk)
+      }
+      return s
+    }
+    function soapSendCurl(url, soapBody, certPath, keyPath) {
+      const curlBin = findBinLocal(['curl', '/usr/bin/curl', '/bin/curl', '/usr/local/bin/curl'])
+      if (!curlBin) {
+        throw new Error(
+          'FALLBACK_CURL_INDISPONIVEL: nenhum binário curl na VM (curl, /usr/bin/curl, /bin/curl, /usr/local/bin/curl)',
+        )
+      }
+      const caPath = writeIcpCaBundle()
+      const soapPath = 'pb_data/nfe_soap_' + $security.randomString(10) + '.xml'
+      try {
+        $os.writeFile(soapPath, soapBody)
+        const out = cmdOutToString(
+          $os
+            .cmd(
+              curlBin,
+              '-sS',
+              '--cacert',
+              caPath,
+              '--cert',
+              certPath,
+              '--key',
+              keyPath,
+              '-H',
+              'Content-Type: application/soap+xml; charset=utf-8',
+              '--data-binary',
+              '@' + soapPath,
+              '--max-time',
+              '60',
+              '-w',
+              '\n__CURL_HTTP__%{http_code}',
+              url,
+            )
+            .combinedOutput(),
+        )
+        console.log(
+          '[nfe-transmit] fallback curl executado (' +
+            out.length +
+            ' chars de saída) — cabeça: ' +
+            String(out).replace(/\s+/g, ' ').slice(0, 200),
+        )
+        const mCode = out.match(/__CURL_HTTP__(\d+)\s*$/)
+        const httpCode = mCode ? Number(mCode[1]) : 0
+        const body = mCode ? out.slice(0, mCode.index) : out
+        if (/curl: \(\d+\)/.test(out) && httpCode === 0) {
+          const mErr = out.match(/curl: \(\d+\)[^\n]*/)
+          throw new Error('FALLBACK_CURL_FALHOU: ' + (mErr ? mErr[0] : out.slice(0, 300)))
+        }
+        return { statusCode: httpCode, body: body }
+      } finally {
+        try {
+          $os.remove(caPath)
+        } catch (errCaRm) {}
+        try {
+          $os.remove(soapPath)
+        } catch (errSoapRm) {}
+      }
+    }
+
+    let resp = null
+    let sendErr = null
+    let caPathUsed = ''
     try {
       const sendConfig = {
         url: url,
@@ -3384,7 +3475,6 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // Campos skipTlsVerify/tlsInsecureSkipVerify REMOVIDOS: o probe 0.0.300
       // (nfe_tls_probe.pb.js) provou que NENHUM campo de skip-verify é honrado
       // pelo $http.send desta build — sem escapada por env, sem exceção.
-      let caPathUsed = ''
       try {
         caPathUsed = writeIcpCaBundle()
         sendConfig.tlsClientCA = caPathUsed
@@ -3396,20 +3486,59 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         )
       }
       resp = $http.send(sendConfig)
+    } catch (errSend) {
+      sendErr = errSend
     } finally {
-      // nenhum artefato (chave privada E bundle CA) sobra no disco após a
-      // chamada — o bundle CA tem nome ÚNICO por request (writeIcpCaBundle)
+      // o bundle CA tem nome ÚNICO por request (writeIcpCaBundle); os PEMs do
+      // mTLS NÃO são removidos aqui — o fallback curl precisa deles
       try {
         if (caPathUsed) {
           $os.remove(caPathUsed)
         }
       } catch (errCaRm) {}
+    }
+    if (!resp) {
+      // erro do $http.send: se for TLS (x509), tenta o transporte alternativo;
+      // qualquer outro erro sobe para o tratador de comunicação da rota
+      const msg = String((sendErr && (sendErr.message || sendErr)) || '')
+      if (!/x509|certificate|tls/i.test(msg)) {
+        try {
+          $os.remove(certPath)
+        } catch (errC1) {}
+        try {
+          $os.remove(keyPath)
+        } catch (errC2) {}
+        throw sendErr
+      }
+      console.log(
+        '[nfe-transmit] $http.send falhou com TLS (' +
+          msg.slice(0, 160) +
+          ') — tentando transporte alternativo (curl --cacert + mTLS)',
+      )
+      let curlResp = null
+      let curlErr = null
       try {
-        $os.remove(certPath)
-      } catch (errC1) {}
-      try {
-        $os.remove(keyPath)
-      } catch (errC2) {}
+        curlResp = soapSendCurl(url, soapBody, certPath, keyPath)
+      } catch (errCurl) {
+        curlErr = errCurl
+      } finally {
+        try {
+          $os.remove(certPath)
+        } catch (errC1) {}
+        try {
+          $os.remove(keyPath)
+        } catch (errC2) {}
+      }
+      if (!curlResp) {
+        throw new Error(
+          'TLS da SVRS falhou no $http.send (' +
+            msg.slice(0, 160) +
+            ') e o transporte alternativo curl também: ' +
+            ((curlErr && (curlErr.message || curlErr)) || 'sem detalhes'),
+        )
+      }
+      resp = curlResp
+      console.log('[nfe-transmit] fallback curl retornou HTTP ' + resp.statusCode)
     }
     if (resp.statusCode >= 400) {
       throw new Error('HTTP ' + resp.statusCode + ' da SEFAZ: ' + String(resp.body).slice(0, 300))
