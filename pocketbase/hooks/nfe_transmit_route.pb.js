@@ -25,6 +25,12 @@
 // .pb.js não chegam ao ${__hooks} da VM — o código precisa morar no .pb.js.
 // ============================================================================
 
+// A sonda TLS temporária (cron nfe_tls_probe_0_0_306 + rotas nfe_tls_probe*)
+// foi REMOVIDA na 0.0.308 — ela só espamava os logs. O cron fica registrado no
+// backend até o próximo deploy; cronRemove abaixo é um no-op seguro depois.
+try {
+  cronRemove('nfe_tls_probe_0_0_306')
+} catch (errProbeRm) {}
 routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // ============================================================================
   // INÍCIO — Parser PKCS#12 (.pfx) em JavaScript puro (JSVM/goja)
@@ -3293,6 +3299,61 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // persiste mesmo com tlsClientCA setado, enquanto os campos TLS do
   // $http.send comprovadamente leem arquivos de pb_data (o mTLS da NFS-e lê
   // os PEMs de pb_data/storage). tempDir vira fallback.
+  // Caminho ABSOLUTO de um caminho possivelmente relativo (fix CURL_EXIT_26,
+  // 0.0.308): os logs da 0.0.307 mostraram o curl saindo com exit status 26
+  // (read error) — os argumentos de ARQUIVO passados ao curl
+  // ("pb_data/icp_brasil_ca_bundle_....pem", "pb_data/storage/.../....pfx")
+  // são RELATIVOS e o subprocesso curl roda com OUTRO working directory na
+  // VM, então não abre nenhum deles. O $os.writeFile/$os.readFile do processo
+  // PocketBase resolvem relativo ao pb_data dele; o subprocesso NÃO. Solução:
+  // derivar a raiz de pb_data de forma robusta a partir de __hooks
+  // (<raiz>/pb_hooks/../pb_data) — o MESMO caminho absoluto que os logs do
+  // probe mostram (/data/erp-financeiro-completo-0d7ff/pb_hooks) — e testar a
+  // existência real de cada candidato com $os.stat antes de escolher.
+  function pbDataAbsDir() {
+    const candidates = []
+    // 1) raiz derivada de __hooks: <hooks>/../pb_data (caminho absoluto real)
+    try {
+      const hooksAbs = String(__hooks || '')
+      if (hooksAbs) {
+        const root = hooksAbs.replace(/\/pb_hooks\/?$/, '')
+        if (root && root !== hooksAbs) candidates.push(root + '/pb_data')
+      }
+    } catch (errHooks) {}
+    // 2) tempDir da VM (absoluto: /data/.../.tmp) — sobe até a raiz do app
+    try {
+      const t = String($os.tempDir() || '')
+      if (t.indexOf('/') === 0) {
+        const m = t.match(/^(\/.+?)\/[^/]+\/[^/]+\/?$/) // /raiz/<algo>/.tmp
+        if (m && m[1]) candidates.push(m[1] + '/pb_data')
+      }
+    } catch (errTmp) {}
+    // 3) "pb_data" relativo — último recurso (cwd antigo)
+    candidates.push('pb_data')
+    for (let i = 0; i < candidates.length; i++) {
+      try {
+        $os.stat(candidates[i])
+        return candidates[i]
+      } catch (errStat) {}
+    }
+    return candidates[candidates.length - 1] || 'pb_data'
+  }
+  // Torna um caminho ABSOLUTO para o subprocesso curl: se já começa com '/',
+  // segue como está; se é relativo ao pb_data (pb_data/...), prefixa a raiz
+  // absoluta (pbDataAbsDir) removendo o prefixo duplicado. Caminhos do storage
+  // (pfxData.path) entram por aqui também.
+  function toAbsPath(p) {
+    let s = String(p || '')
+    if (!s) return s
+    if (s.indexOf('/') === 0) return s
+    const base = pbDataAbsDir()
+    if (s === 'pb_data') return base
+    if (s.indexOf('pb_data/') === 0) return base + '/' + s.slice('pb_data/'.length)
+    if (s.indexOf('pb_data\\') === 0) return base + '\\' + s.slice('pb_data\\'.length)
+    // relativo solto (ex.: "storage/.../arquivo.pfx" vindo do resolver) —
+    // resolve contra a raiz absoluta de pb_data.
+    return base.replace(/\/pb_data$/, '') + '/' + s
+  }
   function writeIcpCaBundle() {
     let pem =
       SVRS_SERPRO_CA_PEM +
@@ -3312,7 +3373,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 
     // 0.0.305: pb_data PRIMEIRO, tempDir como fallback (comentário do bloco
     // 0.0.305 acima explica por quê — campos TLS do $http.send leem pb_data).
-    const tmpDirs = ['pb_data']
+    // 0.0.308: o "pb_data" agora é ABSOLUTO (pbDataAbsDir) — o curl do
+    // fallback precisa conseguir abrir o bundle com caminho absoluto.
+    const tmpDirs = [pbDataAbsDir()]
     try {
       const t = String($os.tempDir() || '')
       if (t) tmpDirs.push(t)
@@ -3393,48 +3456,139 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       return s
     }
     function soapSendCurl(url, soapBody, certPath, keyPath) {
+      // 0.0.308 — o curl roda como SUBPROCESSO com outro working directory:
+      // TODOS os caminhos de arquivo (bundle CA, --cert, --key e o corpo do
+      // SOAP) viram ABSOLUTOS aqui (toAbsPath + pbDataAbsDir). O envelope SOAP
+      // é gravado em arquivo temporário absoluto e passado com
+      // --data-binary @<caminho_absoluto>. A linha de comando efetiva (mascarada),
+      // o exit code, o stdout e o stderr do curl vão ao log em TODOS os
+      // desfechos — o 0.0.307 só logava "exit status 26" sem stderr.
       const curlBin = findBinLocal(['curl', '/usr/bin/curl', '/bin/curl', '/usr/local/bin/curl'])
       if (!curlBin) {
         throw new Error(
           'FALLBACK_CURL_INDISPONIVEL: nenhum binário curl na VM (curl, /usr/bin/curl, /bin/curl, /usr/local/bin/curl)',
         )
       }
-      const caPath = writeIcpCaBundle()
-      const soapPath = 'pb_data/nfe_soap_' + $security.randomString(10) + '.xml'
+      const caPath = toAbsPath(writeIcpCaBundle())
+      const soapPath = pbDataAbsDir() + '/nfe_soap_' + $security.randomString(10) + '.xml'
+      const absCert = toAbsPath(certPath)
+      const absKey = toAbsPath(keyPath)
+      // 3) existência + tamanho de CADA arquivo antes de chamar o curl —
+      // exit 26 é "curl não conseguiu abrir um arquivo passado".
+      const statLineOf = (label, p) => {
+        try {
+          const st = $os.stat(p)
+          return label + '=' + p + ' (existe, ' + String((st && st.size) || '?') + ' bytes)'
+        } catch (errSt) {
+          return label + '=' + p + ' (AUSENTE: ' + String(errSt).slice(0, 80) + ')'
+        }
+      }
+      console.log(
+        '[nfe-transmit] fallback curl — arquivos antes do exec: ' +
+          statLineOf('ca', caPath) +
+          ' | ' +
+          statLineOf('cert', absCert) +
+          ' | ' +
+          statLineOf('key', absKey) +
+          ' | soap=' +
+          soapPath +
+          ' (a gravar, ' +
+          soapBody.length +
+          ' chars)',
+      )
       try {
         $os.writeFile(soapPath, soapBody)
-        const out = cmdOutToString(
-          $os
-            .cmd(
-              curlBin,
-              '-sS',
-              '--cacert',
-              caPath,
-              '--cert',
-              certPath,
-              '--key',
-              keyPath,
-              '-H',
-              'Content-Type: application/soap+xml; charset=utf-8',
-              '--data-binary',
-              '@' + soapPath,
-              '--max-time',
-              '60',
-              '-w',
-              '\n__CURL_HTTP__%{http_code}',
-              url,
-            )
-            .combinedOutput(),
-        )
-        console.log(
-          '[nfe-transmit] fallback curl executado (' +
-            out.length +
-            ' chars de saída) — cabeça: ' +
-            String(out).replace(/\s+/g, ' ').slice(0, 200),
-        )
+        const cmdArgs = [
+          curlBin,
+          '-sS',
+          '--cacert',
+          caPath,
+          '--cert',
+          absCert,
+          '--key',
+          absKey,
+          '-H',
+          'Content-Type: application/soap+xml; charset=utf-8',
+          '--data-binary',
+          '@' + soapPath,
+          '--max-time',
+          '60',
+          '-w',
+          '\n__CURL_HTTP__%{http_code}',
+          url,
+        ]
+        const cmdLineOf = (args) =>
+          args
+            .map((a) => (/^--(cert|key)$/.test(String(a)) ? String(a) : a + ''))
+            .map((a, i, arr) => {
+              const prev = arr[i - 1]
+              if (prev === '--cert' || prev === '--key') return '<PEM-mascarado>'
+              if (a === url) return '<url-sefaz>'
+              return a
+            })
+            .join(' ')
+        const cmdLine = cmdLineOf(cmdArgs)
+        let raw = null
+        let execErr = null
+        try {
+          raw = $os.cmd.apply(null, cmdArgs).combinedOutput()
+        } catch (errExec) {
+          // $os.cmd pode lançar em exit != 0 nesta build: preserva o erro para
+          // logar com o comando e reenviar adiante.
+          execErr = errExec
+        }
+        const out = cmdOutToString(raw)
         const mCode = out.match(/__CURL_HTTP__(\d+)\s*$/)
         const httpCode = mCode ? Number(mCode[1]) : 0
         const body = mCode ? out.slice(0, mCode.index) : out
+        // stderr do curl vem misturado no combinedOutput (linha "curl: (n) …");
+        // stdout puro = saída sem as linhas de erro e sem o marcador do -w.
+        const stderrOf = (full) => {
+          const lines = String(full || '').split('\n')
+          const errLines = lines.filter((l) => /^\s*curl: \(\d+\)/.test(l))
+          return (errLines.length > 0 ? errLines.join('\n') : '').slice(0, 2000)
+        }
+        const stdoutOf = (full) =>
+          String(full || '')
+            .split('\n')
+            .filter((l) => !/^\s*curl: \(\d+\)/.test(l) && l.indexOf('__CURL_HTTP__') < 0)
+            .join('\n')
+            .slice(0, 2000)
+        // 2) diagnóstico completo em TODOS os desfechos (comando, exit code,
+        // stdout e stderr de ~2000 chars cada):
+        if (execErr) {
+          const mExit = String(execErr.message || execErr).match(/exit status (\d+)/)
+          console.log(
+            '[nfe-transmit] fallback curl FALHOU (exceção do exec) — comando: ' +
+              cmdLine +
+              ' || exit=' +
+              (mExit ? mExit[1] : '?') +
+              ' || stdout=' +
+              stdoutOf(out) +
+              ' || stderr=' +
+              (stderrOf(out) || String(execErr.message || execErr).slice(0, 2000)),
+          )
+        } else {
+          console.log(
+            '[nfe-transmit] fallback curl concluído — comando: ' +
+              cmdLine +
+              ' || exit=0' +
+              ' || stdout(' +
+              body.length +
+              ' chars)=' +
+              stdoutOf(out) +
+              ' || stderr=' +
+              (stderrOf(out) || '(vazio)'),
+          )
+        }
+        if (execErr) {
+          // devolve o erro original (exit != 0 do subprocesso) com o comando
+          const mErr = out.match(/curl: \(\d+\)[^\n]*/)
+          throw new Error(
+            'FALLBACK_CURL_FALHOU: ' +
+              (mErr ? mErr[0] : String(execErr.message || execErr).slice(0, 300)),
+          )
+        }
         if (/curl: \(\d+\)/.test(out) && httpCode === 0) {
           const mErr = out.match(/curl: \(\d+\)[^\n]*/)
           throw new Error('FALLBACK_CURL_FALHOU: ' + (mErr ? mErr[0] : out.slice(0, 300)))
