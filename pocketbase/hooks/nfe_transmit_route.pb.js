@@ -3421,7 +3421,130 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // diretório de trabalho do CAMINHO RELATIVO do certificado (dir do .pfx no
   // storage, primeiro candidato da NFS-e) e a checagem pré-exec do curl só
   // passa com RELEITURA REAL de cada arquivo.
+  // FIX 0.0.311 — normaliza a releitura: $os.readFile pode devolver string OU
+  // bytes (array-like, como o parser PKCS#12 já trata em resolveCertPfxBytes).
+  // String(bytes) no goja vira "111,107" (lista de códigos) e NUNCA bate com o
+  // que foi gravado — era o falso "gravação OK mas RELEITURA falhou (padrão
+  // absoluto quebrado)" nos TRÊS diretórios do teste da 0.0.310: a gravação e
+  // a leitura funcionavam, mas a comparação com 'ok' era sempre falsa porque a
+  // releitura chegava como bytes. Aqui os bytes viram a MESMA string gravada.
+  function readBackStringOf(p) {
+    const raw = $os.readFile(p)
+    if (raw == null) return ''
+    if (typeof raw === 'string') return raw
+    try {
+      const n = Number(raw.length)
+      if (!isNaN(n) && n >= 0) {
+        let s = ''
+        for (let i = 0; i < n; i += 4096) {
+          const chunk = []
+          const end = Math.min(i + 4096, n)
+          for (let j = i; j < end; j++) {
+            const v = Number(raw[j])
+            chunk.push(isNaN(v) ? 0 : v & 0xff)
+          }
+          s += String.fromCharCode.apply(null, chunk)
+        }
+        return s
+      }
+    } catch (errConv) {}
+    return String(raw)
+  }
+
+  /* 0.0.311: resíduo de edições interrompidas (function writeIcpCaBundle
+     duplicada + marcadores de conflito "=======" órfãos). Marcadores não podem
+     ser casados pelo patcher, então o trecho abaixo fica comentado e INERTE —
+     a única writeIcpCaBundle ATIVA é a redeclarada antes de soapSend().
+     Início do trecho inativo: */
+  /*
   function writeIcpCaBundle(dirHint) {
+    let pem =
+      SVRS_SERPRO_CA_PEM +
+=======
+  function writeIcpCaBundle(dirHint) {
+    let pem =
+=======
+    let pem =
+      SVRS_SERPRO_CA_PEM +
+=======
+=======
+    let pem =
+      SVRS_SERPRO_CA_PEM +
+      '\n' +
+=======
+    } catch (errConv) {}
+    return String(raw)
+  }
+
+  function writeIcpCaBundle(dirHint) {
+    let pem =
+      SVRS_SERPRO_CA_PEM +
+      '\n' +
+=======
+    let pem =
+      SVRS_SERPRO_CA_PEM +
+=======
+    return String(raw)
+  }
+
+  function writeIcpCaBundle(dirHint) {
+    let pem =
+      SVRS_SERPRO_CA_PEM +
+=======
+  function writeIcpCaBundle(dirHint) {
+    let pem =
+=======
+    let pem =
+      SVRS_SERPRO_CA_PEM +
+      '\n' +
+      SERPRO_SSL_CA_PEM +
+      '\n' +
+      SERPRO_V5_FINAL_V6_CA_PEM +
+      '\n' +
+      ICP_BRASIL_CA_PEM
+    try {
+      const sysBytes = $os.readFile('/etc/ssl/certs/ca-certificates.crt')
+=======
+    return String(raw)
+  }
+
+  function writeIcpCaBundle(dirHint) {
+    let pem =
+      SVRS_SERPRO_CA_PEM +
+=======
+  function writeIcpCaBundle(dirHint) {
+    let pem =
+=======
+    let pem =
+      SVRS_SERPRO_CA_PEM +
+=======
+=======
+    let pem =
+      SVRS_SERPRO_CA_PEM +
+      '\n' +
+=======
+    } catch (errConv) {}
+    return String(raw)
+  }
+
+  function writeIcpCaBundle(dirHint) {
+    let pem =
+      SVRS_SERPRO_CA_PEM +
+      '\n' +
+=======
+    let pem =
+      SVRS_SERPRO_CA_PEM +
+=======
+    return String(raw)
+  }
+
+  function writeIcpCaBundle(dirHint) {
+    let pem =
+      SVRS_SERPRO_CA_PEM +
+=======
+  function writeIcpCaBundle(dirHint) {
+    let pem =
+=======
     let pem =
       SVRS_SERPRO_CA_PEM +
       '\n' +
@@ -3456,53 +3579,73 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     const tried = []
     for (let di = 0; di < candDirs.length; di++) {
       const dir = candDirs[di]
+      // FIX 0.0.311 — MESMA STRING de caminho na gravação e na releitura
+      // ($os.writeFile e $os.readFile recebem o MESMO valor, sem prefixar nada
+      // e sem re-derivar caminho absoluto). Escolhido o PRIMEIRO diretório cujo
+      // par gravação+releitura passa; só então o curl consome esses caminhos.
       const probePath = dir + '/.nfe_ca_probe_' + $security.randomString(6)
       try {
         $os.writeFile(probePath, 'ok')
-        // CRITÉRIO DE ESCOLHA: a RELEITURA (não só a gravação). A 0.0.309
-        // mostrou gravação OK com releitura FALHA no caminho absoluto — o
-        // candidato só vale se $os.readFile devolver o que foi gravado.
+        // CRITÉRIO DE ESCOLHA: a RELEITURA (não só a gravação), com o MESMO
+        // caminho da gravação e comparação tolerante a string/bytes.
         let probeBack = ''
+        let probeErr = ''
         try {
-          probeBack = String($os.readFile(probePath) || '')
+          probeBack = readBackStringOf(probePath)
         } catch (errRd) {
-          probeBack = ''
+          probeErr = String((errRd && errRd.message) || errRd).slice(0, 120)
         }
         try {
           $os.remove(probePath)
         } catch (errRmProbe) {}
         if (probeBack !== 'ok') {
-          tried.push(dir + ' -> gravação OK mas RELEITURA falhou (padrão absoluto quebrado)')
+          const motivo = probeErr
+            ? 'releitura ERRO: ' + probeErr
+            : 'releitura devolveu ' + probeBack.length + ' chars (esperado 2)'
+          tried.push(dir + ' -> gravação OK mas releitura falhou — ' + motivo)
+          console.log(
+            '[nfe-transmit] etapa soap — candidato CA REPROVADO: caminho (write=read): ' +
+              probePath +
+              ' || ' +
+              motivo,
+          )
           continue
         }
         const path = dir + '/icp_brasil_ca_bundle_' + $security.randomString(8) + '.pem'
         $os.writeFile(path, pem)
-        // prova REAL de releitura do bundle gravado (critério 1 da tarefa).
-        // $os.readFile pode devolver string OU bytes (array-like) — o tamanho
-        // vem de .length nos dois casos; PEM é ASCII, bytes == chars.
+        // Prova REAL de releitura do bundle gravado com a MESMA string de
+        // caminho da gravação (critério 1 da tarefa) — bytes ou string, tanto
+        // faz: readBackStringOf devolve o conteúdo como gravado.
         let backLen = 0
+        let backErr = ''
         try {
-          const back = $os.readFile(path)
-          backLen = back == null ? 0 : Number(back.length) || 0
+          backLen = readBackStringOf(path).length
         } catch (errRb) {
-          backLen = -1
+          backErr = String((errRb && errRb.message) || errRb).slice(0, 120)
         }
         const nCerts = (pem.match(/BEGIN CERTIFICATE/g) || []).length
         console.log(
-          '[nfe-transmit] etapa soap — bundle CA gravado e relido (0.0.310): ' +
+          '[nfe-transmit] etapa soap — bundle CA (0.0.311): caminho (write=read): ' +
             path +
-            ' (' +
+            ' || gravados ' +
             pem.length +
-            ' chars gravados, releitura ' +
-            backLen +
-            ' chars, ' +
+            ' chars (' +
             nCerts +
-            ' certs; diretório: ' +
-            (tried.length === 0 ? dir + ' (OK, primeira tentativa)' : tried.join(' | ')) +
-            ')',
+            ' certs)' +
+            ' || releitura: ' +
+            (backErr ? 'ERRO ' + backErr : 'OK, ' + backLen + ' chars') +
+            ' || diretórios reprovados antes: ' +
+            (tried.length === 0 ? '(nenhum — primeiro candidato passou)' : tried.join(' | ')),
         )
-        if (backLen !== pem.length) {
-          tried.push(dir + ' -> bundle gravado mas releitura ' + backLen + ' != ' + pem.length)
+        if (backErr || backLen !== pem.length) {
+          tried.push(
+            dir +
+              ' -> bundle gravado mas releitura ' +
+              (backErr ? 'ERRO: ' + backErr : backLen + ' != ' + pem.length + ' chars'),
+          )
+          try {
+            $os.remove(path)
+          } catch (errRmBundle) {}
           continue
         }
         return path
@@ -3514,6 +3657,128 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       'sem diretório gravável E relível para o bundle CA (testados: ' + tried.join(' | ') + ')',
     )
   }
+=======
+  */
+
+  // writeIcpCaBundle — ÚNICA versão ATIVA (0.0.311): grava o bundle CA
+  // (SVRS/SERPRO + ICP-Brasil + sistema) e devolve o caminho RELATIVO só após
+  // PROVA de releitura com a MESMA string de caminho da gravação (write=read,
+  // sem re-derivar absoluto). Reprovado o diretório, tenta o próximo; nenhum
+  // aprovado = erro com a lista dos testados (comportamento abortivo mantido).
+  function writeIcpCaBundle(dirHint) {
+    let pem =
+      SVRS_SERPRO_CA_PEM +
+      '\n' +
+      SERPRO_SSL_CA_PEM +
+      '\n' +
+      SERPRO_V5_FINAL_V6_CA_PEM +
+      '\n' +
+      ICP_BRASIL_CA_PEM
+    try {
+      const sysBytes = $os.readFile('/etc/ssl/certs/ca-certificates.crt')
+      const sysPem = sysBytes ? String(sysBytes) : ''
+      if (sysPem.indexOf('BEGIN CERTIFICATE') >= 0) {
+        pem = pem + '\n' + sysPem
+      }
+    } catch (errSysCa) {}
+
+    // Candidatos RELATIVOS, padrão NFS-e: (1) o diretório do PEM do
+    // certificado (dir do .pfx no storage, "pb_data/storage/...") — o MESMO
+    // workDir do hook da NFS-e, que o openssl subprocesso lê sem problema;
+    // (2) "pb_data" relativo. O tempDir ($os.tempDir()) fica por último: os
+    // logs da 0.0.309 provaram que caminhos absolutos não são relidos nem pelo
+    // processo — só entram se ninguém relativo passar (e aí a releitura falha
+    // abertamente em vez de entregar bundle ilegível ao curl, exit 26).
+    const candDirs = []
+    if (dirHint) candDirs.push(String(dirHint))
+    candDirs.push('pb_data')
+    try {
+      const t = String($os.tempDir() || '')
+      if (t) candDirs.push(t)
+    } catch (errTmpCa) {}
+
+    const tried = []
+    for (let di = 0; di < candDirs.length; di++) {
+      const dir = candDirs[di]
+      // FIX 0.0.311 — MESMA STRING de caminho na gravação e na releitura
+      // ($os.writeFile e $os.readFile recebem o MESMO valor, sem prefixar nada
+      // e sem re-derivar caminho absoluto). Escolhido o PRIMEIRO diretório cujo
+      // par gravação+releitura passa; só então o curl consome esses caminhos.
+      const probePath = dir + '/.nfe_ca_probe_' + $security.randomString(6)
+      try {
+        $os.writeFile(probePath, 'ok')
+        // CRITÉRIO DE ESCOLHA: a RELEITURA (não só a gravação), com o MESMO
+        // caminho da gravação e comparação tolerante a string/bytes.
+        let probeBack = ''
+        let probeErr = ''
+        try {
+          probeBack = readBackStringOf(probePath)
+        } catch (errRd) {
+          probeErr = String((errRd && errRd.message) || errRd).slice(0, 120)
+        }
+        try {
+          $os.remove(probePath)
+        } catch (errRmProbe) {}
+        if (probeBack !== 'ok') {
+          const motivo = probeErr
+            ? 'releitura ERRO: ' + probeErr
+            : 'releitura devolveu ' + probeBack.length + ' chars (esperado 2)'
+          tried.push(dir + ' -> gravação OK mas releitura falhou — ' + motivo)
+          console.log(
+            '[nfe-transmit] etapa soap — candidato CA REPROVADO: caminho (write=read): ' +
+              probePath +
+              ' || ' +
+              motivo,
+          )
+          continue
+        }
+        const path = dir + '/icp_brasil_ca_bundle_' + $security.randomString(8) + '.pem'
+        $os.writeFile(path, pem)
+        // Prova REAL de releitura do bundle gravado com a MESMA string de
+        // caminho da gravação — bytes ou string, tanto faz: readBackStringOf
+        // devolve o conteúdo como gravado.
+        let backLen = 0
+        let backErr = ''
+        try {
+          backLen = readBackStringOf(path).length
+        } catch (errRb) {
+          backErr = String((errRb && errRb.message) || errRb).slice(0, 120)
+        }
+        const nCerts = (pem.match(/BEGIN CERTIFICATE/g) || []).length
+        console.log(
+          '[nfe-transmit] etapa soap — bundle CA (0.0.311): caminho (write=read): ' +
+            path +
+            ' || gravados ' +
+            pem.length +
+            ' chars (' +
+            nCerts +
+            ' certs)' +
+            ' || releitura: ' +
+            (backErr ? 'ERRO ' + backErr : 'OK, ' + backLen + ' chars') +
+            ' || diretórios reprovados antes: ' +
+            (tried.length === 0 ? '(nenhum — primeiro candidato passou)' : tried.join(' | ')),
+        )
+        if (backErr || backLen !== pem.length) {
+          tried.push(
+            dir +
+              ' -> bundle gravado mas releitura ' +
+              (backErr ? 'ERRO: ' + backErr : backLen + ' != ' + pem.length + ' chars'),
+          )
+          try {
+            $os.remove(path)
+          } catch (errRmBundle) {}
+          continue
+        }
+        return path
+      } catch (errW) {
+        tried.push(dir + ' -> ' + String(errW).slice(0, 100))
+      }
+    }
+    throw new Error(
+      'sem diretório gravável E relível para o bundle CA (testados: ' + tried.join(' | ') + ')',
+    )
+  }
+
   function soapSend(url, soapBody, certPath, keyPath, soapAction) {
     // $http.send (JSVM): mTLS via tlsClientCert/tlsClientKey = CAMINHOS de
     // arquivo no disco (PEM já gravado pela etapa soap do handler). Não existe
@@ -3615,10 +3880,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           )
         }
       }
+      // FIX 0.0.311 — releitura tolerante a string/bytes, com a MESMA string de
+      // caminho usada na gravação (String(bytes) inflava o tamanho devolvido).
       function readBackLenOf(p) {
         try {
-          const b = $os.readFile(p)
-          const n = b ? String(b).length : 0
+          const n = readBackStringOf(p).length
           if (n <= 0) {
             return 'FALHA NA RELEITURA (0 chars lidos)'
           }
@@ -4175,13 +4441,66 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       const mtlsBase = 'nfe_mtls_' + $security.randomString(10)
       const triedDirs = []
       for (let di = 0; di < candDirs.length; di++) {
+        // FIX 0.0.311 — MESMA STRING de caminho na gravação e na releitura e
+        // comparação tolerante a string/bytes: o diretório só é aceito se os
+        // PEMs gravados são relidos com o MESMO número de chars. Sem isso o
+        // curl recebia --cert/--key de um caminho nunca validado.
         const cPath = candDirs[di] + '/' + mtlsBase
         try {
           $os.writeFile(cPath + '.crt', pem.cert)
           $os.writeFile(cPath + '.key', pem.key)
+          let certBackLen = 0
+          let keyBackLen = 0
+          let readErr = ''
+          try {
+            certBackLen = readBackStringOf(cPath + '.crt').length
+          } catch (errRc) {
+            readErr = String((errRc && errRc.message) || errRc).slice(0, 80)
+          }
+          try {
+            keyBackLen = readBackStringOf(cPath + '.key').length
+          } catch (errRk) {
+            readErr = readErr || String((errRk && errRk.message) || errRk).slice(0, 80)
+          }
+          if (readErr || certBackLen !== pem.cert.length || keyBackLen !== pem.key.length) {
+            triedDirs.push(
+              candDirs[di] +
+                ' -> gravação OK mas releitura falhou (cert ' +
+                certBackLen +
+                '/' +
+                pem.cert.length +
+                ' chars, key ' +
+                keyBackLen +
+                '/' +
+                pem.key.length +
+                ' chars' +
+                (readErr ? ', erro: ' + readErr : '') +
+                ')',
+            )
+            console.log(
+              '[nfe-transmit] etapa soap — diretório mTLS REPROVADO (write=read): ' +
+                cPath +
+                '.crt/.key || ' +
+                triedDirs[triedDirs.length - 1],
+            )
+            try {
+              $os.remove(cPath + '.crt')
+            } catch (errClc) {}
+            try {
+              $os.remove(cPath + '.key')
+            } catch (errClk) {}
+            continue
+          }
           pemCertPath = cPath + '.crt'
           pemKeyPath = cPath + '.key'
-          triedDirs.push(candDirs[di] + ' -> OK')
+          triedDirs.push(
+            candDirs[di] +
+              ' -> OK (gravação + releitura: cert ' +
+              certBackLen +
+              ' chars, key ' +
+              keyBackLen +
+              ' chars)',
+          )
           break
         } catch (errW) {
           triedDirs.push(candDirs[di] + ' -> ' + String(errW).slice(0, 80))
