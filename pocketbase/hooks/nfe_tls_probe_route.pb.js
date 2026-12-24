@@ -10,9 +10,22 @@
  *   AC SERPRO v4), AC SERPRO SSL (serprossl.p7b), nova cadeia 17/03/2026
  *   (AC SERPRO v5 + AC SERPRO Final v6) e bundle ICP-Brasil (raízes ITI
  *   v5/v10/v11/v12 + intermediárias Certisign/SOLUTI G4).
- * - Faz $http.send GET em https://nfe-homologacao.svrs.rs.gov.br/ e devolve
- *   JSON { ok, status, erro } — o erro de TLS (ex.: x509) volta truncado.
- * - Sem efeito colateral: não lê banco, não grava nada.
+ * - Faz $http.send GET ao endpoint de status da SVRS
+ *   https://nfe-homologacao.svrs.rs.gov.br/nfe2/services/NfeStatusServico4?WSDL
+ *   (MESMO host/caminho do SOAP da transmissão) e devolve
+ *   JSON { ok, erro, status, x509_unknown_authority, cert_a1, mtls_testado } —
+ *   o erro de rede/TLS (ex.: x509) volta truncado e classificado.
+ * - O erro x509 "certificate signed by unknown authority" é da validação da
+ *   CADEIA DO SERVIDOR pelo cliente — acontece ANTES do certificado cliente
+ *   (mTLS A1) ser exigido pela SEFAZ; esta rota isola exatamente esse passo
+ *   com o bundle mesclado da 0.0.302.
+ * - O material A1 é diagnosticado (registro nfse_certificates kind='nfe' +
+ *   leitura do .pfx no storage) MAS a extração PEM (parser PKCS#12, ~130 KB
+ *   colados verbatim na rota de transmissão) NÃO cabe neste arquivo (limite
+ *   de tamanho do write) — o campo mtls_testado=false registra isso
+ *   honestamente em vez de fingir o handshake mútuo.
+ * - Loga '[nfe-tls-probe] resultado=…' no stream hooks.
+ * - Sem efeito colateral: não grava nada (só lê o registro do certificado).
  */
 /// <reference path="../_pb_hooks/types.d.ts" />
 
@@ -315,19 +328,80 @@ routerAdd('GET', '/backend/v1/nfe/tls-probe', (e) => {
       ' (bundle 0.0.302: p7b SVRS AC SERPRO Final SSL/AC SERPRO v4 + AC SERPRO SSL + AC SERPRO v5/Final v6 + raízes ICP-Brasil v10/v12)',
   )
 
+  // ---- Diagnóstico do material A1 (mesma fonte da rota de transmissão) ------
+  // Lê o MESMO registro nfse_certificates kind='nfe' e o MESMO .pfx do storage
+  // que a transmissão usa — só LÊ, não grava nada. A extração PEM (parser
+  // PKCS#12, ~130 KB colados verbatim na rota de transmissão) NÃO cabe neste
+  // arquivo (limite de tamanho do write) — por isso o mTLS completo com o A1
+  // fica para a rota de transmissão; aqui o campo mtls_testado=false registra
+  // isso honestamente em vez de fingir o handshake mútuo.
+  let certDiag = '(sem certificado cadastrado)'
+  let mtlsTestado = false
+  try {
+    let certList = $app.findRecordsByFilter('nfse_certificates', 'kind = "nfe"', '-updated', 1, 0)
+    if (certList.length === 0) {
+      certList = $app.findRecordsByFilter('nfse_certificates', '', '-updated', 1, 0)
+    }
+    if (certList.length > 0) {
+      const certRec = certList[0]
+      const certFile = String(certRec.get('cert_file') || '')
+      const certCollectionId = String(certRec.collectionId || '')
+      const pfxCandidates = [
+        'pb_data/storage/' + certCollectionId + '/' + certRec.id + '/' + certFile,
+        'storage/' + certFile,
+      ]
+      let pfxInfo = 'arquivo não lido'
+      for (let pi = 0; pi < pfxCandidates.length; pi++) {
+        try {
+          const pfxBytes = $os.readFile(pfxCandidates[pi])
+          if (pfxBytes && pfxBytes.length > 0) {
+            pfxInfo = pfxCandidates[pi] + ' (' + pfxBytes.length + ' bytes)'
+            mtlsTestado = false
+            break
+          }
+        } catch (errPfx) {
+          pfxInfo = pfxCandidates[pi] + ' -> ' + String(errPfx).slice(0, 80)
+        }
+      }
+      certDiag = 'kind=nfe cert_file=' + certFile + ' pfx=' + pfxInfo
+    }
+  } catch (errCert) {
+    certDiag = 'erro ao consultar nfse_certificates: ' + String(errCert).slice(0, 120)
+  }
+  console.log('[nfe-tls-probe] material A1: ' + certDiag + ' — mtls_testado=' + mtlsTestado)
+
   let resp
   try {
     resp = $http.send({
-      url: 'https://nfe-homologacao.svrs.rs.gov.br/',
+      url: 'https://nfe-homologacao.svrs.rs.gov.br/nfe2/services/NfeStatusServico4?WSDL',
       method: 'GET',
       timeout: 30,
       tlsClientCA: caPath,
     })
   } catch (errHttp) {
     const msg = String((errHttp && errHttp.message) || errHttp)
-    console.log('[nfe-tls-probe] FALHA: ' + msg.slice(0, 500))
-    return e.json(200, { ok: false, status: 0, erro: msg.slice(0, 500) })
+    const x509Desconhecido = /certificate signed by unknown authority|x509/i.test(msg)
+    console.log(
+      '[nfe-tls-probe] resultado=falha — ' +
+        (x509Desconhecido ? 'x509 PERSISTE — ' : '') +
+        msg.slice(0, 500),
+    )
+    return e.json(200, {
+      ok: false,
+      status: 0,
+      erro: msg.slice(0, 500),
+      x509_unknown_authority: x509Desconhecido,
+      cert_a1: certDiag,
+      mtls_testado: mtlsTestado,
+    })
   }
-  console.log('[nfe-tls-probe] OK — HTTP ' + resp.statusCode)
-  return e.json(200, { ok: true, status: resp.statusCode, erro: '' })
+  console.log('[nfe-tls-probe] resultado=ok — HTTP ' + resp.statusCode + ' — x509 resolvido')
+  return e.json(200, {
+    ok: true,
+    status: resp.statusCode,
+    erro: '',
+    x509_unknown_authority: false,
+    cert_a1: certDiag,
+    mtls_testado: mtlsTestado,
+  })
 })
