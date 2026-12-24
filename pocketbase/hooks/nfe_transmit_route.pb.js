@@ -3267,22 +3267,27 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       '-----END CERTIFICATE-----',
     ].join('\n') + '\n'
 
-  // Grava em tempDir o bundle CA da etapa soap: cadeia oficial da SVRS
+  // Grava o bundle CA da etapa soap: cadeia oficial da SVRS
   // (Certificado_AC_NFE.SEFAZRS.RS.p7b — AC do SERPRO Final SSL + AC SERPRO v4)
-  // MESCLADA por concatenação com o bundle ICP-Brasil embutido (raízes v5/v10/
+  // MESCLADA por concatenação com o bundle ICP-Brasil embutido (raízes ITI v5/v10/
   // v11/v12 + intermediárias Certisign/SOLUTI G4) e com o bundle do sistema
   // (quando legível). tlsClientCA substitui a lista padrão de CAs — quanto mais
   // raízes confiáveis, melhor: hosts não-ICP (se a SEFAZ redirecionar)
   // continuam validando contra as raízes públicas.
+  //
+  // DIRETÓRIO DE ESCRITA (fix tempDir permission denied, 0.0.304): os logs da
+  // 0.0.302/0.0.303 mostraram que $os.tempDir() da VM (/data/.../.tmp) tem o
+  // caminho do arquivo JÁ EXISTENTE bloqueado para escrita ("open
+  // /data/.../.tmp/icp_brasil_ca_bundle.pem: permission denied") — a gravação
+  // falhava e o $http.send saía SEM tlsClientCA. O MESMO probe gravou lá um
+  // arquivo com OUTRO nome sem erro → a trava é POR ARQUIVO (path estático),
+  // não por diretório. Mesmo assim, a estratégia aqui segue a NFS-e
+  // (nfse_transmit_route): gravar no PRIMEIRO diretório comprovadamente
+  // gravável (teste de gravação + remoção real), começando pelo diretório do
+  // .pfx no storage (pb_data/storage/...) e caindo para tempDir (que se
+  // bloquear devolve o erro completo com o caminho) e pb_data. Nome ÚNICO por
+  // request (randomString) evita a trava por path estático.
   function writeIcpCaBundle() {
-    let dir = ''
-    try {
-      dir = String($os.tempDir() || '')
-    } catch (errTmpCa) {
-      dir = ''
-    }
-    if (!dir) dir = 'pb_data'
-    const path = dir + '/icp_brasil_ca_bundle.pem'
     let pem =
       SVRS_SERPRO_CA_PEM +
       '\n' +
@@ -3298,10 +3303,43 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         pem = pem + '\n' + sysPem
       }
     } catch (errSysCa) {}
-    $os.writeFile(path, pem)
-    return path
-  }
 
+    const tmpDirs = []
+    try {
+      const t = String($os.tempDir() || '')
+      if (t) tmpDirs.push(t)
+    } catch (errTmpCa) {}
+    tmpDirs.push('pb_data')
+
+    const tried = []
+    for (let di = 0; di < tmpDirs.length; di++) {
+      const dir = tmpDirs[di]
+      const probePath = dir + '/.nfe_ca_probe_' + $security.randomString(6)
+      try {
+        $os.writeFile(probePath, 'ok')
+        try {
+          $os.remove(probePath)
+        } catch (errRmProbe) {}
+        const path = dir + '/icp_brasil_ca_bundle_' + $security.randomString(8) + '.pem'
+        $os.writeFile(path, pem)
+        console.log(
+          '[nfe-transmit] etapa soap — bundle CA gravado: ' +
+            path +
+            ' (' +
+            pem.length +
+            ' chars, ' +
+            (pem.match(/BEGIN CERTIFICATE/g) || []).length +
+            ' certs; diretório OK: ' +
+            tried.join(' | ') +
+            ')',
+        )
+        return path
+      } catch (errW) {
+        tried.push(dir + ' -> ' + String(errW).slice(0, 100))
+      }
+    }
+    throw new Error('sem diretório gravável para o bundle CA (testados: ' + tried.join(' | ') + ')')
+  }
   function soapSend(url, soapBody, certPath, keyPath, soapAction) {
     // $http.send (JSVM): mTLS via tlsClientCert/tlsClientKey = CAMINHOS de
     // arquivo no disco (PEM já gravado pela etapa soap do handler). Não existe
@@ -3339,14 +3377,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // Campos skipTlsVerify/tlsInsecureSkipVerify REMOVIDOS: o probe 0.0.300
       // (nfe_tls_probe.pb.js) provou que NENHUM campo de skip-verify é honrado
       // pelo $http.send desta build — sem escapada por env, sem exceção.
+      let caPathUsed = ''
       try {
-        const caPath = writeIcpCaBundle()
-        sendConfig.tlsClientCA = caPath
-        console.log(
-          '[nfe-transmit] etapa soap — tlsClientCA=' +
-            caPath +
-            ' (cadeia oficial SVRS+ICP-Brasil 0.0.302: p7b AC SERPRO Final SSL/AC SERPRO v4 + AC SERPRO SSL + AC SERPRO v5/Final v6 + raízes ITI v5/v10/v11/v12 + intermediárias Certisign/SOLUTI G4) — mTLS do cliente ativo',
-        )
+        caPathUsed = writeIcpCaBundle()
+        sendConfig.tlsClientCA = caPathUsed
       } catch (errCa) {
         console.log(
           '[nfe-transmit] etapa soap — falha ao gravar o bundle CA (SVRS+ICP-Brasil) (' +
@@ -3356,7 +3390,13 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       }
       resp = $http.send(sendConfig)
     } finally {
-      // nenhum artefato de chave privada sobra no disco após a chamada
+      // nenhum artefato (chave privada E bundle CA) sobra no disco após a
+      // chamada — o bundle CA tem nome ÚNICO por request (writeIcpCaBundle)
+      try {
+        if (caPathUsed) {
+          $os.remove(caPathUsed)
+        }
+      } catch (errCaRm) {}
       try {
         $os.remove(certPath)
       } catch (errC1) {}

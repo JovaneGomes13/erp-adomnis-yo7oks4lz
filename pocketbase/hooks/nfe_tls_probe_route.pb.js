@@ -4,12 +4,13 @@
  * na rota de transmissão (nfe_transmit_route.pb.js). TEMPORÁRIA: apagar depois
  * que a emissão real autorizar.
  *
- * - Autocontida (sem require): bundle PEM literal gravado em tempDir e usado
- *   como tlsClientCA — MESMA composição do bundle da transmissão (0.0.302):
- *   cadeia da SVRS (p7b Certificado_AC_NFE.SEFAZRS.RS: AC SERPRO Final SSL +
- *   AC SERPRO v4), AC SERPRO SSL (serprossl.p7b), nova cadeia 17/03/2026
- *   (AC SERPRO v5 + AC SERPRO Final v6) e bundle ICP-Brasil (raízes ITI
- *   v5/v10/v11/v12 + intermediárias Certisign/SOLUTI G4).
+ * - Autocontida (sem require): bundle PEM literal gravado em tempDir (nome
+ *   ÚNICO por request + fallback pb_data — fix tempDir permission denied da
+ *   0.0.302/0.0.303) e usado como tlsClientCA — MESMA composição do bundle da
+ *   transmissão (0.0.302): cadeia da SVRS (p7b Certificado_AC_NFE.SEFAZRS.RS:
+ *   AC SERPRO Final SSL + AC SERPRO v4), AC SERPRO SSL (serprossl.p7b), nova
+ *   cadeia 17/03/2026 (AC SERPRO v5 + AC SERPRO Final v6) e bundle ICP-Brasil
+ *   (raízes ITI v5/v10/v11/v12 + intermediárias Certisign/SOLUTI G4).
  * - Faz $http.send GET ao endpoint de status da SVRS
  *   https://nfe-homologacao.svrs.rs.gov.br/nfe2/services/NfeStatusServico4?WSDL
  *   (MESMO host/caminho do SOAP da transmissão) e devolve
@@ -25,7 +26,6 @@
  *   de tamanho do write) — o campo mtls_testado=false registra isso
  *   honestamente em vez de fingir o handshake mútuo.
  * - Loga '[nfe-tls-probe] resultado=…' no stream hooks.
- * - Sem efeito colateral: não grava nada (só lê o registro do certificado).
  */
 /// <reference path="../_pb_hooks/types.d.ts" />
 
@@ -308,24 +308,48 @@ routerAdd('GET', '/backend/v1/nfe/tls-probe', (e) => {
       '-----END CERTIFICATE-----',
     ].join('\n') + '\n'
 
+  // ESCRITA COM PROVA (fix tempDir permission denied, 0.0.304): grava em tempDir
+  // com nome ÚNICO por request (o probe 0.0.303 provou que o tempDir ACEITA
+  // gravação de nome novo — a trava era o path estático do arquivo pré-existente);
+  // se ainda assim falhar, cai para pb_data. Cada tentativa é logada com o erro
+  // exato, e o tamanho/quantidade de certs do bundle também.
   function writeProbeCaBundle() {
-    let dir = ''
+    const tmpDirs = []
     try {
-      dir = String($os.tempDir() || '')
+      const t = String($os.tempDir() || '')
+      if (t) tmpDirs.push(t)
     } catch (errTmp) {
-      dir = ''
+      tmpDirs.push('?tempDir:' + String(errTmp).slice(0, 60))
     }
-    if (!dir) dir = 'pb_data'
-    const path = dir + '/nfe_tls_probe_ca_bundle.pem'
-    $os.writeFile(path, CA_PEM)
-    return path
+    tmpDirs.push('pb_data')
+    const tried = []
+    for (let di = 0; di < tmpDirs.length; di++) {
+      const dir = tmpDirs[di]
+      const probePath = dir + '/.nfe_probe_ca_' + $security.randomString(6)
+      try {
+        $os.writeFile(probePath, 'ok')
+        try {
+          $os.remove(probePath)
+        } catch (errRm) {}
+        const path = dir + '/nfe_tls_probe_ca_' + $security.randomString(8) + '.pem'
+        $os.writeFile(path, CA_PEM)
+        return path
+      } catch (errW) {
+        tried.push(dir + ' -> ' + String(errW).slice(0, 120))
+      }
+    }
+    throw new Error('sem diretório gravável para o bundle CA (testados: ' + tried.join(' | ') + ')')
   }
 
   const caPath = writeProbeCaBundle()
   console.log(
     '[nfe-tls-probe] tlsClientCA=' +
       caPath +
-      ' (bundle 0.0.302: p7b SVRS AC SERPRO Final SSL/AC SERPRO v4 + AC SERPRO SSL + AC SERPRO v5/Final v6 + raízes ICP-Brasil v10/v12)',
+      ' (bundle 0.0.304: ' +
+      (CA_PEM.match(/-----BEGIN CERTIFICATE-----/g) || []).length +
+      ' certs, ' +
+      CA_PEM.length +
+      ' chars — p7b SVRS AC SERPRO Final SSL/AC SERPRO v4 + AC SERPRO SSL + AC SERPRO v5/Final v6 + raízes ICP-Brasil v10/v12)',
   )
 
   // ---- Diagnóstico do material A1 (mesma fonte da rota de transmissão) ------
@@ -386,6 +410,10 @@ routerAdd('GET', '/backend/v1/nfe/tls-probe', (e) => {
         (x509Desconhecido ? 'x509 PERSISTE — ' : '') +
         msg.slice(0, 500),
     )
+    // Limpa o bundle do probe (o nome é único por request)
+    try {
+      $os.remove(caPath)
+    } catch (errRmCa) {}
     return e.json(200, {
       ok: false,
       status: 0,
@@ -395,6 +423,10 @@ routerAdd('GET', '/backend/v1/nfe/tls-probe', (e) => {
       mtls_testado: mtlsTestado,
     })
   }
+  // Limpa o bundle do probe (o nome é único por request)
+  try {
+    $os.remove(caPath)
+  } catch (errRmCa2) {}
   console.log('[nfe-tls-probe] resultado=ok — HTTP ' + resp.statusCode + ' — x509 resolvido')
   return e.json(200, {
     ok: true,
