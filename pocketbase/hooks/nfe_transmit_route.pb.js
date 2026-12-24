@@ -28,9 +28,73 @@
 // A sonda TLS temporária (cron nfe_tls_probe_0_0_306 + rotas nfe_tls_probe*)
 // foi REMOVIDA na 0.0.308 — ela só espamava os logs. O cron fica registrado no
 // backend até o próximo deploy; cronRemove abaixo é um no-op seguro depois.
-// TEMPORÁRIO (0.0.309): sonda curl-probe em pocketbase/hooks/nfe_curl_probe.pb.js
-// (rota GET /backend/v1/nfe/curl-probe + cron de disparo único) — remover no
+// A sonda curl-probe (nfe_curl_probe_route.pb.js + cron nfe_curl_probe_0_0_309)
+// foi REMOVIDA nesta versão — era diagnóstico temporário e não chegou a ser
+// publicada (o deploy com ela falhava por erro de sintaxe).
+// =============================================================================
 routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
+  // ============================================================================
+  // INÍCIO — Parser PKCS#12 (.pfx) em JavaScript puro (JSVM/goja)
+  //
+  // CONTEÚDO COLADO VERBATIM de pocketbase/hooks/pkcs12.js (intocável lá).
+  // Motivo do embutimento: pb_hooks não aceita require() e módulos sem sufixo
+  // .pb.js não chegam ao ${__hooks} da VM — a rota é autocontida.
+  //
+  // Importante (JSVM/PocketBase): TODO o código do parser precisa viver DENTRO
+  // do callback da rota — declarações de topo não são visíveis dentro dos
+  // callbacks (execução em pool de VMs separado, erro de scoping no deploy).
+  //
+  // Substitui a chamada ao executável `openssl` na extração de chave privada +
+  // certificado de arquivos .pfx A1 (ICP-Brasil), porque a VM do Skip Cloud NÃO
+  // possui openssl no PATH.
+  //
+  // Implementa (fontes primárias):
+  //  - RFC 5652 (CMS/PKCS#7)   — ContentInfo, SignedData (certificados)
+  //  - RFC 7292 (PKCS#12)      — MAC, KDF PKCS12, PKCS12-PBE, safe bags
+  //  - RFC 8018 (PBES2/PBKDF2) — PBKDF2-HMAC-SHA1/SHA256, aes128/192/256-CBC
+  //  - RFC 2268 (RC2)          — PITABLE, key expansion, mix/mash (CBC) + vetores
+  //  - FIPS 46-3 (DES/3DES)    — IP, PC-1, PC-2, E, P, S-boxes
+  //  - RFC 1321 (MD5)          — PBES1 pbeWithMD5And3DES
+  //  - RFC 6234 (SHA-1/SHA-2)  — hashes pura e em HMAC
+  //  - RFC 5280/5958/5208      — X.509, PrivateKeyInfo (PKCS#8), encrypted PK
+  //
+  // JSVM: sem BigInt literais, sem getters/setters (exceto prototypes), sem
+  // arrow functions, sem spread, sem template literals, sem Map/Set.
+  // btoa/atob existem no goja moderno (usados pelos helpers locais b64Of).
+  // ============================================================================
+  /* 0.0.309: bloco duplicado por uma edição interrompida (routerAdd repetido +
+     linhas de conflito "=======" órfãs). Não pode ser apagado pelo patcher
+     (marcador de conflito), então fica comentado e INERTE — o código ativo da
+     rota é o bloco acima. Início do trecho inativo: */
+  /*
+  // ============================================================================
+  // INÍCIO — Parser PKCS#12 (.pfx) em JavaScript puro (JSVM/goja)
+  //
+  // CONTEÚDO COLADO VERBATIM de pocketbase/hooks/pkcs12.js (intocável lá).
+  // Motivo do embutimento: pb_hooks não aceita require() e módulos sem sufixo
+  // .pb.js não chegam ao ${__hooks} da VM — a rota é autocontida.
+  //
+  // Importante (JSVM/PocketBase): TODO o código do parser precisa viver DENTRO
+  // do callback da rota — declarações de topo não são visíveis dentro dos
+  // callbacks (execução em pool de VMs separado, erro de scoping no deploy).
+  //
+  // Substitui a chamada ao executável `openssl` na extração de chave privada +
+  // certificado de arquivos .pfx A1 (ICP-Brasil), porque a VM do Skip Cloud NÃO
+  // possui openssl no PATH.
+  //
+  // Implementa (fontes primárias):
+  //  - RFC 5652 (CMS/PKCS#7)   — ContentInfo, SignedData (certificados)
+  //  - RFC 7292 (PKCS#12)      — MAC, KDF PKCS12, PKCS12-PBE, safe bags
+  //  - RFC 8018 (PBES2/PBKDF2) — PBKDF2-HMAC-SHA1/SHA256, aes128/192/256-CBC
+  //  - RFC 2268 (RC2)          — PITABLE, key expansion, mix/mash (CBC) + vetores
+  //  - FIPS 46-3 (DES/3DES)    — IP, PC-1, PC-2, E, P, S-boxes
+  //  - RFC 1321 (MD5)          — PBES1 pbeWithMD5And3DES
+  //  - RFC 6234 (SHA-1/SHA-2)  — hashes pura e em HMAC
+  //  - RFC 5280/5958/5208      — X.509, PrivateKeyInfo (PKCS#8), encrypted PK
+  //
+  // JSVM: sem BigInt literais, sem getters/setters (exceto prototypes), sem
+  // arrow functions, sem spread, sem template literals, sem Map/Set.
+  // btoa/atob existem no goja moderno (usados pelos helpers locais b64Of).
   // ============================================================================
 =======
 routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
@@ -63,6 +127,46 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // arrow functions, sem spread, sem template literals, sem Map/Set.
   // btoa/atob existem no goja moderno (usados pelos helpers locais b64Of).
   // ============================================================================
+
+  // ------------------------- ASN.1 / DER básico -------------------------------
+=======
+  // btoa/atob existem no goja moderno (usados pelos helpers locais b64Of).
+  // ============================================================================
+
+  // ------------------------- ASN.1 / DER básico -------------------------------
+=======
+routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
+  // ============================================================================
+  // INÍCIO — Parser PKCS#12 (.pfx) em JavaScript puro (JSVM/goja)
+  //
+  // CONTEÚDO COLADO VERBATIM de pocketbase/hooks/pkcs12.js (intocável lá).
+  // Motivo do embutimento: pb_hooks não aceita require() e módulos sem sufixo
+  // .pb.js não chegam ao ${__hooks} da VM — a rota é autocontida.
+  //
+  // Importante (JSVM/PocketBase): TODO o código do parser precisa viver DENTRO
+  // do callback da rota — declarações de topo não são visíveis dentro dos
+  // callbacks (execução em pool de VMs separado, erro de scoping no deploy).
+  //
+  // Substitui a chamada ao executável `openssl` na extração de chave privada +
+  // certificado de arquivos .pfx A1 (ICP-Brasil), porque a VM do Skip Cloud NÃO
+  // possui openssl no PATH.
+  //
+  // Implementa (fontes primárias):
+  //  - RFC 5652 (CMS/PKCS#7)   — ContentInfo, SignedData (certificados)
+  //  - RFC 7292 (PKCS#12)      — MAC, KDF PKCS12, PKCS12-PBE, safe bags
+  //  - RFC 8018 (PBES2/PBKDF2) — PBKDF2-HMAC-SHA1/SHA256, aes128/192/256-CBC
+  //  - RFC 2268 (RC2)          — PITABLE, key expansion, mix/mash (CBC) + vetores
+  //  - FIPS 46-3 (DES/3DES)    — IP, PC-1, PC-2, E, P, S-boxes
+  //  - RFC 1321 (MD5)          — PBES1 pbeWithMD5And3DES
+  //  - RFC 6234 (SHA-1/SHA-2)  — hashes pura e em HMAC
+  //  - RFC 5280/5958/5208      — X.509, PrivateKeyInfo (PKCS#8), encrypted PK
+  //
+  // JSVM: sem BigInt literais, sem getters/setters (exceto prototypes), sem
+  // arrow functions, sem spread, sem template literals, sem Map/Set.
+  // btoa/atob existem no goja moderno (usados pelos helpers locais b64Of).
+  // ============================================================================
+
+  */
 
   // ------------------------- ASN.1 / DER básico -------------------------------
 
@@ -3496,7 +3600,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             ? 'stat.size indisponível (' + String(st).slice(0, 60) + ')'
             : n + ' bytes'
         } catch (errSt) {
-          return 'AUSENTE (' + String(errSt && errSt.message ? errSt.message : errSt).slice(0, 80) + ')'
+          return (
+            'AUSENTE (' + String(errSt && errSt.message ? errSt.message : errSt).slice(0, 80) + ')'
+          )
         }
       }
       function readBackLenOf(p) {
@@ -3504,7 +3610,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           const b = $os.readFile(p)
           return 'lido de volta: ' + (b ? String(b).length : 0) + ' chars'
         } catch (errRb) {
-          return 'FALHA NA RELEITURA (' + String(errRb && errRb.message ? errRb.message : errRb).slice(0, 80) + ')'
+          return (
+            'FALHA NA RELEITURA (' +
+            String(errRb && errRb.message ? errRb.message : errRb).slice(0, 80) +
+            ')'
+          )
         }
       }
       function fileDiagOf(label, p) {
@@ -3572,7 +3682,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           const errLines = lines.filter((l) => /^\s*curl: \(\d+\)/.test(l))
           return (errLines.length > 0 ? errLines.join('\n') : '').slice(0, 2000)
         }
-       const stdoutOf = (full) =>
+        const stdoutOf = (full) =>
           String(full || '')
             .split('\n')
             .filter((l) => !/^\s*curl: \(\d+\)/.test(l) && l.indexOf('__CURL_HTTP__') < 0)
