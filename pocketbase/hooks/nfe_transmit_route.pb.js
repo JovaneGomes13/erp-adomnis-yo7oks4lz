@@ -3451,6 +3451,31 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     return String(raw)
   }
 
+  // FIX 0.0.312 — prova de arquivo no padrão NFS-e (nfse_transmit_route,
+  // statLine): $os.stat com exists/bytes. NUNCA releitura $os.readFile: nesta
+  // VM a releitura de arquivo gravado pelo PRÓPRIO $os.writeFile falha com
+  // "permission denied" (falso negativo provado nos logs 22:27 da 0.0.311 nos
+  // 3 diretórios testados — o stat mostrou o tamanho cheio, ex. "27361
+  // bytes", no MESMO segundo), enquanto os SUBPROCESSOS (openssl da NFS-e,
+  // curl) leem esses mesmos arquivos normalmente. Devolve "N bytes" ou
+  // "AUSENTE (motivo)" — o chamador reprova o candidato quando vê AUSENTE
+  // ou 0 bytes.
+  function statDiagOf(p) {
+    try {
+      const st = $os.stat(p)
+      if (!st || typeof st !== 'object') return 'stat sem objeto'
+      // nesta build st.size pode ser MÉTODO (binding Go) — aceita os dois
+      let v = st.size
+      if (typeof v === 'function') {
+        v = v()
+      }
+      const n = Number(v)
+      return isNaN(n) ? 'stat.size indisponível (' + String(st).slice(0, 60) + ')' : n + ' bytes'
+    } catch (errSt) {
+      return 'AUSENTE (' + String(errSt && errSt.message ? errSt.message : errSt).slice(0, 80) + ')'
+    }
+  }
+
   /* 0.0.311: resíduo de edições interrompidas (function writeIcpCaBundle
      duplicada + marcadores de conflito "=======" órfãos). Marcadores não podem
      ser casados pelo patcher, então o trecho abaixo fica comentado e INERTE —
@@ -3660,11 +3685,13 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 =======
   */
 
-  // writeIcpCaBundle — ÚNICA versão ATIVA (0.0.311): grava o bundle CA
-  // (SVRS/SERPRO + ICP-Brasil + sistema) e devolve o caminho RELATIVO só após
-  // PROVA de releitura com a MESMA string de caminho da gravação (write=read,
-  // sem re-derivar absoluto). Reprovado o diretório, tenta o próximo; nenhum
-  // aprovado = erro com a lista dos testados (comportamento abortivo mantido).
+  // writeIcpCaBundle — ÚNICA versão ATIVA (0.0.312): grava o bundle CA
+  // (SVRS/SERPRO + ICP-Brasil + sistema) e devolve o caminho RELATIVO após
+  // PROVA por $os.stat no padrão NFS-e (statLine) — NUNCA releitura
+  // $os.readFile ("permission denied" falso nesta VM para arquivos gravados
+  // pelo próprio hook; o subprocesso curl lê o bundle normal, como o openssl
+  // da NFS-e lê o .p12 gravado pelo hook). Reprovado o diretório, tenta o
+  // próximo; nenhum aprovado = erro com a lista dos testados.
   function writeIcpCaBundle(dirHint) {
     let pem =
       SVRS_SERPRO_CA_PEM +
@@ -3685,10 +3712,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     // Candidatos RELATIVOS, padrão NFS-e: (1) o diretório do PEM do
     // certificado (dir do .pfx no storage, "pb_data/storage/...") — o MESMO
     // workDir do hook da NFS-e, que o openssl subprocesso lê sem problema;
-    // (2) "pb_data" relativo. O tempDir ($os.tempDir()) fica por último: os
-    // logs da 0.0.309 provaram que caminhos absolutos não são relidos nem pelo
-    // processo — só entram se ninguém relativo passar (e aí a releitura falha
-    // abertamente em vez de entregar bundle ilegível ao curl, exit 26).
+    // (2) "pb_data" relativo. O tempDir absoluto fica por último (caminhos
+    // absolutos já quebraram a leitura pelo curl nesta VM — exit 26 da
+    // 0.0.309).
     const candDirs = []
     if (dirHint) candDirs.push(String(dirHint))
     candDirs.push('pb_data')
@@ -3700,70 +3726,44 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     const tried = []
     for (let di = 0; di < candDirs.length; di++) {
       const dir = candDirs[di]
-      // FIX 0.0.311 — MESMA STRING de caminho na gravação e na releitura
-      // ($os.writeFile e $os.readFile recebem o MESMO valor, sem prefixar nada
-      // e sem re-derivar caminho absoluto). Escolhido o PRIMEIRO diretório cujo
-      // par gravação+releitura passa; só então o curl consome esses caminhos.
+      // FIX 0.0.312 — prova de gravação = $os.stat (padrão NFS-e: write probe
+      // + stat), SEM releitura $os.readFile.
       const probePath = dir + '/.nfe_ca_probe_' + $security.randomString(6)
       try {
         $os.writeFile(probePath, 'ok')
-        // CRITÉRIO DE ESCOLHA: a RELEITURA (não só a gravação), com o MESMO
-        // caminho da gravação e comparação tolerante a string/bytes.
-        let probeBack = ''
-        let probeErr = ''
-        try {
-          probeBack = readBackStringOf(probePath)
-        } catch (errRd) {
-          probeErr = String((errRd && errRd.message) || errRd).slice(0, 120)
-        }
+        const probeStat = statDiagOf(probePath)
         try {
           $os.remove(probePath)
         } catch (errRmProbe) {}
-        if (probeBack !== 'ok') {
-          const motivo = probeErr
-            ? 'releitura ERRO: ' + probeErr
-            : 'releitura devolveu ' + probeBack.length + ' chars (esperado 2)'
-          tried.push(dir + ' -> gravação OK mas releitura falhou — ' + motivo)
+        if (probeStat.indexOf('AUSENTE') >= 0 || probeStat === '0 bytes') {
+          tried.push(dir + ' -> gravação OK mas stat falhou — ' + probeStat)
           console.log(
-            '[nfe-transmit] etapa soap — candidato CA REPROVADO: caminho (write=read): ' +
+            '[nfe-transmit] etapa soap — candidato CA REPROVADO (stat): ' +
               probePath +
               ' || ' +
-              motivo,
+              probeStat,
           )
           continue
         }
         const path = dir + '/icp_brasil_ca_bundle_' + $security.randomString(8) + '.pem'
         $os.writeFile(path, pem)
-        // Prova REAL de releitura do bundle gravado com a MESMA string de
-        // caminho da gravação — bytes ou string, tanto faz: readBackStringOf
-        // devolve o conteúdo como gravado.
-        let backLen = 0
-        let backErr = ''
-        try {
-          backLen = readBackStringOf(path).length
-        } catch (errRb) {
-          backErr = String((errRb && errRb.message) || errRb).slice(0, 120)
-        }
+        const backStat = statDiagOf(path)
         const nCerts = (pem.match(/BEGIN CERTIFICATE/g) || []).length
         console.log(
-          '[nfe-transmit] etapa soap — bundle CA (0.0.311): caminho (write=read): ' +
+          '[nfe-transmit] etapa soap — bundle CA (0.0.312): caminho: ' +
             path +
             ' || gravados ' +
             pem.length +
             ' chars (' +
             nCerts +
             ' certs)' +
-            ' || releitura: ' +
-            (backErr ? 'ERRO ' + backErr : 'OK, ' + backLen + ' chars') +
+            ' || stat: ' +
+            backStat +
             ' || diretórios reprovados antes: ' +
             (tried.length === 0 ? '(nenhum — primeiro candidato passou)' : tried.join(' | ')),
         )
-        if (backErr || backLen !== pem.length) {
-          tried.push(
-            dir +
-              ' -> bundle gravado mas releitura ' +
-              (backErr ? 'ERRO: ' + backErr : backLen + ' != ' + pem.length + ' chars'),
-          )
+        if (backStat.indexOf('AUSENTE') >= 0 || backStat === '0 bytes') {
+          tried.push(dir + ' -> bundle gravado mas stat falhou — ' + backStat)
           try {
             $os.remove(path)
           } catch (errRmBundle) {}
@@ -3774,9 +3774,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         tried.push(dir + ' -> ' + String(errW).slice(0, 100))
       }
     }
-    throw new Error(
-      'sem diretório gravável E relível para o bundle CA (testados: ' + tried.join(' | ') + ')',
-    )
+    throw new Error('sem diretório gravável para o bundle CA (testados: ' + tried.join(' | ') + ')')
   }
 
   function soapSend(url, soapBody, certPath, keyPath, soapAction) {
@@ -3858,53 +3856,23 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       const soapPath = workDir + '/nfe_soap_' + $security.randomString(10) + '.xml'
       const relCert = String(certPath)
       const relKey = String(keyPath)
-      // CHECAGEM PRÉ-EXEC ABORTIVA: cada arquivo que o curl consome é STATADO
-      // e RELIDO ($os.readFile) — releitura falhou = ABORTA AQUI com o
-      // caminho exato do problema, ANTES de gastar o exec com exit 26 cego.
-      function statSizeOf(p) {
-        try {
-          const st = $os.stat(p)
-          if (!st || typeof st !== 'object') return 'stat sem objeto'
-          // nesta build st.size pode ser MÉTODO (binding Go) — aceita os dois
-          let v = st.size
-          if (typeof v === 'function') {
-            v = v()
-          }
-          const n = Number(v)
-          return isNaN(n)
-            ? 'stat.size indisponível (' + String(st).slice(0, 60) + ')'
-            : n + ' bytes'
-        } catch (errSt) {
-          return (
-            'AUSENTE (' + String(errSt && errSt.message ? errSt.message : errSt).slice(0, 80) + ')'
-          )
-        }
-      }
-      // FIX 0.0.311 — releitura tolerante a string/bytes, com a MESMA string de
-      // caminho usada na gravação (String(bytes) inflava o tamanho devolvido).
-      function readBackLenOf(p) {
-        try {
-          const n = readBackStringOf(p).length
-          if (n <= 0) {
-            return 'FALHA NA RELEITURA (0 chars lidos)'
-          }
-          return 'releitura OK (' + n + ' bytes)'
-        } catch (errRb) {
-          return (
-            'FALHA NA RELEITURA (' +
-            String(errRb && errRb.message ? errRb.message : errRb).slice(0, 80) +
-            ')'
-          )
-        }
-      }
+      // CHECAGEM PRÉ-EXEC (fix 0.0.312): cada arquivo que o curl consome é
+      // STATADO ($os.stat, padrão NFS-e statLine) — AUSENTE ou vazio = ABORTA
+      // AQUI com o caminho exato do problema, ANTES de gastar o exec com exit
+      // 26 cego. SEM releitura $os.readFile: nesta VM ela falha com
+      // "permission denied" para arquivos gravados pelo próprio $os.writeFile
+      // (falso negativo que abortava TODA transmissão na 0.0.311 — o erro
+      // "sem diretório gravável mTLS" do usuário), enquanto o curl
+      // subprocesso lê esses mesmos arquivos normalmente (prova: o openssl da
+      // NFS-e lê o .p12 gravado pelo hook, em produção).
       function fileDiagOf(label, p) {
-        return label + '=' + p + ' (' + statSizeOf(p) + '; ' + readBackLenOf(p) + ')'
+        return label + '=' + p + ' (' + statDiagOf(p) + ')'
       }
-      // aborta na 1ª releitura que falhar — o caminho exato do problema
+      // aborta na 1ª checagem que falhar — o caminho exato do problema
       // vai no erro e no log (nada de exit 26 cego)
       function assertReadableOf(label, p) {
         const diag = fileDiagOf(label, p)
-        if (diag.indexOf('FALHA NA RELEITURA') >= 0 || diag.indexOf('AUSENTE') >= 0) {
+        if (diag.indexOf('AUSENTE') >= 0 || diag.indexOf('(0 bytes)') >= 0) {
           throw new Error(
             'FALLBACK_CURL_ARQUIVO_ILEGIVEL: ' + diag + ' — curl abortado antes do exec.',
           )
@@ -4088,21 +4056,16 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       } catch (errCaRm) {}
     }
     if (!resp) {
-      // erro do $http.send: se for TLS (x509), tenta o transporte alternativo;
-      // qualquer outro erro sobe para o tratador de comunicação da rota
+      // 0.0.312 — QUALQUER falha do $http.send tenta o transporte alternativo
+      // curl (antes: só erros TLS/x509 — mas o $http.send também falha ao
+      // CARREGAR os PEMs gravados pelo próprio hook, "open ...: permission
+      // denied", erro que não menciona tls/certificate e pulava o fallback).
+      // O curl subprocesso lê os mesmos arquivos sem problema (prova: o
+      // openssl da NFS-e lê o .p12 gravado pelo hook, em produção).
       const msg = String((sendErr && (sendErr.message || sendErr)) || '')
-      if (!/x509|certificate|tls/i.test(msg)) {
-        try {
-          $os.remove(certPath)
-        } catch (errC1) {}
-        try {
-          $os.remove(keyPath)
-        } catch (errC2) {}
-        throw sendErr
-      }
       console.log(
-        '[nfe-transmit] $http.send falhou com TLS (' +
-          msg.slice(0, 160) +
+        '[nfe-transmit] $http.send falhou (' +
+          msg.slice(0, 200) +
           ') — tentando transporte alternativo (curl --cacert + mTLS)',
       )
       let curlResp = null
@@ -4121,7 +4084,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       }
       if (!curlResp) {
         throw new Error(
-          'TLS da SVRS falhou no $http.send (' +
+          '$http.send falhou (' +
             msg.slice(0, 160) +
             ') e o transporte alternativo curl também: ' +
             ((curlErr && (curlErr.message || curlErr)) || 'sem detalhes'),
@@ -4431,54 +4394,45 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       soap = buildSoapEnvelope(signed, urls)
 
       const pfxDir = String(pfxData.path || '').replace(/\/[^/]+$/, '')
+      // SOMENTE caminhos RELATIVOS (padrão NFS-e): o tempDir ABSOLUTO foi
+      // removido na 0.0.312 — caminhos absolutos /data/... já quebraram a
+      // leitura pelo curl (exit 26 da 0.0.309) e pelo $http.send.
       const candDirs = []
-      if (pfxDir) candDirs.push(pfxDir)
-      try {
-        const tmpDir = String($os.tempDir() || '')
-        if (tmpDir) candDirs.push(tmpDir)
-      } catch (errTmp) {}
+      if (pfxDir && pfxDir.indexOf('/') !== 0) candDirs.push(pfxDir)
       candDirs.push('pb_data')
       const mtlsBase = 'nfe_mtls_' + $security.randomString(10)
       const triedDirs = []
       for (let di = 0; di < candDirs.length; di++) {
-        // FIX 0.0.311 — MESMA STRING de caminho na gravação e na releitura e
-        // comparação tolerante a string/bytes: o diretório só é aceito se os
-        // PEMs gravados são relidos com o MESMO número de chars. Sem isso o
-        // curl recebia --cert/--key de um caminho nunca validado.
+        // FIX 0.0.312 — PROVA POR $os.stat, padrão NFS-e (nfse_transmit_route
+        // statLine): o PEM gravado é confirmado com stat (exists + bytes),
+        // NUNCA com releitura $os.readFile — nesta VM a releitura de arquivo
+        // gravado pelo PRÓPRIO $os.writeFile falha com "permission denied"
+        // (falso negativo provado nos logs 22:27 da 0.0.311 nos 3 diretórios,
+        // que abortava a transmissão antes de qualquer envio), enquanto os
+        // SUBPROCESSOS (openssl da NFS-e, curl) leem esses mesmos arquivos
+        // normalmente.
         const cPath = candDirs[di] + '/' + mtlsBase
         try {
           $os.writeFile(cPath + '.crt', pem.cert)
           $os.writeFile(cPath + '.key', pem.key)
-          let certBackLen = 0
-          let keyBackLen = 0
-          let readErr = ''
-          try {
-            certBackLen = readBackStringOf(cPath + '.crt').length
-          } catch (errRc) {
-            readErr = String((errRc && errRc.message) || errRc).slice(0, 80)
-          }
-          try {
-            keyBackLen = readBackStringOf(cPath + '.key').length
-          } catch (errRk) {
-            readErr = readErr || String((errRk && errRk.message) || errRk).slice(0, 80)
-          }
-          if (readErr || certBackLen !== pem.cert.length || keyBackLen !== pem.key.length) {
+          const certStat = statDiagOf(cPath + '.crt')
+          const keyStat = statDiagOf(cPath + '.key')
+          if (
+            certStat.indexOf('AUSENTE') >= 0 ||
+            certStat === '0 bytes' ||
+            keyStat.indexOf('AUSENTE') >= 0 ||
+            keyStat === '0 bytes'
+          ) {
             triedDirs.push(
               candDirs[di] +
-                ' -> gravação OK mas releitura falhou (cert ' +
-                certBackLen +
-                '/' +
-                pem.cert.length +
-                ' chars, key ' +
-                keyBackLen +
-                '/' +
-                pem.key.length +
-                ' chars' +
-                (readErr ? ', erro: ' + readErr : '') +
+                ' -> gravação OK mas stat falhou (cert ' +
+                certStat +
+                ', key ' +
+                keyStat +
                 ')',
             )
             console.log(
-              '[nfe-transmit] etapa soap — diretório mTLS REPROVADO (write=read): ' +
+              '[nfe-transmit] etapa soap — diretório mTLS REPROVADO (stat): ' +
                 cPath +
                 '.crt/.key || ' +
                 triedDirs[triedDirs.length - 1],
@@ -4494,12 +4448,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           pemCertPath = cPath + '.crt'
           pemKeyPath = cPath + '.key'
           triedDirs.push(
-            candDirs[di] +
-              ' -> OK (gravação + releitura: cert ' +
-              certBackLen +
-              ' chars, key ' +
-              keyBackLen +
-              ' chars)',
+            candDirs[di] + ' -> OK (gravação + stat: cert ' + certStat + ', key ' + keyStat + ')',
           )
           break
         } catch (errW) {
