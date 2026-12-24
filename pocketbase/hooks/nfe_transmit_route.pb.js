@@ -28,9 +28,11 @@
 // A sonda TLS temporária (cron nfe_tls_probe_0_0_306 + rotas nfe_tls_probe*)
 // foi REMOVIDA na 0.0.308 — ela só espamava os logs. O cron fica registrado no
 // backend até o próximo deploy; cronRemove abaixo é um no-op seguro depois.
-try {
-  cronRemove('nfe_tls_probe_0_0_306')
-} catch (errProbeRm) {}
+// TEMPORÁRIO (0.0.309): sonda curl-probe em pocketbase/hooks/nfe_curl_probe.pb.js
+// (rota GET /backend/v1/nfe/curl-probe + cron de disparo único) — remover no
+routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
+  // ============================================================================
+=======
 routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // ============================================================================
   // INÍCIO — Parser PKCS#12 (.pfx) em JavaScript puro (JSVM/goja)
@@ -3393,14 +3395,14 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         const path = dir + '/icp_brasil_ca_bundle_' + $security.randomString(8) + '.pem'
         $os.writeFile(path, pem)
         console.log(
-          '[nfe-transmit] etapa soap — bundle CA gravado (0.0.305): ' +
+          '[nfe-transmit] etapa soap — bundle CA gravado (0.0.309): ' +
             path +
             ' (' +
             pem.length +
             ' chars, ' +
             (pem.match(/BEGIN CERTIFICATE/g) || []).length +
-            ' certs; diretório OK: ' +
-            tried.join(' | ') +
+            ' certs; diretório: ' +
+            (tried.length === 0 ? dir + ' (OK, primeira tentativa)' : tried.join(' | ')) +
             ')',
         )
         return path
@@ -3473,31 +3475,53 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       const soapPath = pbDataAbsDir() + '/nfe_soap_' + $security.randomString(10) + '.xml'
       const absCert = toAbsPath(certPath)
       const absKey = toAbsPath(keyPath)
-      // 3) existência + tamanho de CADA arquivo antes de chamar o curl —
-      // exit 26 é "curl não conseguiu abrir um arquivo passado".
-      const statLineOf = (label, p) => {
+      // existência + tamanho de CADA arquivo antes de chamar o curl — exit 26 é
+      // "curl não conseguiu abrir/ler um arquivo passado". 0.0.309: $os.stat
+      // devolve { size, isDir, ... } como PROPRIEDADES (o log antigo imprimia a
+      // função do objeto — uso errado); tamanho lido de volta com $os.readFile
+      // prova que o PROCESSO (não só o curl) consegue abrir cada arquivo.
+      function statSizeOf(p) {
         try {
           const st = $os.stat(p)
-          return label + '=' + p + ' (existe, ' + String((st && st.size) || '?') + ' bytes)'
+          if (!st || typeof st !== 'object') return 'stat sem objeto'
+          // 0.0.309: nesta build st.size pode ser MÉTODO (função nativa do
+          // binding Go) — era exatamente o que o log antigo imprimia
+          // ("function reflect.methodValueCall()"). Aceita os dois formatos.
+          let v = st.size
+          if (typeof v === 'function') {
+            v = v()
+          }
+          const n = Number(v)
+          return isNaN(n)
+            ? 'stat.size indisponível (' + String(st).slice(0, 60) + ')'
+            : n + ' bytes'
         } catch (errSt) {
-          return label + '=' + p + ' (AUSENTE: ' + String(errSt).slice(0, 80) + ')'
+          return 'AUSENTE (' + String(errSt && errSt.message ? errSt.message : errSt).slice(0, 80) + ')'
         }
       }
-      console.log(
-        '[nfe-transmit] fallback curl — arquivos antes do exec: ' +
-          statLineOf('ca', caPath) +
-          ' | ' +
-          statLineOf('cert', absCert) +
-          ' | ' +
-          statLineOf('key', absKey) +
-          ' | soap=' +
-          soapPath +
-          ' (a gravar, ' +
-          soapBody.length +
-          ' chars)',
-      )
+      function readBackLenOf(p) {
+        try {
+          const b = $os.readFile(p)
+          return 'lido de volta: ' + (b ? String(b).length : 0) + ' chars'
+        } catch (errRb) {
+          return 'FALHA NA RELEITURA (' + String(errRb && errRb.message ? errRb.message : errRb).slice(0, 80) + ')'
+        }
+      }
+      function fileDiagOf(label, p) {
+        return label + '=' + p + ' (' + statSizeOf(p) + '; ' + readBackLenOf(p) + ')'
+      }
       try {
         $os.writeFile(soapPath, soapBody)
+        console.log(
+          '[nfe-transmit] fallback curl — arquivos antes do exec (0.0.309): ' +
+            fileDiagOf('ca', caPath) +
+            ' | ' +
+            fileDiagOf('cert', absCert) +
+            ' | ' +
+            fileDiagOf('key', absKey) +
+            ' | ' +
+            fileDiagOf('soap(envelope --data-binary)', soapPath),
+        )
         const cmdArgs = [
           curlBin,
           '-sS',
@@ -3548,25 +3572,32 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           const errLines = lines.filter((l) => /^\s*curl: \(\d+\)/.test(l))
           return (errLines.length > 0 ? errLines.join('\n') : '').slice(0, 2000)
         }
-        const stdoutOf = (full) =>
+       const stdoutOf = (full) =>
           String(full || '')
             .split('\n')
             .filter((l) => !/^\s*curl: \(\d+\)/.test(l) && l.indexOf('__CURL_HTTP__') < 0)
             .join('\n')
-            .slice(0, 2000)
-        // 2) diagnóstico completo em TODOS os desfechos (comando, exit code,
-        // stdout e stderr de ~2000 chars cada):
+            .slice(0, 4000)
+        // 0.0.309: diagnóstico completo em TODOS os desfechos — comando inteiro
+        // (mascarado, SEM truncar) + exit code + stdout e stderr de até 4000
+        // chars. O log antigo truncava e escondia o @envelope e o erro real.
+        const EXIT_26_HINT =
+          ' || exit_26=read error: o curl não abriu/leu um dos arquivos da linha acima (ver qual veio AUSENTE ou com lido de volta: 0)'
         if (execErr) {
           const mExit = String(execErr.message || execErr).match(/exit status (\d+)/)
+          const exitCode = mExit ? mExit[1] : '?'
           console.log(
             '[nfe-transmit] fallback curl FALHOU (exceção do exec) — comando: ' +
               cmdLine +
               ' || exit=' +
-              (mExit ? mExit[1] : '?') +
-              ' || stdout=' +
+              exitCode +
+              (exitCode === '26' ? EXIT_26_HINT : '') +
+              ' || stdout(' +
+              body.length +
+              ' chars)=' +
               stdoutOf(out) +
               ' || stderr=' +
-              (stderrOf(out) || String(execErr.message || execErr).slice(0, 2000)),
+              (stderrOf(out) || String(execErr.message || execErr).slice(0, 4000)),
           )
         } else {
           console.log(

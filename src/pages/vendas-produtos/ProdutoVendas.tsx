@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Ban, Plus, Send, Trash2 } from 'lucide-react'
+import { FileText } from 'lucide-react'
 import { brl, fmtDate, todayISO } from '@/lib/format'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -35,9 +36,61 @@ import { useProductSaleData } from '@/hooks/use-product-sale-data'
 import { useRealtime } from '@/hooks/use-realtime'
 import { ProductSalePaymentFields } from '@/components/vendas-produtos/ProductSalePaymentFields'
 import NfeEmitDialog from '@/components/vendas-produtos/NfeEmitDialog'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { createProductSale, cancelProductSale } from '@/services/product-sales'
 import { getSales, getSaleItems, type SaleRecord } from '@/services/sales'
+import { getNfeProductNotes } from '@/services/nfe-product'
 import type { QuoteItemInput, QuoteSalePayment } from '@/services/quote-conversion'
+
+/** Status da NFe da venda, para a coluna/badge da listagem (só leitura). */
+interface NfeVendaStatus {
+  status: string
+  number: string
+  motivo: string
+}
+
+/** Tons iguais aos badges de status já usados no app (NfseEmitidasList). */
+function nfeBadgeOf(n: NfeVendaStatus | undefined): {
+  label: string
+  className: string
+  title: string
+} {
+  if (!n)
+    return {
+      label: 'Sem nota',
+      className: 'bg-muted text-muted-foreground',
+      title: 'Nenhuma NFe gerada para esta venda.',
+    }
+  if (n.status === 'autorizada')
+    return {
+      label: 'Autorizada' + (n.number ? ' · Nº ' + n.number : ''),
+      className: 'bg-emerald-100 text-emerald-800',
+      title: 'NFe autorizada pela SEFAZ' + (n.number ? ' — nº ' + n.number : '') + '.',
+    }
+  if (n.status === 'rejeitada')
+    return {
+      label: 'Rejeitada' + (n.number ? ' · Nº ' + n.number : ''),
+      className: 'bg-rose-100 text-rose-800',
+      title: n.motivo || 'NFe rejeitada pela SEFAZ.',
+    }
+  if (n.status === 'cancelada')
+    return {
+      label: 'Cancelada' + (n.number ? ' · Nº ' + n.number : ''),
+      className: 'bg-muted text-muted-foreground',
+      title: 'NFe cancelada.',
+    }
+  if (n.status === 'erro')
+    return {
+      label: 'Erro',
+      className: 'bg-rose-100 text-rose-800',
+      title: n.motivo || 'Falha na transmissão da NFe.',
+    }
+  return {
+    label: 'Processando',
+    className: 'bg-sky-100 text-sky-800',
+    title: 'NFe em transmissão (aguardando a SEFAZ).',
+  }
+}
 
 const EMPTY_ITEM: QuoteItemInput = {
   product_id: '',
@@ -82,6 +135,9 @@ export default function ProdutoVendas() {
   // Emissão de NFe — mesmo diálogo compartilhado dos orçamentos de produtos.
   const [emitSale, setEmitSale] = useState<SaleRecord | null>(null)
 
+  // Status NFe por venda (só leitura, exibição): sale_id -> {status, number, motivo}
+  const [nfePorVenda, setNfePorVenda] = useState<Record<string, NfeVendaStatus>>({})
+
   const load = useCallback(async () => {
     try {
       const list = await getSales()
@@ -101,6 +157,31 @@ export default function ProdutoVendas() {
       }
       setSales(comProduto)
       setErro('')
+      // Status NFe por venda (só leitura para exibir a coluna/badge "NFe").
+      try {
+        const notes = await getNfeProductNotes()
+        const map: Record<string, NfeVendaStatus> = {}
+        for (const n of notes) {
+          const sid = String(n.sale_id || '')
+          if (!sid) continue
+          const prev = map[sid]
+          // Nota autorizada ganha de qualquer outra; senão, a mais recente.
+          if (!prev || n.status === 'autorizada')
+            map[sid] = {
+              status: n.status,
+              number: n.number || '',
+              motivo:
+                String(
+                  (n as unknown as { motivo_rejeicao?: string; xml_error?: string })
+                    .motivo_rejeicao || '',
+                ) || String((n as unknown as { reason?: string }).reason || ''),
+            }
+        }
+        setNfePorVenda(map)
+      } catch {
+        // Sem nota alguma (ou falha de leitura): todas as vendas mostram "Sem nota".
+        setNfePorVenda({})
+      }
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Falha ao carregar vendas.')
     } finally {
@@ -112,6 +193,8 @@ export default function ProdutoVendas() {
     void load()
   }, [load])
   useRealtime('sales', load)
+  // Notas NFe mudam (transmissão autoriza/rejeita) — recarrega os badges.
+  useRealtime('nfe_notes', load)
 
   const salesFiltradas = useMemo(
     () =>
@@ -274,6 +357,7 @@ export default function ProdutoVendas() {
                   <TableHead>Cliente</TableHead>
                   <TableHead>Forma</TableHead>
                   <TableHead>Status</TableHead>
+                  <TableHead>NFe</TableHead>
                   <TableHead className="text-right">Total</TableHead>
                   <TableHead className="text-right">Ações</TableHead>
                 </TableRow>
@@ -281,13 +365,13 @@ export default function ProdutoVendas() {
               <TableBody>
                 {loading || dadosLoading ? (
                   <TableRow>
-                    <TableCell colSpan={7}>
+                    <TableCell colSpan={8}>
                       <Skeleton className="h-8 w-full" />
                     </TableCell>
                   </TableRow>
                 ) : salesFiltradas.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7} className="text-center text-sm text-muted-foreground">
+                    <TableCell colSpan={8} className="text-center text-sm text-muted-foreground">
                       Nenhuma venda de produto encontrada.
                     </TableCell>
                   </TableRow>
@@ -302,6 +386,27 @@ export default function ProdutoVendas() {
                         <Badge variant={s.status === 'Cancelado' ? 'destructive' : 'secondary'}>
                           {s.status}
                         </Badge>
+                      </TableCell>
+                      <TableCell>
+                        {(() => {
+                          const badge = nfeBadgeOf(nfePorVenda[s.id])
+                          const content = (
+                            <Badge className={badge.className} variant="outline">
+                              <FileText className="mr-1 size-3" aria-hidden="true" />
+                              {badge.label}
+                            </Badge>
+                          )
+                          return (
+                            <TooltipProvider delayDuration={200}>
+                              <Tooltip>
+                                <TooltipTrigger asChild>{content}</TooltipTrigger>
+                                <TooltipContent className="max-w-72 whitespace-pre-wrap">
+                                  {badge.title}
+                                </TooltipContent>
+                              </Tooltip>
+                            </TooltipProvider>
+                          )
+                        })()}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {brl(Number(s.total) || 0)}
