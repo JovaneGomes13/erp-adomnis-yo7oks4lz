@@ -4109,6 +4109,14 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         )
       }
       let folhaCertPath = ''
+      // 0.0.322 — FIX DO BUG DO MODAL ("...curl também: tracePaths is not
+      // defined"): traceSeq/tracePaths viviam DENTRO do try (0.0.321) e o
+      // finally não os enxergava — o ReferenceError lançado no finally
+      // DESCARTAVA o return { statusCode, body } da variante vencedora e subia
+      // como falha do fallback curl. Declarados AQUI (escopo da função, antes
+      // do try), onde o finally também enxerga.
+      let traceSeq = 1
+      const tracePaths = []
       try {
         console.log(
           '[nfe-transmit] fallback curl — envelope SOAP INLINE (--data-raw, 0.0.320): ' +
@@ -4201,8 +4209,6 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             traceDir +
             ' (mesmo dir de storage do .pfx; arquivo escrito e relido pelo par curl→hook)',
         )
-        let traceSeq = 1
-        const tracePaths = []
         const runCurlOnce = (label, cert, key, dataArgs, microOpts) => {
           microOpts = microOpts || {}
           // 0.0.321 — micro-variantes: Content-Type e SOAPAction substituíveis
@@ -4570,40 +4576,78 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             )
           }
         }
-        if (r.execErr) {
-          // devolve o erro original (exit != 0 do subprocesso) COM A MENSAGEM
-          // COMPLETA da exceção (requisito 3) — nunca mais "exceção do exec" seca.
-          const mErr = r.out.match(/curl: \(\d+\)[^\n]*/)
+        // 0.0.322 — BLINDAGEM DO ENCERRAMENTO: nenhuma montagem de mensagem pode
+        // lançar (um erro aqui, somado a um throw no finally, escondia o
+        // desfecho real da variante). Se a montagem falhar, sobe o erro bruto
+        // disponível: exit code, stderr e HTTP status.
+        if (!r) {
           throw new Error(
             'FALLBACK_CURL_FALHOU (variantes ' +
               variantes +
-              '): ' +
-              (mErr
-                ? mErr[0]
-                : 'exceção do exec: ' +
-                  String((r.execErr && (r.execErr.message || r.execErr)) || r.execErr).slice(
-                    0,
-                    400,
-                  )),
+              '): nenhuma variante do curl executou (P12 sem .pfx/senha; sem falha de transporte registrada)',
           )
+        }
+        if (r.execErr) {
+          let detalhe = ''
+          try {
+            const mErr = r.out.match(/curl: \(\d+\)[^\n]*/)
+            detalhe = mErr
+              ? mErr[0]
+              : 'exceção do exec: ' +
+                String((r.execErr && (r.execErr.message || r.execErr)) || r.execErr).slice(0, 400)
+          } catch (errMsg) {
+            detalhe =
+              'exit=' +
+              String((r.execErr && (r.execErr.message || r.execErr)) || r.execErr).slice(0, 120) +
+              ' http=' +
+              String(r.httpCode) +
+              ' stderr=' +
+              String(r.out || '').slice(0, 200)
+          }
+          throw new Error('FALLBACK_CURL_FALHOU (variantes ' + variantes + '): ' + detalhe)
         }
         if (/curl: \(\d+\)/.test(r.out) && r.httpCode === 0) {
-          const mErr = r.out.match(/curl: \(\d+\)[^\n]*/)
-          throw new Error(
-            'FALLBACK_CURL_FALHOU (variantes ' +
-              variantes +
-              '): ' +
-              (mErr ? mErr[0] : r.out.slice(0, 300)),
-          )
+          let detalhe = ''
+          try {
+            const mErr = r.out.match(/curl: \(\d+\)[^\n]*/)
+            detalhe = mErr ? mErr[0] : r.out.slice(0, 300)
+          } catch (errMsg) {
+            detalhe = 'http=' + String(r.httpCode) + ' stderr=' + String(r.out || '').slice(0, 200)
+          }
+          throw new Error('FALLBACK_CURL_FALHOU (variantes ' + variantes + '): ' + detalhe)
         }
+        // 0.0.322 — RESUMO de UMA linha com o desfecho real (antes, essa info
+        // só existia espremida entre centenas de chunks do trace-ascii).
+        console.log(
+          '[nfe-transmit] DESFECHO fallback curl: variantes=' +
+            variantes +
+            ' → ' +
+            (r.execErr ? 'exceção do exec' : 'HTTP ' + String(r.httpCode)) +
+            ' — corpo: ' +
+            String(r.body || '').slice(0, 200),
+        )
         console.log('[nfe-transmit] fallback curl — SUCESSO na variante ' + (r.label || variantes))
         return { statusCode: r.httpCode, body: r.body }
       } finally {
-        // 0.0.321 — best-effort: apaga os arquivos de trace-ascii do curl.
-        for (let ti = 0; ti < tracePaths.length; ti++) {
-          try {
-            $os.remove(tracePaths[ti])
-          } catch (errTr) {}
+        // 0.0.322 — BLINDAGEM do finally: NADA aqui pode lançar (um throw no
+        // finally descarta o return/throw do try — foi exatamente o bug 0.0.321:
+        // o ReferenceError de tracePaths substituía o retorno HTTP da variante
+        // vencedora). Corpo inteiro em try/catch; limpeza é best-effort.
+        try {
+          const paths = Array.isArray(tracePaths) ? tracePaths : []
+          for (let ti = 0; ti < paths.length; ti++) {
+            try {
+              $os.remove(paths[ti])
+            } catch (errTr) {}
+          }
+        } catch (errTraceCleanup) {
+          console.log(
+            '[nfe-transmit] fallback curl — limpeza dos arquivos de trace falhou (ignorado): ' +
+              String(
+                (errTraceCleanup && (errTraceCleanup.message || errTraceCleanup)) ||
+                  errTraceCleanup,
+              ).slice(0, 120),
+          )
         }
         try {
           if (folhaCertPath) $os.remove(folhaCertPath)
@@ -4705,12 +4749,26 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         } catch (errC2) {}
       }
       if (!curlResp) {
-        throw new Error(
-          '$http.send falhou (' +
+        // 0.0.322 — BLINDAGEM: a montagem da mensagem JAMAIS lança; se falhar,
+        // sobe o erro bruto disponível (mensagem do curl e/ou do $http.send).
+        let msgFalha = ''
+        try {
+          msgFalha =
+            '$http.send falhou (' +
             msg.slice(0, 160) +
             ') e o transporte alternativo curl também: ' +
-            ((curlErr && (curlErr.message || curlErr)) || 'sem detalhes'),
-        )
+            ((curlErr && (curlErr.message || curlErr)) || 'sem detalhes')
+        } catch (errMsg) {
+          msgFalha =
+            '$http.send falhou (' +
+            msg.slice(0, 160) +
+            ') e o fallback curl falhou: ' +
+            String((curlErr && (curlErr.message || curlErr)) || curlErr || 'sem detalhes').slice(
+              0,
+              300,
+            )
+        }
+        throw new Error(msgFalha)
       }
       resp = curlResp
       console.log('[nfe-transmit] fallback curl retornou HTTP ' + resp.statusCode)
