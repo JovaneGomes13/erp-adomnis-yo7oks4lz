@@ -3884,9 +3884,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     // SERVIDOR fica presa ao pacote de CAs do sistema, sem a cadeia SERPRO da
     // SVRS). Quando o $http.send falha com erro de TLS, o SOAP vai POR CURL
     // ($os.cmd — mesmo mecanismo comprovado da NFS-e p/ openssl), que leva o
-    // envelope INLINE (--data-raw) e SOMENTE --cert/--key (mTLS A1 completo;
-    // --cacert removido na 0.0.314 — inútil com o -k aprovado e candidato ao
-    // exit 26).
+    // envelope gravado em ARQUIVO (--data-binary @arquivo, 0.0.319) e SOMENTE
+    // --cert/--key (mTLS A1 completo; --cacert removido na 0.0.314 — inútil
+    // com o -k aprovado e candidato ao exit 26).
     function findBinLocal(candidates) {
       for (let i = 0; i < candidates.length; i++) {
         try {
@@ -3927,13 +3927,16 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // SOAP 1.1). Vai a TODAS as variantes do curl (P12, FOLHA, A, B, C) junto
       // com Content-Type text/xml — sem eles o IIS da SVRS responde HTTP 400
       // genérico de 12 chars ("Bad Request"), antes de olhar o envelope.
-      // FIX 0.0.314 — EXIT 26 tratado pela RAIZ: o curl NÃO recebe mais
-      // --cacert (inútil com o -k já aprovado pelo usuário: o -k desliga a
-      // verificação do certificado do SERVIDOR; o --cacert era o candidato a
-      // arquivo ilegível — exit 26 = read error) e o envelope SOAP vai INLINE
-      // via --data-raw em vez de --data-binary @arquivo — o $os.cmd executa
-      // argv direto, sem shell, sem escaping/aspas. Sobram ao curl SOMENTE os
-      // arquivos do mTLS (--cert/--key).
+      // FIX 0.0.319 — HTTP 400 "Bad Request" (12 chars) do IIS da SVRS tratado
+      // pela RAIZ: (1) o envelope SOAP vai em ARQUIVO na MESMA pasta de storage
+      // do .pfx (caminho RELATIVO — o padrão que o curl provou ler na rodada
+      // anterior) e é enviado com --data-binary @arquivo em TODAS as variantes —
+      // o --data-raw embutido saiu (suspeito do 400: envelope deformado na
+      // montagem da linha de comando — espaços/aspas/<>); (2) -H "Expect:"
+      // desativa o Expect: 100-continue (causa clássica de 400 em IIS);
+      // (3) -D - captura os RESPONSE HEADERS HTTP da SEFAZ (Server:, pistas do
+      // IIS) no log. Exit 26 na leitura → "ENVELOPE ILEGIVEL: <caminho>" — não
+      // segue cego.
       //
       // Estratégia em CINCO VARIANTES (0.0.316; o 1º HTTP define o resultado):
       //   P12: o .pfx ORIGINAL vai DIRETO ao curl (--cert <pfx>:<senha>
@@ -3941,10 +3944,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       //   PEM como fonte do exit 58.
       //   FOLHA: a MESMA configuração mTLS da NFS-e (--cert folha --key chave)
       //   — compara se a cadeia completa no --cert é o que quebra o curl.
-      //   A (padrão): envelope inline + cert/key ABSOLUTOS ($os.getwd +
+      //   A (padrão): envelope @arquivo + cert/key ABSOLUTOS ($os.getwd +
       //   toAbsOf — mesmos caminhos provados da 0.0.313).
-      //   B (mesmo exec): envelope inline + cert/key RELATIVOS.
-      //   C (extra): cert/key/envelope copiados para /tmp e curl de lá.
+      //   B (mesmo exec): envelope @arquivo + cert/key RELATIVOS.
+      //   C (extra): cert/key copiados para /tmp e curl de lá.
       // ANTES de qualquer exec do curl, a legibilidade de CADA arquivo é
       // provada por PROCESSO SEPARADO (/bin/cat ou /usr/bin/cat via $os.cmd):
       // exit code + nº de bytes lidos vão ao log — distingue "arquivo
@@ -3988,13 +3991,19 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // (a mesma que decifra o cofre). folhaPem = PEM da FOLHA (pem.cert).
       const relPfx = String(pfxPath || '')
       const pfxPassStr = String(pfxPass || '')
-      // FIX 0.0.314 — ZERO arquivo de envelope e ZERO bundle CA para o curl:
-      // o envelope SOAP vai INLINE via --data-raw (argv direto do $os.cmd —
-      // sem shell, sem escaping) e o --cacert foi REMOVIDO (inútil com o -k
-      // já aprovado e era o candidato a causar o exit 26). Sobram ao curl só
-      // os arquivos do mTLS: --cert/--key.
+      // FIX 0.0.319 — o envelope SOAP vai em ARQUIVO (gravado na pasta do .pfx
+      // logo abaixo, antes das variantes) e o --cacert segue REMOVIDO (inútil
+      // com o -k já aprovado). Sobram ao curl só os arquivos do mTLS
+      // (--cert/--key) + o @arquivo do envelope.
       const absCert = toAbsOf(relCert)
       const absKey = toAbsOf(relKey)
+      // dirname de um caminho relativo (para gravar o envelope na MESMA pasta
+      // do .pfx no storage).
+      function dirNameOf(p) {
+        const s = String(p || '')
+        const i = s.lastIndexOf('/')
+        return i > 0 ? s.slice(0, i) : ''
+      }
       // PROVA DE LEGIBILIDADE por PROCESSO SEPARADO (0.0.314): /bin/cat (ou
       // /usr/bin/cat) em cada arquivo, com exit code + nº de bytes lidos no
       // log ANTES do exec do curl — distingue "arquivo AUSENTE" de "ilegível
@@ -4103,9 +4112,42 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           '[nfe-transmit] fallback curl — variante C PULADA: o cat não conseguiu ler os PEMs para copiá-los a /tmp',
         )
       }
-      let tmpSoap = ''
+      // 0.0.319 — envelope SOAP gravado em ARQUIVO na MESMA pasta de storage do
+      // .pfx (caminho RELATIVO — o MESMO padrão que o curl provou ler na rodada
+      // anterior, quando o mTLS passou); enviado com --data-binary @arquivo em
+      // TODAS as variantes (o --data-raw embutido saiu — suspeito do HTTP 400:
+      // envelope deformado na montagem da linha de comando — espaços/aspas/<>).
+      // Gravação/stat reprovada → erro "ENVELOPE ILEGIVEL: <caminho>" SEM
+      // seguir cego para o curl.
+      let soapRelPath = ''
       let folhaCertPath = ''
       try {
+        const envDir = dirNameOf(relPfx) || dirNameOf(relCert)
+        if (!envDir) {
+          throw new Error(
+            'ENVELOPE ILEGIVEL: sem diretório de storage conhecido para gravar o envelope (pfx/cert sem caminho relativo)',
+          )
+        }
+        soapRelPath = envDir + '/nfe_soap_envelope_' + $security.randomString(8) + '.xml'
+        $os.writeFile(soapRelPath, soapBody)
+        const soapStat = statDiagOf(soapRelPath)
+        if (soapStat.indexOf('AUSENTE') >= 0 || soapStat === '0 bytes') {
+          throw new Error(
+            'ENVELOPE ILEGIVEL: ' + soapRelPath + ' (stat após a gravação: ' + soapStat + ')',
+          )
+        }
+        console.log(
+          '[nfe-transmit] fallback curl — envelope SOAP gravado em arquivo (0.0.319): ' +
+            soapRelPath +
+            ' (' +
+            soapBody.length +
+            ' chars) || stat: ' +
+            soapStat,
+        )
+        if (!soapRelPath) {
+          throw new Error('ENVELOPE ILEGIVEL: (caminho do envelope vazio após a gravação)')
+        }
+        catProveOf('soap(rel)', soapRelPath)
         // 0.0.316 — comando mascarado: o valor de --cert pode ser "<pfx>:<senha>"
         // (variante P12) — a parte após ":" NUNCA vai ao log; --key e --pass
         // também ficam mascarados. O resto (flags, caminhos, url) vai visível.
@@ -4121,8 +4163,6 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               }
               if (prev === '--key') return '<PEM-mascarado>'
               if (prev === '--pass') return '<senha-mascarada>'
-              if (prev === '--data-raw')
-                return '<envelope-SOAP-inline:' + String(a).length + ' chars>'
               if (a === url) return '<url-sefaz>'
               return a
             })
@@ -4159,20 +4199,24 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         // (mascarado, SEM truncar) + exit code + stdout e stderr de até 4000
         // chars. O log antigo truncava e escondia o @envelope e o erro real.
         const EXIT_26_HINT =
-          ' || exit_26=read error: o curl não abriu/leu um dos arquivos da linha acima (hoje só --cert/--key — ver as provas de legibilidade por cat no log)'
-        // Uma execução = no MÁXIMO 3 chamadas do curl: A (envelope inline +
-        // cert/key absolutos), B (inline + relativos — MESMO exec lógico, se a
-        // A falhar no transporte) e C (/tmp — tentativa extra). Quem define o
-        // resultado é a PRIMEIRA variante com HTTP.
+          ' || exit_26=read error: o curl não abriu/leu um dos arquivos da linha acima (envelope @arquivo, --cert/--key — ver as provas de legibilidade por cat no log)'
+        // Uma execução = no MÁXIMO 3 chamadas do curl: P12/FOLHA/A/B (envelope
+        // @arquivo + cert/key em variados formatos de caminho) e C (/tmp —
+        // tentativa extra). Quem define o resultado é a PRIMEIRA variante com
+        // HTTP. Exit 26 = read error → falha EXPLÍCITA "ENVELOPE ILEGIVEL".
         const runCurlOnce = (label, cert, key, dataArgs) => {
           const cmdArgs = [
             curlBin,
             '-sS',
+            // 0.0.319 — -D -: despeja os RESPONSE HEADERS HTTP da SEFAZ no
+            // stdout (Server:, pistas do IIS) — logados abaixo, chunked.
+            '-D',
+            '-',
             // DECISÃO APROVADA PELO USUÁRIO (0.0.313): -k/--insecure só para a
             // verificação do certificado do SERVIDOR (x509/SEFAZ-SERPRO) — o
             // mTLS do cliente (--cert/--key) continua enviado no handshake.
-            // 0.0.314: SEM --cacert (inútil com -k — e candidato ao exit 26) e
-            // envelope INLINE (--data-raw), sem @arquivo.
+            // 0.0.314: SEM --cacert. 0.0.319: envelope via --data-binary
+            // @arquivo (sem --data-raw).
             '-k',
             '--cert',
             cert,
@@ -4188,6 +4232,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           // 1.2 — o IIS nem chega a despachar ao .asmx). + Accept: text/xml
           // (inofensivo e ajuda o IIS a negociar).
           cmdArgs.push('-H', 'Content-Type: text/xml; charset=utf-8')
+          // 0.0.319 — "Expect:" vazio desativa o Expect: 100-continue do curl
+          // (causa clássica de HTTP 400 em IIS).
+          cmdArgs.push('-H', 'Expect:')
           cmdArgs.push('-H', 'SOAPAction: ' + String(soapActionHdr || ''))
           cmdArgs.push('-H', 'Accept: text/xml')
           cmdArgs.push.apply(cmdArgs, dataArgs)
@@ -4206,7 +4253,16 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           const out = cmdOutToString(raw)
           const mCode = out.match(/__CURL_HTTP__(\d+)\s*$/)
           const httpCode = mCode ? Number(mCode[1]) : 0
-          const body = mCode ? out.slice(0, mCode.index) : out
+          const semMarcador = mCode ? out.slice(0, mCode.index) : out
+          // 0.0.319 — com -D -, os headers de resposta (status line + headers,
+          // até a linha em branco) vêm antes do corpo no stdout: separa os dois.
+          let headersPart = ''
+          let body = semMarcador
+          const mHdr = semMarcador.match(/HTTP\/\d[^\n]*\r?\n(?:[^\r\n]*\r?\n)*?\r?\n/)
+          if (mHdr) {
+            headersPart = mHdr[0]
+            body = semMarcador.slice(mHdr.index + mHdr[0].length)
+          }
           // stderr do curl vem misturado no combinedOutput (linha "curl: (n) …");
           // stdout puro = saída sem as linhas de erro e sem o marcador do -w.
           const stderrOf = (full) => {
@@ -4256,6 +4312,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             stderrOf(out) || '(vazio no combinedOutput)',
           )
           logChunked('fallback curl stdout (variante ' + label + ')', stdoutOf(out), 4000)
+          // 0.0.319 — os RESPONSE HEADERS HTTP capturados pelo -D - (Server:,
+          // pistas do IIS) vão ao log chunked.
+          if (headersPart) {
+            logChunked('fallback curl RESPONSE HEADERS (variante ' + label + ')', headersPart, 2000)
+          }
           // 0.0.318 — em HTTP 4xx/5xx o corpo da resposta JÁ vem no stdout (curl
           // -sS escreve o body mesmo em erro; aqui separado do marcador do -w).
           // Loga os primeiros ~500 chars em chunks p/ distinguir erro do IIS
@@ -4266,6 +4327,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               body,
               500,
             )
+          }
+          // 0.0.319 — exit 26 na leitura do @arquivo do envelope: falha
+          // EXPLÍCITA (não segue cego) com o caminho no erro final.
+          if (mExit && mExit[1] === '26') {
+            throw new Error('ENVELOPE ILEGIVEL: ' + soapRelPath + ' (curl exit 26 — read error)')
           }
           if (execErr) {
             logChunked('fallback curl exceção (variante ' + label + ')', execMsgFull)
@@ -4323,7 +4389,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             'P12:pfx-original',
             p12CertArg,
             null,
-            p12DataArgs.concat(['--data-raw', soapBody]),
+            p12DataArgs.concat(['--data-binary', '@' + soapRelPath]),
           )
           variantes = 'P12'
         }
@@ -4359,7 +4425,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         }
         if (folhaCertPath) {
           if (falhouTransporteDe(r)) {
-            r = runCurlOnce('FOLHA:folha-so', folhaCertPath, relKey, ['--data-raw', soapBody])
+            r = runCurlOnce('FOLHA:folha-so', folhaCertPath, relKey, [
+              '--data-binary',
+              '@' + soapRelPath,
+            ])
             variantes = variantes ? variantes + '+FOLHA' : 'FOLHA'
           }
         } else if (falhouTransporteDe(r)) {
@@ -4367,41 +4436,34 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             '[nfe-transmit] fallback curl — variante FOLHA PULADA (PEM da folha indisponível)',
           )
         }
-        // VARIANTE A — envelope SOAP INLINE (--data-raw) + cert/key ABSOLUTOS
+        // VARIANTE A — envelope @arquivo + cert/key ABSOLUTOS
         if (falhouTransporteDe(r)) {
-          r = runCurlOnce('A:inline+absolutos', absCert, absKey, ['--data-raw', soapBody])
+          r = runCurlOnce('A:envelope-arquivo+absolutos', absCert, absKey, [
+            '--data-binary',
+            '@' + soapRelPath,
+          ])
           variantes = variantes ? variantes + '+A' : 'A'
         }
-        // VARIANTE B — envelope INLINE + cert/key RELATIVOS (MESMO exec), só
+        // VARIANTE B — envelope @arquivo + cert/key RELATIVOS (MESMO exec), só
         // quando a anterior falha no transporte (exceção do exec OU linha
         // "curl: (n)" com HTTP 0). Se falhou por caminho ilegível, a B com
         // caminhos relativos ainda pode passar (cwd do subprocesso = cwd do
         // processo).
         if (falhouTransporteDe(r)) {
-          r = runCurlOnce('B:inline+relativos', relCert, relKey, ['--data-raw', soapBody])
+          r = runCurlOnce('B:envelope-arquivo+relativos', relCert, relKey, [
+            '--data-binary',
+            '@' + soapRelPath,
+          ])
           variantes = variantes + '+B'
         }
-        // VARIANTE C — cert/key/envelope em /tmp (tentativa EXTRA, só depois
-        // de as anteriores falharem no transporte): os PEMs já estão em /tmp
-        // (copiados na preparação, a partir da leitura por cat); aqui grava o
-        // envelope.
+        // VARIANTE C — cert/key em /tmp (tentativa EXTRA, só depois de as
+        // anteriores falharem no transporte): os PEMs já estão em /tmp
+        // (copiados na preparação, a partir da leitura por cat); o envelope
+        // segue o MESMO @arquivo relativo das demais variantes (0.0.319).
         if (falhouTransporteDe(r)) {
           if (tmpCert && tmpKey) {
-            try {
-              tmpSoap = tmpBase + '.xml'
-              $os.writeFile(tmpSoap, soapBody)
-              catProveOf('soap(/tmp)', tmpSoap)
-              r = runCurlOnce('C:tmp', tmpCert, tmpKey, ['--data-binary', '@' + tmpSoap])
-              variantes = variantes + '+C'
-            } catch (errTmpSoap) {
-              console.log(
-                '[nfe-transmit] fallback curl — variante C ABORTADA (envelope em /tmp): ' +
-                  String((errTmpSoap && (errTmpSoap.message || errTmpSoap)) || errTmpSoap).slice(
-                    0,
-                    200,
-                  ),
-              )
-            }
+            r = runCurlOnce('C:tmp', tmpCert, tmpKey, ['--data-binary', '@' + soapRelPath])
+            variantes = variantes + '+C'
           } else {
             console.log(
               '[nfe-transmit] fallback curl — variante C PULADA (PEMs indisponíveis em /tmp — ver log de preparo)',
@@ -4422,7 +4484,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
                   String((r.execErr && (r.execErr.message || r.execErr)) || r.execErr).slice(
                     0,
                     400,
-                  )),
+                  )) +
+              sufixoEnvIlegivel,
           )
         }
         if (/curl: \(\d+\)/.test(r.out) && r.httpCode === 0) {
@@ -4431,7 +4494,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             'FALLBACK_CURL_FALHOU (variantes ' +
               variantes +
               '): ' +
-              (mErr ? mErr[0] : r.out.slice(0, 300)),
+              (mErr ? mErr[0] : r.out.slice(0, 300)) +
+              sufixoEnvIlegivel,
           )
         }
         console.log('[nfe-transmit] fallback curl — SUCESSO na variante ' + (r.label || variantes))
@@ -4441,7 +4505,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           if (folhaCertPath) $os.remove(folhaCertPath)
         } catch (errFolhaRm) {}
         try {
-          if (tmpSoap) $os.remove(tmpSoap)
+          if (soapRelPath) $os.remove(soapRelPath)
         } catch (errSoapRm) {}
         try {
           if (tmpCert) $os.remove(tmpCert)
