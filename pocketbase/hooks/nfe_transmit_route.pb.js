@@ -4144,11 +4144,14 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         // coletor; agora stderr/stdout/exceção vão em linhas de log SEPARADAS,
         // em chunks de ~260 chars (uma linha de log por chunk), e o exit code
         // em linha PRÓPRIA.
-        const logChunked = (tag, text, maxChars) => {
+        // 0.0.321 — chunkSize parametrizável: RESPONSE HEADERS e TRACE-ASCII
+        // vão em chunks de 200 chars (o coletor de logs truncava o chunk
+        // maior exatamente no header "X-A..." do IIS).
+        const logChunked = (tag, text, maxChars, chunkSize) => {
           const s = String(text || '')
           if (!s) return
           const capped = maxChars > 0 && s.length > maxChars ? s.slice(0, maxChars) : s
-          const CH = 260
+          const CH = chunkSize > 0 ? chunkSize : 260
           const total = Math.ceil(capped.length / CH)
           for (let i = 0; i < total; i++) {
             console.log(
@@ -4177,7 +4180,42 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         // inline + cert/key em variados formatos de caminho) e C (/tmp —
         // tentativa extra). Quem define o resultado é a PRIMEIRA variante com
         // HTTP. Exit 26 = read error → falha EXPLÍCITA "FALLBACK_CURL_FALHOU".
-        const runCurlOnce = (label, cert, key, dataArgs) => {
+        // 0.0.321 — diretório do trace-ascii: o MESMO diretório de storage do
+        // .pfx (regra desta VM: arquivos ESCRITOS PELO CURL podem ser relidos
+        // pelo hook via $os.readFile; o inverso — hook grava, subprocesso lê —
+        // falhou com exit 26). Nome ÚNICO por execução (seq + randomString).
+        const dirOfTrace = (p) => {
+          let s = String(p || '')
+          if (s) {
+            const ci = s.indexOf(':')
+            const si = s.indexOf('/')
+            // --cert pode chegar como "<pfx>:<senha>" — remove a senha
+            if (ci > 0 && si >= 0 && ci < si) s = s.slice(0, ci)
+          }
+          const li = s.lastIndexOf('/')
+          return li > 0 ? s.slice(0, li) : 'pb_data'
+        }
+        const traceDir = dirOfTrace(relPfx || relCert)
+        console.log(
+          '[nfe-transmit] fallback curl — trace-ascii: diretório base ' +
+            traceDir +
+            ' (mesmo dir de storage do .pfx; arquivo escrito e relido pelo par curl→hook)',
+        )
+        let traceSeq = 1
+        const tracePaths = []
+        const runCurlOnce = (label, cert, key, dataArgs, microOpts) => {
+          microOpts = microOpts || {}
+          // 0.0.321 — micro-variantes: Content-Type e SOAPAction substituíveis
+          // (sem espaço / sem aspas) e versão HTTP forçada (--http1.1/1.0).
+          const mContentType = String(microOpts.contentType || 'text/xml; charset=utf-8')
+          const mSoapAction = String(
+            microOpts.soapAction != null ? microOpts.soapAction : soapActionHdr || '',
+          )
+          const tracePath =
+            traceDir + '/nfe_trace_' + traceSeq + '_' + $security.randomString(8) + '.txt'
+          traceSeq++
+          tracePaths.push(tracePath)
+          let traceDump = ''
           const cmdArgs = [
             curlBin,
             '-sS',
@@ -4204,12 +4242,23 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           // SOAPAction com a action do serviço (o application/soap+xml é SOAP
           // 1.2 — o IIS nem chega a despachar ao .asmx). + Accept: text/xml
           // (inofensivo e ajuda o IIS a negociar).
-          cmdArgs.push('-H', 'Content-Type: text/xml; charset=utf-8')
+          // 0.0.321 — Content-Type/SOAPAction podem vir da micro-variante
+          // (ex.: "text/xml;charset=UTF-8" sem espaço, SOAPAction sem aspas).
+          cmdArgs.push('-H', 'Content-Type: ' + mContentType)
           // 0.0.319 — "Expect:" vazio desativa o Expect: 100-continue do curl
           // (causa clássica de HTTP 400 em IIS).
           cmdArgs.push('-H', 'Expect:')
-          cmdArgs.push('-H', 'SOAPAction: ' + String(soapActionHdr || ''))
+          cmdArgs.push('-H', 'SOAPAction: ' + mSoapAction)
           cmdArgs.push('-H', 'Accept: text/xml')
+          // 0.0.321 — micro-variante de versão HTTP (--http1.1 / --http1.0).
+          if (microOpts.httpVer) {
+            cmdArgs.push(String(microOpts.httpVer))
+          }
+          // 0.0.321 — TRACE-ASCII COMPLETO da conversa HTTP (request +
+          // response, hex+ascii), escrito PELO PRÓPRIO CURL (regra da VM: o
+          // PocketBase relê arquivos escritos pelo curl — o inverso falha com
+          // exit 26). Relido e logado logo abaixo do exec.
+          cmdArgs.push('--trace-ascii', tracePath)
           cmdArgs.push.apply(cmdArgs, dataArgs)
           cmdArgs.push('--max-time', '60', '-w', '\n__CURL_HTTP__%{http_code}', url)
           const cmdLine = cmdLineOf(cmdArgs)
@@ -4287,8 +4336,15 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           logChunked('fallback curl stdout (variante ' + label + ')', stdoutOf(out), 4000)
           // 0.0.319 — os RESPONSE HEADERS HTTP capturados pelo -D - (Server:,
           // pistas do IIS) vão ao log chunked.
+          // 0.0.321 — SEM cap (era 2000) e em chunks de 200 chars: o log
+          // anterior truncava exatamente no trecho "X-A..." do IIS.
           if (headersPart) {
-            logChunked('fallback curl RESPONSE HEADERS (variante ' + label + ')', headersPart, 2000)
+            logChunked(
+              'fallback curl RESPONSE HEADERS (variante ' + label + ')',
+              headersPart,
+              0,
+              200,
+            )
           }
           // 0.0.318 — em HTTP 4xx/5xx o corpo da resposta JÁ vem no stdout (curl
           // -sS escreve o body mesmo em erro; aqui separado do marcador do -w).
@@ -4299,6 +4355,46 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               'fallback curl CORPO HTTP ' + httpCode + ' (variante ' + label + ')',
               body,
               500,
+            )
+          }
+          // 0.0.321 — TRACE-ASCII: releitura do arquivo ESCRITO PELO CURL
+          // (readBackStringOf funciona para arquivos do curl nesta VM).
+          // Mascarando a senha do .pfx ANTES de logar. Chunks de 200 chars.
+          try {
+            const traceRaw = readBackStringOf(tracePath)
+            traceDump = String(traceRaw || '')
+            if (traceDump) {
+              const traceMasked = pfxPassStr ? traceDump.split(pfxPassStr).join('****') : traceDump
+              console.log(
+                '[nfe-transmit] fallback curl TRACE-ASCII (variante ' +
+                  label +
+                  '): ' +
+                  traceDump.length +
+                  ' chars lidos de ' +
+                  tracePath +
+                  ' (senha do .pfx mascarada por ****)',
+              )
+              logChunked(
+                'fallback curl TRACE-ASCII (variante ' + label + ')',
+                traceMasked,
+                200000,
+                200,
+              )
+            } else {
+              console.log(
+                '[nfe-transmit] fallback curl TRACE-ASCII (variante ' +
+                  label +
+                  '): arquivo vazio/ilegível (' +
+                  statDiagOf(tracePath) +
+                  ')',
+              )
+            }
+          } catch (errTrace) {
+            console.log(
+              '[nfe-transmit] fallback curl TRACE-ASCII (variante ' +
+                label +
+                '): falha na releitura — ' +
+                String((errTrace && (errTrace.message || errTrace)) || errTrace).slice(0, 200),
             )
           }
           // 0.0.320 — sem @arquivo de envelope, exit 26 NÃO é mais tratado como
@@ -4313,6 +4409,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             httpCode: httpCode,
             body: body,
             out: out,
+            traceDump: traceDump,
           }
         }
 
@@ -4363,6 +4460,47 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             p12DataArgs.concat(['--data-raw', soapBody]),
           )
           variantes = 'P12'
+        }
+        // 0.0.321 — MICRO-VARIANTES HTTP (todas com o MESMO mTLS P12 que já
+        // passou no handshake): o IIS/HTTP.sys da SVRS responde HTTP 400 seco
+        // ("Bad Request", text/html, 12 chars) no nível HTTP, antes do SOAP.
+        // Cada micro-variante muda UM detalhe do pedido; a primeira que
+        // trouxer HTTP != 400 OU qualquer corpo XML/cStat da SEFAZ VENCE e o
+        // fluxo segue o parse normal (retorno abaixo, sem mudança de lógica).
+        const microVenceuDe = (rr) =>
+          !!rr && !rr.execErr && (rr.httpCode !== 400 || /<[a-zA-Z]/.test(rr.body || ''))
+        if (r && !r.execErr && r.httpCode === 400 && !microVenceuDe(r)) {
+          console.log(
+            '[nfe-transmit] micro-variantes HTTP: P12 recebeu HTTP 400 seco do IIS — testando 4 micro-variantes com o mesmo mTLS P12 (--http1.1, --http1.0, SOAPAction sem aspas, Content-Type sem espaço)',
+          )
+          const microList = [
+            { label: 'MICRO-1:http1.1', httpVer: '--http1.1' },
+            { label: 'MICRO-2:http1.0', httpVer: '--http1.0' },
+            {
+              label: 'MICRO-3:soapaction-sem-aspas',
+              soapAction: String(soapActionHdr || '').replace(/^"+|"+$/g, ''),
+            },
+            { label: 'MICRO-4:content-type-sem-espaco', contentType: 'text/xml;charset=UTF-8' },
+          ]
+          for (let mi = 0; mi < microList.length; mi++) {
+            if (microVenceuDe(r)) break
+            const mv = microList[mi]
+            r = runCurlOnce(
+              'P12+' + mv.label,
+              p12CertArg,
+              null,
+              p12DataArgs.concat(['--data-raw', soapBody]),
+              mv,
+            )
+            variantes = variantes + '+' + mv.label
+            console.log(
+              '[nfe-transmit] micro-variante ' +
+                mv.label +
+                ' → ' +
+                (r.execErr ? 'exceção do exec' : 'HTTP ' + r.httpCode) +
+                (microVenceuDe(r) ? ' — VENCEU (segue o parse normal)' : ' — segue o 400 do IIS'),
+            )
+          }
         }
         // VARIANTE FOLHA — 0.0.316: a MESMA configuração mTLS da NFS-e (--cert
         // só a folha, --key a chave), que transmite com sucesso nesta VM —
@@ -4461,6 +4599,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         console.log('[nfe-transmit] fallback curl — SUCESSO na variante ' + (r.label || variantes))
         return { statusCode: r.httpCode, body: r.body }
       } finally {
+        // 0.0.321 — best-effort: apaga os arquivos de trace-ascii do curl.
+        for (let ti = 0; ti < tracePaths.length; ti++) {
+          try {
+            $os.remove(tracePaths[ti])
+          } catch (errTr) {}
+        }
         try {
           if (folhaCertPath) $os.remove(folhaCertPath)
         } catch (errFolhaRm) {}
