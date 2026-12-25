@@ -1,6 +1,7 @@
 /**
- * ROTA /backend/v1/nfe/transmit — transmissão real da NFe (modelo 55) à SEFAZ
- * Ceará (homologação por padrão). Mesmo padrão de nfse_transmit_route.pb.js:
+ * ROTA /backend/v1/nfe/transmit — transmissão real da NFe (modelo 55, leiaute
+ * 4.00) à SEFAZ SVRS (Sefaz-RS virtual, homologação por padrão). Mesmo padrão
+ * de nfse_transmit_route.pb.js:
  * - hooks sem top-level (JSVM): TODOS os helpers ficam inline dentro do
  *   callback — NÃO usar require() aqui: o arquivo auxiliar (nfe_crypto.js,
  *   sem sufixo .pb.js) não chega ao ${__hooks} da VM em runtime e o require
@@ -2122,19 +2123,25 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     return (Number(n) || 0).toFixed(2)
   }
 
-  // Webservice de autorização — SEFAZ Ceará. Desde 03/2024 a homologação do
-  // CE é atendida pelo SVRS (Sefaz-RS virtual): nfe-homologacao.svrs.rs.gov.br
-  // (nfeh.sefaz.ce.gov.br responde handshake failure). Produção do CE segue
-  // webservice próprio.
+  // Webservices NFe leiaute 4.00 — SVRS (Sefaz-RS virtual, que atende o CE
+  // desde 03/2024 na homologação). URLs OFICIAIS do portal
+  // https://dfe-portal.svrs.rs.gov.br/Nfe/Servicos — caminho /ws/<Serviço>/
+  // <Serviço>4.asmx. NUNCA postar com sufixo "?WSDL": o POST vai para o .asmx
+  // puro (o ?WSDL é só para BAIXAR o contrato; postar nele devolve HTTP 404 do
+  // IIS — provado nos logs da 0.0.316 com /nfe2/services/NfeAutorizacao4?WSDL,
+  // caminho inexistente). Produção: mesmos caminhos em nfe.svrs.rs.gov.br.
   function sefazUrl(ambiente) {
-    const hom = 'https://nfe-homologacao.svrs.rs.gov.br/nfe2/services/NfeAutorizacao4?WSDL'
-    const prod = 'https://nfe.sefaz.ce.gov.br/nfe2/services/NfeAutorizacao4?WSDL'
+    const base =
+      ambiente === 'producao'
+        ? 'https://nfe.svrs.rs.gov.br/ws'
+        : 'https://nfe-homologacao.svrs.rs.gov.br/ws'
     const isHom = ambiente !== 'producao'
     return {
-      nfeAutorizacao: isHom ? hom : prod,
-      nfeRetAutorizacao: isHom
-        ? 'https://nfe-homologacao.svrs.rs.gov.br/nfe2/services/NfeRetAutorizacao4?WSDL'
-        : 'https://nfe.sefaz.ce.gov.br/nfe2/services/NfeRetAutorizacao4?WSDL',
+      nfeAutorizacao: base + '/NfeAutorizacao/NFeAutorizacao4.asmx',
+      nfeRetAutorizacao: base + '/NfeRetAutorizacao/NFeRetAutorizacao4.asmx',
+      recepcaoEvento: base + '/recepcaoevento/recepcaoevento4.asmx',
+      nfeInutilizacao: base + '/nfeinutilizacao/nfeinutilizacao4.asmx',
+      nfeStatusServico: base + '/NfeStatusServico/NfeStatusServico4.asmx',
       action: '"http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4/nfeAutorizacaoLote"',
       isHom: isHom,
     }
