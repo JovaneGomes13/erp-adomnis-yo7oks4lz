@@ -3858,7 +3858,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     throw new Error('sem diretório gravável para o bundle CA (testados: ' + tried.join(' | ') + ')')
   }
 
-  function soapSend(url, soapBody, certPath, keyPath, soapAction) {
+  function soapSend(url, soapBody, certPath, keyPath, soapAction, curlExtras) {
     // $http.send (JSVM): mTLS via tlsClientCert/tlsClientKey = CAMINHOS de
     // arquivo no disco (PEM já gravado pela etapa soap do handler). Não existe
     // $httpClient na JSVM — a chamada antiga morria com erro 500 silencioso
@@ -3905,7 +3905,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       }
       return s
     }
-    function soapSendCurl(url, soapBody, certPath, keyPath) {
+    function soapSendCurl(url, soapBody, certPath, keyPath, pfxPath, pfxPass, folhaPem) {
       // FIX 0.0.314 — EXIT 26 tratado pela RAIZ: o curl NÃO recebe mais
       // --cacert (inútil com o -k já aprovado pelo usuário: o -k desliga a
       // verificação do certificado do SERVIDOR; o --cacert era o candidato a
@@ -3914,7 +3914,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // argv direto, sem shell, sem escaping/aspas. Sobram ao curl SOMENTE os
       // arquivos do mTLS (--cert/--key).
       //
-      // Estratégia em TRÊS VARIANTES (o 1º HTTP define o resultado):
+      // Estratégia em CINCO VARIANTES (0.0.316; o 1º HTTP define o resultado):
+      //   P12: o .pfx ORIGINAL vai DIRETO ao curl (--cert <pfx>:<senha>
+      //   --cert-type P12, sem --key) — elimina toda a extração/regravação de
+      //   PEM como fonte do exit 58.
+      //   FOLHA: a MESMA configuração mTLS da NFS-e (--cert folha --key chave)
+      //   — compara se a cadeia completa no --cert é o que quebra o curl.
       //   A (padrão): envelope inline + cert/key ABSOLUTOS ($os.getwd +
       //   toAbsOf — mesmos caminhos provados da 0.0.313).
       //   B (mesmo exec): envelope inline + cert/key RELATIVOS.
@@ -3957,6 +3962,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       }
       const relCert = String(certPath)
       const relKey = String(keyPath)
+      // 0.0.316 — variante P12: caminho RELATIVO do .pfx ORIGINAL (o mesmo que
+      // resolveCertPfxBytes leu com sucesso via $os.readFile) e senha do request
+      // (a mesma que decifra o cofre). folhaPem = PEM da FOLHA (pem.cert).
+      const relPfx = String(pfxPath || '')
+      const pfxPassStr = String(pfxPass || '')
       // FIX 0.0.314 — ZERO arquivo de envelope e ZERO bundle CA para o curl:
       // o envelope SOAP vai INLINE via --data-raw (argv direto do $os.cmd —
       // sem shell, sem escaping) e o --cacert foi REMOVIDO (inútil com o -k
@@ -4073,19 +4083,57 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         )
       }
       let tmpSoap = ''
+      let folhaCertPath = ''
       try {
+        // 0.0.316 — comando mascarado: o valor de --cert pode ser "<pfx>:<senha>"
+        // (variante P12) — a parte após ":" NUNCA vai ao log; --key e --pass
+        // também ficam mascarados. O resto (flags, caminhos, url) vai visível.
         const cmdLineOf = (args) =>
           args
-            .map((a) => (/^--(cert|key|data-raw)$/.test(String(a)) ? String(a) : a + ''))
+            .map((a) => String(a))
             .map((a, i, arr) => {
               const prev = arr[i - 1]
-              if (prev === '--cert' || prev === '--key') return '<PEM-mascarado>'
+              if (prev === '--cert') {
+                const s = String(a)
+                const ci = s.indexOf(':')
+                return ci >= 0 ? s.slice(0, ci) + ':<senha-mascarada>' : '<PEM-mascarado>'
+              }
+              if (prev === '--key') return '<PEM-mascarado>'
+              if (prev === '--pass') return '<senha-mascarada>'
               if (prev === '--data-raw')
                 return '<envelope-SOAP-inline:' + String(a).length + ' chars>'
               if (a === url) return '<url-sefaz>'
               return a
             })
             .join(' ')
+        // 0.0.316 — STDERR VISÍVEL: as linhas únicas do log eram truncadas pelo
+        // coletor; agora stderr/stdout/exceção vão em linhas de log SEPARADAS,
+        // em chunks de ~260 chars (uma linha de log por chunk), e o exit code
+        // em linha PRÓPRIA.
+        const logChunked = (tag, text, maxChars) => {
+          const s = String(text || '')
+          if (!s) return
+          const capped = maxChars > 0 && s.length > maxChars ? s.slice(0, maxChars) : s
+          const CH = 260
+          const total = Math.ceil(capped.length / CH)
+          for (let i = 0; i < total; i++) {
+            console.log(
+              '[nfe-transmit] ' +
+                tag +
+                ' [' +
+                (i + 1) +
+                '/' +
+                total +
+                ']: ' +
+                capped.slice(i * CH, (i + 1) * CH),
+            )
+          }
+          if (capped.length < s.length) {
+            console.log(
+              '[nfe-transmit] ' + tag + ': (+' + (s.length - capped.length) + ' chars não logados)',
+            )
+          }
+        }
         // 0.0.309: diagnóstico completo em TODOS os desfechos — comando inteiro
         // (mascarado, SEM truncar) + exit code + stdout e stderr de até 4000
         // chars. O log antigo truncava e escondia o @envelope e o erro real.
@@ -4107,11 +4155,13 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             '-k',
             '--cert',
             cert,
-            '--key',
-            key,
-            '-H',
-            'Content-Type: application/soap+xml; charset=utf-8',
           ]
+          // 0.0.316: a variante P12 NÃO passa --key (a chave vai DENTRO do
+          // .pfx apontado por --cert).
+          if (key) {
+            cmdArgs.push('--key', key)
+          }
+          cmdArgs.push('-H', 'Content-Type: application/soap+xml; charset=utf-8')
           cmdArgs.push.apply(cmdArgs, dataArgs)
           cmdArgs.push('--max-time', '60', '-w', '\n__CURL_HTTP__%{http_code}', url)
           const cmdLine = cmdLineOf(cmdArgs)
@@ -4133,53 +4183,53 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           // stdout puro = saída sem as linhas de erro e sem o marcador do -w.
           const stderrOf = (full) => {
             const lines = String(full || '').split('\n')
-            const errLines = lines.filter((l) => /^\s*curl: \(\d+\)/.test(l))
-            return (errLines.length > 0 ? errLines.join('\n') : '').slice(0, 2000)
+            return lines.filter((l) => /^\s*curl: \(\d+\)/.test(l)).join('\n')
           }
           const stdoutOf = (full) =>
             String(full || '')
               .split('\n')
               .filter((l) => !/^\s*curl: \(\d+\)/.test(l) && l.indexOf('__CURL_HTTP__') < 0)
               .join('\n')
-              .slice(0, 4000)
           const execMsgFull = execErr
             ? String((execErr && (execErr.message || execErr)) || execErr)
             : ''
+          // 0.0.316 — resumo numa linha (o comando mascarado inteiro) + detalhe
+          // em linhas SEPARADAS: exit code em linha própria, stderr e stdout em
+          // chunks de ~260 chars e, se o exec lançou, a exceção COMPLETA em
+          // chunks também.
+          const mExit = execMsgFull.match(/exit status (\d+)/)
           if (execErr) {
-            const mExit = execMsgFull.match(/exit status (\d+)/)
-            const exitCode = mExit ? mExit[1] : '?'
             console.log(
               '[nfe-transmit] fallback curl FALHOU (variante ' +
                 label +
                 ', exceção do exec) — comando: ' +
                 cmdLine +
-                ' || exit=' +
-                exitCode +
-                (exitCode === '26' ? EXIT_26_HINT : '') +
-                ' || stdout(' +
-                body.length +
-                ' chars)=' +
-                stdoutOf(out) +
-                ' || stderr=' +
-                (stderrOf(out) || '(vazio no combinedOutput)') +
-                ' || EXCEÇÃO COMPLETA: ' +
-                execMsgFull.slice(0, 4000),
+                (mExit && mExit[1] === '26' ? EXIT_26_HINT : ''),
             )
           } else {
             console.log(
               '[nfe-transmit] fallback curl concluído (variante ' +
                 label +
                 ') — comando: ' +
-                cmdLine +
-                ' || HTTP=' +
-                httpCode +
-                ' || stdout(' +
-                body.length +
-                ' chars)=' +
-                stdoutOf(out) +
-                ' || stderr=' +
-                (stderrOf(out) || '(vazio)'),
+                cmdLine,
             )
+          }
+          console.log(
+            '[nfe-transmit] fallback curl exit (variante ' +
+              label +
+              '): ' +
+              (execErr ? 'exit status ' + (mExit ? mExit[1] : '?') : 'HTTP ' + httpCode) +
+              ' (stdout ' +
+              body.length +
+              ' chars)',
+          )
+          logChunked(
+            'fallback curl stderr (variante ' + label + ')',
+            stderrOf(out) || '(vazio no combinedOutput)',
+          )
+          logChunked('fallback curl stdout (variante ' + label + ')', stdoutOf(out), 4000)
+          if (execErr) {
+            logChunked('fallback curl exceção (variante ' + label + ')', execMsgFull)
           }
           return {
             label: label,
@@ -4190,23 +4240,113 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           }
         }
 
+        const falhouTransporteDe = (rr) =>
+          !!rr && (rr.execErr || (rr.httpCode === 0 && /curl: \(\d+\)/.test(rr.out)))
+        let r = null
+        let variantes = ''
+        // VARIANTE P12 — 0.0.316 (PRIMEIRA): o .pfx ORIGINAL do storage vai
+        // DIRETO ao curl, sem extrair/regravar PEM nenhum — elimina toda a
+        // cadeia de extração/regravação de PEM como fonte do exit 58.
+        let p12CertArg = ''
+        let p12DataArgs = null
+        if (relPfx && pfxPassStr) {
+          if (pfxPassStr.indexOf(':') >= 0) {
+            // senha contém ":" — a sintaxe <arquivo>:<senha> fica ambígua; usa
+            // --pass (o comando mascarado esconde a senha inteira)
+            p12CertArg = relPfx
+            p12DataArgs = ['--cert-type', 'P12', '--pass', pfxPassStr]
+            console.log(
+              '[nfe-transmit] fallback curl — variante P12 preparada (senha contém ":" → --pass): --cert ' +
+                relPfx +
+                ' --cert-type P12 --pass <senha-mascarada> || stat: ' +
+                statDiagOf(relPfx),
+            )
+          } else {
+            p12CertArg = relPfx + ':' + pfxPassStr
+            p12DataArgs = ['--cert-type', 'P12']
+            console.log(
+              '[nfe-transmit] fallback curl — variante P12 preparada: --cert ' +
+                relPfx +
+                ':<senha-mascarada> --cert-type P12 || stat: ' +
+                statDiagOf(relPfx),
+            )
+          }
+          catProveOf('p12(rel)', relPfx)
+        } else {
+          console.log(
+            '[nfe-transmit] fallback curl — variante P12 PULADA (' +
+              (!relPfx ? 'caminho do .pfx indisponível' : 'senha do .pfx indisponível') +
+              ')',
+          )
+        }
+        if (p12CertArg) {
+          r = runCurlOnce(
+            'P12:pfx-original',
+            p12CertArg,
+            null,
+            p12DataArgs.concat(['--data-raw', soapBody]),
+          )
+          variantes = 'P12'
+        }
+        // VARIANTE FOLHA — 0.0.316: a MESMA configuração mTLS da NFS-e (--cert
+        // só a folha, --key a chave), que transmite com sucesso nesta VM —
+        // compara se a cadeia completa no --cert é o que quebra o curl. O PEM
+        // da folha é gravado ao lado do .crt da cadeia (mesmo diretório já
+        // provado gravável) e removido no finally abaixo.
+        if (falhouTransporteDe(r) && !folhaCertPath && folhaPem) {
+          try {
+            if (String(folhaPem).indexOf('BEGIN CERTIFICATE') >= 0) {
+              folhaCertPath = relCert + '.folha'
+              $os.writeFile(folhaCertPath, String(folhaPem))
+              const fsFolha = statDiagOf(folhaCertPath)
+              if (fsFolha.indexOf('AUSENTE') >= 0 || fsFolha === '0 bytes') {
+                console.log(
+                  '[nfe-transmit] fallback curl — variante FOLHA REPROVADA na gravação (stat: ' +
+                    fsFolha +
+                    ')',
+                )
+                folhaCertPath = ''
+              } else {
+                catProveOf('folha(rel)', folhaCertPath)
+              }
+            }
+          } catch (errFolha) {
+            console.log(
+              '[nfe-transmit] fallback curl — variante FOLHA: falha ao gravar o PEM da folha: ' +
+                String((errFolha && (errFolha.message || errFolha)) || errFolha).slice(0, 200),
+            )
+            folhaCertPath = ''
+          }
+        }
+        if (folhaCertPath) {
+          if (falhouTransporteDe(r)) {
+            r = runCurlOnce('FOLHA:folha-so', folhaCertPath, relKey, ['--data-raw', soapBody])
+            variantes = variantes ? variantes + '+FOLHA' : 'FOLHA'
+          }
+        } else if (falhouTransporteDe(r)) {
+          console.log(
+            '[nfe-transmit] fallback curl — variante FOLHA PULADA (PEM da folha indisponível)',
+          )
+        }
         // VARIANTE A — envelope SOAP INLINE (--data-raw) + cert/key ABSOLUTOS
-        let r = runCurlOnce('A:inline+absolutos', absCert, absKey, ['--data-raw', soapBody])
-        let variantes = 'A'
-        const falhouTransporte = () =>
-          r.execErr || (r.httpCode === 0 && /curl: \(\d+\)/.test(r.out))
+        if (falhouTransporteDe(r)) {
+          r = runCurlOnce('A:inline+absolutos', absCert, absKey, ['--data-raw', soapBody])
+          variantes = variantes ? variantes + '+A' : 'A'
+        }
         // VARIANTE B — envelope INLINE + cert/key RELATIVOS (MESMO exec), só
-        // quando a A falha no transporte (exceção do exec OU linha "curl: (n)"
-        // com HTTP 0). Se a A falhou por caminho ilegível, a B com caminhos
-        // relativos ainda pode passar (cwd do subprocesso = cwd do processo).
-        if (falhouTransporte()) {
+        // quando a anterior falha no transporte (exceção do exec OU linha
+        // "curl: (n)" com HTTP 0). Se falhou por caminho ilegível, a B com
+        // caminhos relativos ainda pode passar (cwd do subprocesso = cwd do
+        // processo).
+        if (falhouTransporteDe(r)) {
           r = runCurlOnce('B:inline+relativos', relCert, relKey, ['--data-raw', soapBody])
-          variantes = 'A+B'
+          variantes = variantes + '+B'
         }
         // VARIANTE C — cert/key/envelope em /tmp (tentativa EXTRA, só depois
-        // de A e B falharem no transporte): os PEMs já estão em /tmp (copiados
-        // na preparação, a partir da leitura por cat); aqui grava o envelope.
-        if (falhouTransporte()) {
+        // de as anteriores falharem no transporte): os PEMs já estão em /tmp
+        // (copiados na preparação, a partir da leitura por cat); aqui grava o
+        // envelope.
+        if (falhouTransporteDe(r)) {
           if (tmpCert && tmpKey) {
             try {
               tmpSoap = tmpBase + '.xml'
@@ -4258,6 +4398,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         console.log('[nfe-transmit] fallback curl — SUCESSO na variante ' + (r.label || variantes))
         return { statusCode: r.httpCode, body: r.body }
       } finally {
+        try {
+          if (folhaCertPath) $os.remove(folhaCertPath)
+        } catch (errFolhaRm) {}
         try {
           if (tmpSoap) $os.remove(tmpSoap)
         } catch (errSoapRm) {}
@@ -4333,7 +4476,15 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       let curlResp = null
       let curlErr = null
       try {
-        curlResp = soapSendCurl(url, soapBody, certPath, keyPath)
+        curlResp = soapSendCurl(
+          url,
+          soapBody,
+          certPath,
+          keyPath,
+          (curlExtras && curlExtras.pfxPath) || '',
+          (curlExtras && curlExtras.pfxPass) || '',
+          (curlExtras && curlExtras.folhaPem) || '',
+        )
       } catch (errCurl) {
         curlErr = errCurl
       } finally {
@@ -4777,7 +4928,13 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           pem.key.length +
           ' chars key])',
       )
-      soapResp = soapSend(urls.nfeAutorizacao, soap, pemCertPath, pemKeyPath, urls.action)
+      soapResp = soapSend(urls.nfeAutorizacao, soap, pemCertPath, pemKeyPath, urls.action, {
+        // 0.0.316 — variante P12 do fallback curl: .pfx ORIGINAL (caminho já
+        // lido com sucesso) + senha do request; folha para a variante FOLHA.
+        pfxPath: String(pfxData.path || ''),
+        pfxPass: passphrase,
+        folhaPem: pem.cert,
+      })
       console.log(
         '[nfe-transmit] etapa parse — resposta recebida (' +
           soapResp.length +
