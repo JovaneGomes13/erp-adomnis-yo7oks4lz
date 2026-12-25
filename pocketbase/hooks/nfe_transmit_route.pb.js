@@ -4179,6 +4179,96 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             )
           }
         }
+        // 0.0.323 — FILTRO DO TRACE: do trace-ascii do curl, mantém APENAS as
+        // linhas relevantes de HTTP (request line, headers enviados/recebidos,
+        // info de handshake SSL final e erros do curl). Hex dumps de dados
+        // SSL/TLS ("=> Send SSL data", "<= Recv SSL data" e suas linhas de
+        // offset "0000: ...") e blocos "Send/Recv data" são descartados — eram
+        // 171 chunks que sepultavam o resumo no log. Se nada casar, o chamador
+        // cai no fallback (5 primeiras + 40 últimas linhas).
+        // Prova dos logs 16:43 UTC (0.0.322): o trace-ascii desta VM usa o
+        // formato OFFSET do curl — o conteúdo (request line "POST /ws/... ",
+        // headers "Host: ...") vem em linhas "0000: <texto>" DEPOIS do marker
+        // "=> Send header, N bytes"; e as info de handshake são linhas "* ..."
+        // (não "== Info:"). Por isso o filtro é guiado pelo MARKER do bloco:
+        // offset após marker de HEADER = loga (é o header em si); offset após
+        // marker de SSL DATA / DATA = descarta (hex dump de TLS/payload).
+        const traceRelevantLinesOf = (dump) => {
+          const lines = String(dump || '').split('\n')
+          const out = []
+          const trim = (l) => l.replace(/\r$/, '').trim()
+          const isOffset = (t) => /^[0-9A-Fa-f]{4}: /.test(t)
+          let mode = '' // '', 'hdr', 'ssl', 'data'
+          for (let i = 0; i < lines.length; i++) {
+            const t = trim(lines[i])
+            if (!t) continue
+            // headers enviados/recebidos: marker + linhas de offset seguintes
+            // (o texto do header). A linha do marker traz "N bytes" — mantém.
+            if (/^(=> Send header|<= Recv header)/.test(t)) {
+              mode = 'hdr'
+              out.push(t.replace(/, \d+ bytes.*$/, ''))
+              continue
+            }
+            // hex dumps e blocos de payload — marker NUNCA logado
+            if (/^(=> Send SSL data|<= Recv SSL data)/.test(t)) {
+              mode = 'ssl'
+              continue
+            }
+            if (/^(=> Send data|<= Recv data)/.test(t)) {
+              mode = 'data'
+              continue
+            }
+            if (isOffset(t)) {
+              if (mode === 'hdr') {
+                // tira o prefixo de offset p/ o header ficar legível no log
+                out.push(t.replace(/^[0-9A-Fa-f]{4}: /, ''))
+              }
+              continue
+            }
+            // qualquer outra linha encerra o bloco corrente
+            mode = ''
+            if (/^== Info/.test(t)) {
+              if (
+                /SSL connection using|handshake|SSL Trust|error|curl:|Connected to|using HTTP|ALPN|HTTP\/\d/i.test(
+                  t,
+                )
+              ) {
+                out.push(t)
+              }
+              continue
+            }
+            // info de handshake/erro no formato do --trace-ascii ("* TLSv1.3
+            // (IN), handshake finished", "* Host ... was resolved", "* error")
+            if (/^\*/.test(t)) {
+              if (
+                /SSL connection using|handshake|SSL Trust|error|curl:|Connected to|using HTTP|ALPN|schannel|OpenSSL|certificate/i.test(
+                  t,
+                )
+              ) {
+                out.push(t)
+              }
+              continue
+            }
+            // request line / status line em formato "< POST ..." (algumas builds)
+            if (/^[<>] (GET|POST|PUT|HEAD|HTTP\/\d)/.test(t)) out.push(t)
+          }
+          return out.join('\n')
+        }
+        // 0.0.323 — fallback do filtro: se NADA de relevante foi achado, loga
+        // as 5 primeiras + 40 últimas linhas do trace (mascaradas) para não
+        // ficar totalmente às cegas.
+        const traceFallbackLinesOf = (dump) => {
+          const lines = String(dump || '')
+            .split('\n')
+            .map((l) => l.replace(/\r$/, '').trim())
+            .filter((l) => l)
+          const head = lines.slice(0, 5)
+          const tail = lines.slice(Math.max(5, lines.length - 40))
+          const omitidas = lines.length - head.length - tail.length
+          return head
+            .concat(omitidas > 0 ? ['... (' + omitidas + ' linhas omitidas) ...'] : [], tail)
+            .join('\n')
+        }
         // 0.0.309: diagnóstico completo em TODOS os desfechos — comando inteiro
         // (mascarado, SEM truncar) + exit code + stdout e stderr de até 4000
         // chars. O log antigo truncava e escondia o @envelope e o erro real.
@@ -4209,6 +4299,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             traceDir +
             ' (mesmo dir de storage do .pfx; arquivo escrito e relido pelo par curl→hook)',
         )
+        // 0.0.323 — resultado de CADA variante executada, para a linha única
+        // de DESFECHO (logada antes de qualquer throw).
+        const variantRuns = []
         const runCurlOnce = (label, cert, key, dataArgs, microOpts) => {
           microOpts = microOpts || {}
           // 0.0.321 — micro-variantes: Content-Type e SOAPAction substituíveis
@@ -4380,12 +4473,25 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
                   tracePath +
                   ' (senha do .pfx mascarada por ****)',
               )
-              logChunked(
-                'fallback curl TRACE-ASCII (variante ' + label + ')',
-                traceMasked,
-                200000,
-                200,
-              )
+              // 0.0.323 — SÓ as linhas HTTP relevantes vão ao log (sem hex dump
+              // de SSL/TLS): o trace inteiro eram 171 chunks que sepultavam o
+              // resumo. Fallback: 5 primeiras + 40 últimas linhas.
+              const traceRelevante = traceRelevantLinesOf(traceMasked)
+              if (traceRelevante) {
+                logChunked(
+                  'fallback curl TRACE-HTTP (variante ' + label + ')',
+                  traceRelevante,
+                  20000,
+                  300,
+                )
+              } else {
+                logChunked(
+                  'fallback curl TRACE-HTTP FALLBACK (variante ' + label + ')',
+                  traceFallbackLinesOf(traceMasked),
+                  20000,
+                  300,
+                )
+              }
             } else {
               console.log(
                 '[nfe-transmit] fallback curl TRACE-ASCII (variante ' +
@@ -4409,6 +4515,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           if (execErr) {
             logChunked('fallback curl exceção (variante ' + label + ')', execMsgFull)
           }
+          variantRuns.push({
+            label: label,
+            execErr: !!execErr,
+            execMsg: execMsgFull,
+            httpCode: httpCode,
+          })
           return {
             label: label,
             execErr: execErr,
@@ -4423,6 +4535,45 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           !!rr && (rr.execErr || (rr.httpCode === 0 && /curl: \(\d+\)/.test(rr.out)))
         let r = null
         let variantes = ''
+        // 0.0.323 — DESFECHO em UMA linha, com o resultado de CADA variante
+        // (nome → HTTP status ou exit code). try/catch próprio: NUNCA lança,
+        // e é logado ANTES de qualquer throw para o modal. Fecha sobre
+        // r/variantes/variantRuns do escopo da função.
+        const logDesfechoCurlDe = (prefixo) => {
+          try {
+            const runs = Array.isArray(variantRuns) ? variantRuns : []
+            const parts = []
+            for (let ri = 0; ri < runs.length; ri++) {
+              const rr = runs[ri] || {}
+              let desfecho = 'HTTP ' + String(rr.httpCode || 0)
+              if (rr.execErr) {
+                const mEx = String(rr.execMsg || '').match(/exit status (\d+)/)
+                desfecho = 'exit ' + (mEx ? mEx[1] : '?')
+              }
+              parts.push(String(rr.label || '?') + ' → ' + desfecho)
+            }
+            let linha =
+              '[nfe-transmit] DESFECHO fallback curl' +
+              (prefixo ? ' (' + prefixo + ')' : '') +
+              ': variantes=' +
+              (variantes || '(nenhuma)')
+            linha += parts.length ? ' | ' + parts.join(' | ') : ' | nenhuma variante executou'
+            if (r) {
+              linha +=
+                ' | DESFECHO FINAL: ' +
+                (r.execErr ? 'exceção do exec' : 'HTTP ' + String(r.httpCode || 0)) +
+                ' — corpo: ' +
+                String(r.body || '').slice(0, 200)
+            }
+            console.log(linha)
+          } catch (errDesf) {
+            console.log(
+              '[nfe-transmit] DESFECHO fallback curl: (falha ao montar a linha de resumo: ' +
+                String((errDesf && (errDesf.message || errDesf)) || errDesf).slice(0, 200) +
+                ')',
+            )
+          }
+        }
         // VARIANTE P12 — 0.0.316 (PRIMEIRA): o .pfx ORIGINAL do storage vai
         // DIRETO ao curl, sem extrair/regravar PEM nenhum — elimina toda a
         // cadeia de extração/regravação de PEM como fonte do exit 58.
@@ -4576,6 +4727,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             )
           }
         }
+        // 0.0.323 — DESFECHO de UMA linha ANTES de qualquer lançamento: cada
+        // variante com seu HTTP status/exit code + corpo do desfecho final.
+        logDesfechoCurlDe('')
         // 0.0.322 — BLINDAGEM DO ENCERRAMENTO: nenhuma montagem de mensagem pode
         // lançar (um erro aqui, somado a um throw no finally, escondia o
         // desfecho real da variante). Se a montagem falhar, sobe o erro bruto
@@ -4616,18 +4770,18 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           }
           throw new Error('FALLBACK_CURL_FALHOU (variantes ' + variantes + '): ' + detalhe)
         }
-        // 0.0.322 — RESUMO de UMA linha com o desfecho real (antes, essa info
-        // só existia espremida entre centenas de chunks do trace-ascii).
-        console.log(
-          '[nfe-transmit] DESFECHO fallback curl: variantes=' +
-            variantes +
-            ' → ' +
-            (r.execErr ? 'exceção do exec' : 'HTTP ' + String(r.httpCode)) +
-            ' — corpo: ' +
-            String(r.body || '').slice(0, 200),
-        )
+        // 0.0.323 — o RESUMO de UMA linha (DESFECHO) passou para
+        // logDesfechoCurlDe, chamado acima ANTES de qualquer throw.
         console.log('[nfe-transmit] fallback curl — SUCESSO na variante ' + (r.label || variantes))
         return { statusCode: r.httpCode, body: r.body }
+      } catch (errPipe) {
+        // 0.0.323 — se ALGO no pipeline lançar antes do desfecho planejado
+        // (exceção inesperada numa variante), garante a linha de DESFECHO
+        // mesmo assim e reenvia o erro original sem alterá-lo.
+        try {
+          logDesfechoCurlDe('exceção no pipeline')
+        } catch (errDesf2) {}
+        throw errPipe
       } finally {
         // 0.0.322 — BLINDAGEM do finally: NADA aqui pode lançar (um throw no
         // finally descarta o return/throw do try — foi exatamente o bug 0.0.321:
