@@ -1668,7 +1668,83 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 
     const keyPem = pkcs8ToRsaPrivatePem(keyPkcs8)
     const certPem = pemOf('CERTIFICATE', chosen)
-    return { key: keyPem, cert: certPem }
+    // FIX 0.0.315 — CADEIA COMPLETA no PEM do cliente (mTLS): o exit 58 da SVRS
+    // foi a SEFAZ rejeitando o certificado apresentado SÓ com a folha, sem as
+    // intermediárias ICP-Brasil. O parser PKCS#12 JÁ coleta todos os certBags
+    // (res.certs) — a folha vai primeiro, depois as demais na ordem dos bags.
+    const chainDer = [chosen]
+    for (let ci = 0; ci < res.certs.length; ci++) {
+      if (res.certs[ci] === chosen) continue
+      chainDer.push(res.certs[ci])
+    }
+    const chainPem = []
+    const chainInfo = []
+    for (let ci = 0; ci < chainDer.length; ci++) {
+      chainPem.push(pemOf('CERTIFICATE', chainDer[ci]))
+      chainInfo.push(certIdentityInfo(chainDer[ci], ci === 0))
+    }
+    return {
+      key: keyPem,
+      cert: certPem,
+      certChain: chainPem.join('\n'),
+      chainInfo: chainInfo,
+    }
+  }
+
+  // Diagnóstico por certificado: bytes + subject/issuer (valores de string dos
+  // RDNs, sem decodificar cada OID). Ordem do tbsCertificate: [0]version?,
+  // serialNumber, signature, issuer, validity, subject, SPKI...
+  function certIdentityInfo(certDer, isLeaf) {
+    const info = {
+      bytes: (certDer && certDer.length) || 0,
+      leaf: !!isLeaf,
+      subject: '',
+      issuer: '',
+    }
+    try {
+      const cSeq = asn1Read(certDer, 0)
+      const cKids = asn1Children(certDer, cSeq)
+      if (cKids.length < 1) return info
+      const tbs = cKids[0]
+      const tbsKids = asn1Children(certDer, tbs)
+      let idx = 0
+      if (tbsKids.length > 0 && tbsKids[0].tag === 0xa0) idx = 1
+      // tbs: [0]version?, serial, sig, issuer, validity, subject, SPKI →
+      // issuer = idx+2, subject = idx+4 (idx+5 seria o SPKI)
+      if (tbsKids.length >= idx + 5) {
+        info.issuer = certNameStringsOf(certDer, tbsKids[idx + 2])
+        info.subject = certNameStringsOf(certDer, tbsKids[idx + 4])
+      }
+    } catch (errId) {
+      // diagnóstico apenas — nunca quebra a transmissão
+    }
+    return info
+  }
+
+  // Name ::= SEQUENCE OF SET OF SEQUENCE { OID, valor } — devolve os valores de
+  // string (PrintableString/UTF8String; BMPString ASCII sai pelo filtro).
+  function certNameStringsOf(der, nameEl) {
+    const out = []
+    try {
+      const rdns = asn1Children(der, nameEl)
+      for (let i = 0; i < rdns.length; i++) {
+        const atvs = asn1Children(der, rdns[i])
+        for (let j = 0; j < atvs.length; j++) {
+          const kids = asn1Children(der, atvs[j])
+          if (kids.length < 2) continue
+          const v = asn1BytesOf(der, kids[1])
+          let s = ''
+          for (let k = 0; k < v.length; k++) {
+            const c = v[k]
+            if (c >= 32 && c < 127) s += String.fromCharCode(c)
+          }
+          if (s) out.push(s)
+        }
+      }
+    } catch (errNm) {
+      // diagnóstico apenas
+    }
+    return out.join('/')
   }
 
   // ----- casamento cert ↔ chave via RSA (SubjectPublicKeyInfo / PKCS#8) -------
@@ -2014,7 +2090,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     if (!out || !out.cert || String(out.cert).indexOf('BEGIN CERTIFICATE') < 0) {
       throw new Error('Certificado X.509 não encontrado no arquivo .pfx.')
     }
-    return { key: out.key, cert: out.cert }
+    return {
+      key: out.key,
+      cert: out.cert,
+      certChain: out.certChain,
+      chainInfo: out.chainInfo,
+    }
   }
 
   // ---------- números/datas helpers ----------
@@ -4493,14 +4574,49 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       })
     }
 
+    // FIX 0.0.315 — log da CADEIA: quantos certificados o .pfx contém e
+    // subject/issuer/tamanho de cada um (folha marcada).
+    const chainInfoList = (pem && pem.chainInfo) || []
+    const chainInfoStr = chainInfoList
+      .map(function (ci, i) {
+        return (
+          '#' +
+          (i + 1) +
+          (ci.leaf ? '(folha)' : '') +
+          ' ' +
+          ci.bytes +
+          'B' +
+          (ci.subject ? ' subject=' + ci.subject : '') +
+          (ci.issuer ? ' issuer=' + ci.issuer : '')
+        )
+      })
+      .join(' | ')
     console.log(
       '[nfe-transmit] etapa certificado — PEM extraído do .pfx (path=' +
         String(pfxData.path || '') +
         ', key=' +
         String(pem.key.length) +
-        ' chars, cert=' +
+        ' chars, folha=' +
         String(pem.cert.length) +
-        ' chars)',
+        ' chars, cadeia=' +
+        String(pem.certChain || pem.cert || '').length +
+        ' chars, certificados no pfx=' +
+        chainInfoList.length +
+        (chainInfoStr ? ' [' + chainInfoStr + ']' : '') +
+        ')',
+    )
+    if (chainInfoList.length <= 1) {
+      console.log(
+        '[nfe-transmit] pfx contém apenas a folha — cadeia incompleta, pode causar rejeição mTLS',
+      )
+    }
+    // Nota de comparação (diagnóstico): a rota NFS-e transmite COM SUCESSO nesta
+    // mesma VM usando SOMENTE a folha (openssl pkcs12 -clcerts -nokeys). Se o
+    // curl da NFe continuar em exit 58 mesmo com a cadeia completa, a causa
+    // provável NÃO é a cadeia (suspeitos: formato do PEM da chave, ou
+    // diferencial do endpoint).
+    console.log(
+      '[nfe-transmit] comparação NFS-e: a NFS-e funciona nesta VM com mTLS apresentando SÓ a folha (-clcerts -nokeys); a NFe agora envia a cadeia completa — se persistir exit 58, a causa provável não é a cadeia',
     )
 
     // Repopula o emit_data quando o rascunho antigo ficou vazio/incompleto
@@ -4582,6 +4698,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       if (pfxDir && pfxDir.indexOf('/') !== 0) candDirs.push(pfxDir)
       candDirs.push('pb_data')
       const mtlsBase = 'nfe_mtls_' + $security.randomString(10)
+      const chainCountLog = (pem && pem.chainInfo && pem.chainInfo.length) || 1
       const triedDirs = []
       for (let di = 0; di < candDirs.length; di++) {
         // FIX 0.0.312 — PROVA POR $os.stat, padrão NFS-e (nfse_transmit_route
@@ -4594,7 +4711,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         // normalmente.
         const cPath = candDirs[di] + '/' + mtlsBase
         try {
-          $os.writeFile(cPath + '.crt', pem.cert)
+          // FIX 0.0.315 — o .crt vai com a CADEIA COMPLETA (folha +
+          // intermediárias): a SEFAZ em mTLS rejeitou a folha sozinha (exit 58).
+          $os.writeFile(cPath + '.crt', pem.certChain || pem.cert)
           $os.writeFile(cPath + '.key', pem.key)
           const certStat = statDiagOf(cPath + '.crt')
           const keyStat = statDiagOf(cPath + '.key')
@@ -4649,8 +4768,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           ' chars, mTLS=' +
           pemCertPath +
           ' [' +
+          String(pem.certChain || pem.cert).length +
+          ' chars CADEIA (' +
+          chainCountLog +
+          ' cert(s), folha ' +
           pem.cert.length +
-          ' chars cert / ' +
+          ' chars) / ' +
           pem.key.length +
           ' chars key])',
       )
