@@ -4315,6 +4315,13 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             traceDir +
             ' (mesmo dir de storage do .pfx; arquivo escrito e relido pelo par curl→hook)',
         )
+        // FIX 0.0.325 (classe ReferenceError, 4º bug do tipo) — soapActionSemAspas
+        // era const DENTRO de runCurlOnce e referenciado no microList FORA dela:
+        // quando a P12 voltava HTTP 400 e o fluxo entrava nas micro-variantes,
+        // estourava "soapActionSemAspas is not defined" e o resultado HTTP era
+        // descartado. HOISTED para este escopo (visível a runCurlOnce E ao
+        // microList): derivado de soapActionHdr do escopo de fora, uma vez só.
+        const soapActionSemAspas = String(soapActionHdr || '').replace(/^"+|"+$/g, '')
         // 0.0.323 — resultado de CADA variante executada, para a linha única
         // de DESFECHO (logada antes de qualquer throw).
         const variantRuns = []
@@ -4327,7 +4334,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           // (microOpts.soapAction != null).
           // 0.0.321 — micro-variantes: Content-Type e SOAPAction substituíveis
           // (sem espaço / sem aspas) e versão HTTP forçada (--http1.1/1.0).
-          const soapActionSemAspas = String(soapActionHdr || '').replace(/^"+|"+$/g, '')
+          // soapActionSemAspas: definido HOISTED no escopo de fora (0.0.325)
           const ctSoap12ComAction =
             'application/soap+xml; charset=utf-8; action="' + soapActionSemAspas + '"'
           const mContentType = String(microOpts.contentType || ctSoap12ComAction)
@@ -4551,6 +4558,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           return {
             label: label,
             execErr: execErr,
+            // 0.0.325 — mensagem da exceção do exec disponível ao DESFECHO
+            // (antes rr.execMsg nunca existia e a linha saía "exit ?").
+            execMsg: execErr ? String((execErr && (execErr.message || execErr)) || execErr) : '',
             httpCode: httpCode,
             body: body,
             out: out,
@@ -4815,12 +4825,15 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         console.log('[nfe-transmit] fallback curl — SUCESSO na variante ' + (r.label || variantes))
         return { statusCode: r.httpCode, body: r.body }
       } catch (errPipe) {
-        // 0.0.323 — se ALGO no pipeline lançar antes do desfecho planejado
-        // (exceção inesperada numa variante), garante a linha de DESFECHO
-        // mesmo assim e reenvia o erro original sem alterá-lo.
-        try {
-          logDesfechoCurlDe('exceção no pipeline')
-        } catch (errDesf2) {}
+        // FIX 0.0.325 — logDesfechoCurlDe é const do BLOCO TRY: o bloco catch
+        // NÃO o enxerga (a chamada antiga aqui era referência indefinida
+        // tragada em silêncio pelo try/catch local — a linha de DESFECHO se
+        // perdia exatamente quando mais importava). Loga o erro BRUTO direto,
+        // sem tocar em nada do escopo do try.
+        console.log(
+          '[nfe-transmit] DESFECHO fallback curl (exceção no pipeline): ' +
+            String((errPipe && (errPipe.message || errPipe)) || errPipe).slice(0, 300),
+        )
         throw errPipe
       } finally {
         // 0.0.322 — BLINDAGEM do finally: NADA aqui pode lançar (um throw no
