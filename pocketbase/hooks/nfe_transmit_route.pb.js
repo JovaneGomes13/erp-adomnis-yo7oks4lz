@@ -3795,8 +3795,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     // tlsClientCA é IGNORADO pelo $http.send desta build (a verificação do
     // SERVIDOR fica presa ao pacote de CAs do sistema, sem a cadeia SERPRO da
     // SVRS). Quando o $http.send falha com erro de TLS, o SOAP vai POR CURL
-    // ($os.cmd — mesmo mecanismo comprovado da NFS-e p/ openssl), que aceita
-    // --cacert (CA customizada) E --cert/--key (mTLS A1 completo).
+    // ($os.cmd — mesmo mecanismo comprovado da NFS-e p/ openssl), que leva o
+    // envelope INLINE (--data-raw) e SOMENTE --cert/--key (mTLS A1 completo;
+    // --cacert removido na 0.0.314 — inútil com o -k aprovado e candidato ao
+    // exit 26).
     function findBinLocal(candidates) {
       for (let i = 0; i < candidates.length; i++) {
         try {
@@ -3823,30 +3825,28 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       return s
     }
     function soapSendCurl(url, soapBody, certPath, keyPath) {
-      // FIX 0.0.313 — CAUSA RAIZ DO EXIT 26 provada nos logs 23:21:04.518Z: os
-      // arquivos EXISTEM (stat = tamanhos cheios, "27361 bytes") e os PEMs do
-      // mTLS são 100% legíveis pelo $os.readFile do processo, mas o curl
-      // recebeu CAMINHOS RELATIVOS ("pb_data/storage/...") e morreu com exit
-      // 26 (read error) — o subprocesso $os.cmd roda com cwd PRÓPRIO (não é o
-      // cwd do $os.writeFile do processo; memória da NFS-e: "curl subprocesso
-      // roda com cwd diferente — TODOS os paths devem ser absolutos").
+      // FIX 0.0.314 — EXIT 26 tratado pela RAIZ: o curl NÃO recebe mais
+      // --cacert (inútil com o -k já aprovado pelo usuário: o -k desliga a
+      // verificação do certificado do SERVIDOR; o --cacert era o candidato a
+      // arquivo ilegível — exit 26 = read error) e o envelope SOAP vai INLINE
+      // via --data-raw em vez de --data-binary @arquivo — o $os.cmd executa
+      // argv direto, sem shell, sem escaping/aspas. Sobram ao curl SOMENTE os
+      // arquivos do mTLS (--cert/--key).
       //
-      // Estratégia em DUAS VARIANTES, 1º exec total:
-      //   Variante A (padrão NFS-e): caminhos ABSOLUTOS derivados de
-      //   $os.getwd() (mesma API que o nfse_cert_test_route usa para testar o
-      //   cwd do processo, 0.0.186) + o caminho relativo existente.
-      //   Variante B (fallback, MESMO exec): caminhos RELATIVOS, para o caso
-      //   de o cwd do subprocesso coincidir com o cwd do processo.
-      // Se a A falhar com exit de leitura de arquivo, a B roda no MESMO exec
-      // (1 exec total). Decisão APROVADA pelo usuário: o curl leva -k
-      // (--insecure, skip da verificação do certificado do SERVIDOR, só para
-      // destravar a transmissão com a SEFAZ), mantendo o mTLS do cliente
-      // (--cert/--key) — elimina o x509 no fallback independentemente da
-      // cadeia. A exceção do exec é logada com a MENSAGEM COMPLETA. Reuso dos
-      // helpers da própria soapSendCurl (findBinLocal/cmdOutToString): sem
-      // duplicação.
-      // A linha de comando (mascarada), o exit code, o stdout e o stderr do
-      // curl vão ao log em TODOS os desfechos.
+      // Estratégia em TRÊS VARIANTES (o 1º HTTP define o resultado):
+      //   A (padrão): envelope inline + cert/key ABSOLUTOS ($os.getwd +
+      //   toAbsOf — mesmos caminhos provados da 0.0.313).
+      //   B (mesmo exec): envelope inline + cert/key RELATIVOS.
+      //   C (extra): cert/key/envelope copiados para /tmp e curl de lá.
+      // ANTES de qualquer exec do curl, a legibilidade de CADA arquivo é
+      // provada por PROCESSO SEPARADO (/bin/cat ou /usr/bin/cat via $os.cmd):
+      // exit code + nº de bytes lidos vão ao log — distingue "arquivo
+      // AUSENTE" de "ilegível para o subprocesso" (causa provável do exit 26:
+      // arquivos que o stat do processo vê mas o curl não abre).
+      // A exceção do exec é logada com a MENSAGEM COMPLETA. A linha de comando
+      // (mascarada), o exit code, o stdout e o stderr do curl vão ao log em
+      // TODOS os desfechos. Reuso dos helpers da própria soapSendCurl
+      // (findBinLocal/cmdOutToString): sem duplicação.
       const processCwd = (() => {
         try {
           return String($os.getwd() || '')
@@ -3874,110 +3874,133 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           'FALLBACK_CURL_INDISPONIVEL: nenhum binário curl na VM (curl, /usr/bin/curl, /bin/curl, /usr/local/bin/curl)',
         )
       }
-      // diretório de trabalho RELATIVO do curl = diretório do PEM do
-      // certificado (padrão NFS-e: dir do .pfx no storage, "pb_data/storage/
-      // ...", comprovadamente legível pelo subprocesso openssl). Sem caminho
-      // relativo derivável (pfx legado?), cai para "pb_data".
-      function relWorkDirOf(p) {
-        const s = String(p || '')
-        const slash = s.lastIndexOf('/')
-        if (slash <= 0) return 'pb_data'
-        const dir = s.slice(0, slash)
-        return dir.indexOf('/') === 0 ? 'pb_data' : dir
-      }
-      const workDir = relWorkDirOf(certPath)
-      const caPath = writeIcpCaBundle(workDir)
-      const soapPath = workDir + '/nfe_soap_' + $security.randomString(10) + '.xml'
       const relCert = String(certPath)
       const relKey = String(keyPath)
-      // CHECAGEM PRÉ-EXEC (fix 0.0.312): cada arquivo que o curl consome é
-      // STATADO ($os.stat, padrão NFS-e statLine) — AUSENTE ou vazio = ABORTA
-      // AQUI com o caminho exato do problema, ANTES de gastar o exec com exit
-      // 26 cego. SEM releitura $os.readFile: nesta VM ela falha com
-      // "permission denied" para arquivos gravados pelo próprio $os.writeFile
-      // (falso negativo que abortava TODA transmissão na 0.0.311 — o erro
-      // "sem diretório gravável mTLS" do usuário), enquanto o curl
-      // subprocesso lê esses mesmos arquivos normalmente (prova: o openssl da
-      // NFS-e lê o .p12 gravado pelo hook, em produção).
-      function fileDiagOf(label, p) {
-        return label + '=' + p + ' (' + statDiagOf(p) + ')'
+      // FIX 0.0.314 — ZERO arquivo de envelope e ZERO bundle CA para o curl:
+      // o envelope SOAP vai INLINE via --data-raw (argv direto do $os.cmd —
+      // sem shell, sem escaping) e o --cacert foi REMOVIDO (inútil com o -k
+      // já aprovado e era o candidato a causar o exit 26). Sobram ao curl só
+      // os arquivos do mTLS: --cert/--key.
+      const absCert = toAbsOf(relCert)
+      const absKey = toAbsOf(relKey)
+      // PROVA DE LEGIBILIDADE por PROCESSO SEPARADO (0.0.314): /bin/cat (ou
+      // /usr/bin/cat) em cada arquivo, com exit code + nº de bytes lidos no
+      // log ANTES do exec do curl — distingue "arquivo AUSENTE" de "ilegível
+      // para o subprocesso" (o stat pelo processo pode passar onde o cat
+      // falha e vice-versa; nesta VM ambas as provas já mentiram).
+      const catBin = findBinLocal(['/bin/cat', '/usr/bin/cat', 'cat'])
+      const catProveOf = (label, p) => {
+        const nada = { ok: false, bytes: 0, content: '' }
+        if (!catBin) {
+          console.log(
+            '[nfe-transmit] fallback curl — legibilidade (cat): INDISPONÍVEL (nenhum /bin/cat ou /usr/bin/cat na VM) — ' +
+              label +
+              '=' +
+              p +
+              ' (' +
+              statDiagOf(p) +
+              ')',
+          )
+          return nada
+        }
+        let raw = null
+        let execErr = null
+        try {
+          raw = $os.cmd.apply(null, [catBin, p]).combinedOutput()
+        } catch (errCat) {
+          execErr = errCat
+        }
+        if (execErr) {
+          const msgCat = String((execErr && (execErr.message || execErr)) || execErr)
+          const mExit = msgCat.match(/exit status (\d+)/)
+          console.log(
+            '[nfe-transmit] fallback curl — legibilidade (cat, processo separado): ' +
+              label +
+              '=' +
+              p +
+              ' → cat FALHOU exit=' +
+              (mExit ? mExit[1] : '?') +
+              ' (' +
+              statDiagOf(p) +
+              ') || ' +
+              msgCat.slice(0, 200),
+          )
+          return nada
+        }
+        const content = cmdOutToString(raw)
+        console.log(
+          '[nfe-transmit] fallback curl — legibilidade (cat, processo separado): ' +
+            label +
+            '=' +
+            p +
+            ' → cat OK exit=0, ' +
+            content.length +
+            ' bytes lidos',
+        )
+        return { ok: true, bytes: content.length, content: content }
       }
-      // aborta na 1ª checagem que falhar — o caminho exato do problema
-      // vai no erro e no log (nada de exit 26 cego)
-      function assertReadableOf(label, p) {
-        const diag = fileDiagOf(label, p)
-        if (diag.indexOf('AUSENTE') >= 0 || diag.indexOf('(0 bytes)') >= 0) {
-          throw new Error(
-            'FALLBACK_CURL_ARQUIVO_ILEGIVEL: ' + diag + ' — curl abortado antes do exec.',
+      const catCertAbs = catProveOf('cert(abs)', absCert)
+      const catKeyAbs = catProveOf('key(abs)', absKey)
+      catProveOf('cert(rel)', relCert)
+      catProveOf('key(rel)', relKey)
+      // VARIANTE C — prepara /tmp (o curl só roda de lá se A e B falharem): os
+      // PEMs são copiados da SAÍDA DO CAT (leitura por processo separado — o
+      // $os.readFile do processo dá "permission denied" falso nesta VM).
+      const tmpBase = '/tmp/nfe_curl_' + $security.randomString(10)
+      let tmpCert = ''
+      let tmpKey = ''
+      if (catCertAbs.ok && catKeyAbs.ok) {
+        try {
+          $os.writeFile(tmpBase + '.crt', catCertAbs.content)
+          $os.writeFile(tmpBase + '.key', catKeyAbs.content)
+          const cs = statDiagOf(tmpBase + '.crt')
+          const ks = statDiagOf(tmpBase + '.key')
+          if (
+            cs.indexOf('AUSENTE') >= 0 ||
+            cs === '0 bytes' ||
+            ks.indexOf('AUSENTE') >= 0 ||
+            ks === '0 bytes'
+          ) {
+            console.log(
+              '[nfe-transmit] fallback curl — variante C: /tmp REPROVADO (stat: cert ' +
+                cs +
+                ', key ' +
+                ks +
+                ')',
+            )
+            try {
+              $os.remove(tmpBase + '.crt')
+            } catch (errTc) {}
+            try {
+              $os.remove(tmpBase + '.key')
+            } catch (errTk) {}
+          } else {
+            tmpCert = tmpBase + '.crt'
+            tmpKey = tmpBase + '.key'
+            catProveOf('cert(/tmp)', tmpCert)
+            catProveOf('key(/tmp)', tmpKey)
+          }
+        } catch (errTmp) {
+          console.log(
+            '[nfe-transmit] fallback curl — variante C: falha ao gravar PEMs em /tmp: ' +
+              String((errTmp && (errTmp.message || errTmp)) || errTmp).slice(0, 200),
           )
         }
-        return diag
-      }
-      try {
-        $os.writeFile(soapPath, soapBody)
-        const diagCa = assertReadableOf('ca', caPath)
-        const diagCert = assertReadableOf('cert', relCert)
-        const diagKey = assertReadableOf('key', relKey)
-        const diagSoap = assertReadableOf('soap(envelope --data-binary)', soapPath)
-        // FIX 0.0.313 (requisito 1): caminhos ABSOLUTOS para o curl — derivados
-        // do $os.getwd() do processo + o caminho relativo existente. Tudo que o
-        // curl consome vai absoluto: ca, cert, key e o @envelope.
-        const absCa = toAbsOf(caPath)
-        const absCert = toAbsOf(relCert)
-        const absKey = toAbsOf(relKey)
-        const absSoap = toAbsOf(soapPath)
+      } else {
         console.log(
-          '[nfe-transmit] fallback curl — arquivos antes do exec (0.0.313) || cwd do exec=' +
-            (processCwd || '(indisponível)') +
-            ' || RELATIVOS: ' +
-            diagCa +
-            ' | ' +
-            diagCert +
-            ' | ' +
-            diagKey +
-            ' | ' +
-            diagSoap +
-            ' || ABSOLUTOS (variante A): ca=' +
-            absCa +
-            ' | cert=' +
-            absCert +
-            ' | key=' +
-            absKey +
-            ' | soap=' +
-            absSoap,
+          '[nfe-transmit] fallback curl — variante C PULADA: o cat não conseguiu ler os PEMs para copiá-los a /tmp',
         )
-        // Diagnóstico NÃO FATAL dos ABSOLUTOS: nesta VM o $os.readFile de
-        // caminho absoluto dá permission denied FALSO (prova 0.0.309) — o stat
-        // pelo processo também pode falhar SEM o arquivo estar ilegível para o
-        // SUBPROCESSO (o curl lê via OS, como o openssl da NFS-e lê o .p12
-        // gravado pelo hook). Reprovou? só registra e segue: a prova real é o
-        // exit/stderr do próprio curl.
-        const diagAbsOf = (label, p) => {
-          const d = statDiagOf(p)
-          if (d.indexOf('AUSENTE') >= 0 || d === '0 bytes') {
-            console.log(
-              '[nfe-transmit] fallback curl — AVISO (não fatal): ' +
-                label +
-                ' (absoluto) stat pelo processo = ' +
-                d +
-                ' (' +
-                p +
-                ') — segue na variante A (o subprocesso pode ler o que o processo não vê).',
-            )
-          }
-          return d
-        }
-        diagAbsOf('ca', absCa)
-        diagAbsOf('cert', absCert)
-        diagAbsOf('key', absKey)
-        diagAbsOf('soap', absSoap)
-
+      }
+      let tmpSoap = ''
+      try {
         const cmdLineOf = (args) =>
           args
-            .map((a) => (/^--(cert|key)$/.test(String(a)) ? String(a) : a + ''))
+            .map((a) => (/^--(cert|key|data-raw)$/.test(String(a)) ? String(a) : a + ''))
             .map((a, i, arr) => {
               const prev = arr[i - 1]
               if (prev === '--cert' || prev === '--key') return '<PEM-mascarado>'
+              if (prev === '--data-raw')
+                return '<envelope-SOAP-inline:' + String(a).length + ' chars>'
               if (a === url) return '<url-sefaz>'
               return a
             })
@@ -3986,34 +4009,30 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         // (mascarado, SEM truncar) + exit code + stdout e stderr de até 4000
         // chars. O log antigo truncava e escondia o @envelope e o erro real.
         const EXIT_26_HINT =
-          ' || exit_26=read error: o curl não abriu/leu um dos arquivos da linha acima (ver qual veio AUSENTE ou com lido de volta: 0)'
-        // Uma execução = no MÁXIMO 2 chamadas do curl (variante A com caminhos
-        // absolutos e, SE ela falhar no transporte, a B com relativos — MESMO
-        // exec lógico). Quem define o resultado é a PRIMEIRA variante com HTTP.
-        const runCurlOnce = (label, ca, cert, key, soap) => {
+          ' || exit_26=read error: o curl não abriu/leu um dos arquivos da linha acima (hoje só --cert/--key — ver as provas de legibilidade por cat no log)'
+        // Uma execução = no MÁXIMO 3 chamadas do curl: A (envelope inline +
+        // cert/key absolutos), B (inline + relativos — MESMO exec lógico, se a
+        // A falhar no transporte) e C (/tmp — tentativa extra). Quem define o
+        // resultado é a PRIMEIRA variante com HTTP.
+        const runCurlOnce = (label, cert, key, dataArgs) => {
           const cmdArgs = [
             curlBin,
             '-sS',
             // DECISÃO APROVADA PELO USUÁRIO (0.0.313): -k/--insecure só para a
             // verificação do certificado do SERVIDOR (x509/SEFAZ-SERPRO) — o
             // mTLS do cliente (--cert/--key) continua enviado no handshake.
+            // 0.0.314: SEM --cacert (inútil com -k — e candidato ao exit 26) e
+            // envelope INLINE (--data-raw), sem @arquivo.
             '-k',
-            '--cacert',
-            ca,
             '--cert',
             cert,
             '--key',
             key,
             '-H',
             'Content-Type: application/soap+xml; charset=utf-8',
-            '--data-binary',
-            '@' + soap,
-            '--max-time',
-            '60',
-            '-w',
-            '\n__CURL_HTTP__%{http_code}',
-            url,
           ]
+          cmdArgs.push.apply(cmdArgs, dataArgs)
+          cmdArgs.push('--max-time', '60', '-w', '\n__CURL_HTTP__%{http_code}', url)
           const cmdLine = cmdLineOf(cmdArgs)
           let raw = null
           let execErr = null
@@ -4081,25 +4100,62 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
                 (stderrOf(out) || '(vazio)'),
             )
           }
-          return { execErr: execErr, httpCode: httpCode, body: body, out: out }
+          return {
+            label: label,
+            execErr: execErr,
+            httpCode: httpCode,
+            body: body,
+            out: out,
+          }
         }
 
-        // VARIANTE A — TODOS os caminhos ABSOLUTOS (padrão NFS-e p/ subprocesso)
-        let r = runCurlOnce('A:absolutos', absCa, absCert, absKey, absSoap)
-        // VARIANTE B — caminhos RELATIVOS (MESMO exec), só quando a A falha no
-        // transporte (exceção do exec OU linha "curl: (n)" com HTTP 0). Se a A
-        // falhou por caminho ilegível, a B com caminhos relativos ainda pode
-        // passar (cwd do subprocesso = cwd do processo).
-        const falhouTransporte = r.execErr || (r.httpCode === 0 && /curl: \(\d+\)/.test(r.out))
-        if (falhouTransporte) {
-          r = runCurlOnce('B:relativos', caPath, relCert, relKey, soapPath)
+        // VARIANTE A — envelope SOAP INLINE (--data-raw) + cert/key ABSOLUTOS
+        let r = runCurlOnce('A:inline+absolutos', absCert, absKey, ['--data-raw', soapBody])
+        let variantes = 'A'
+        const falhouTransporte = () =>
+          r.execErr || (r.httpCode === 0 && /curl: \(\d+\)/.test(r.out))
+        // VARIANTE B — envelope INLINE + cert/key RELATIVOS (MESMO exec), só
+        // quando a A falha no transporte (exceção do exec OU linha "curl: (n)"
+        // com HTTP 0). Se a A falhou por caminho ilegível, a B com caminhos
+        // relativos ainda pode passar (cwd do subprocesso = cwd do processo).
+        if (falhouTransporte()) {
+          r = runCurlOnce('B:inline+relativos', relCert, relKey, ['--data-raw', soapBody])
+          variantes = 'A+B'
+        }
+        // VARIANTE C — cert/key/envelope em /tmp (tentativa EXTRA, só depois
+        // de A e B falharem no transporte): os PEMs já estão em /tmp (copiados
+        // na preparação, a partir da leitura por cat); aqui grava o envelope.
+        if (falhouTransporte()) {
+          if (tmpCert && tmpKey) {
+            try {
+              tmpSoap = tmpBase + '.xml'
+              $os.writeFile(tmpSoap, soapBody)
+              catProveOf('soap(/tmp)', tmpSoap)
+              r = runCurlOnce('C:tmp', tmpCert, tmpKey, ['--data-binary', '@' + tmpSoap])
+              variantes = variantes + '+C'
+            } catch (errTmpSoap) {
+              console.log(
+                '[nfe-transmit] fallback curl — variante C ABORTADA (envelope em /tmp): ' +
+                  String((errTmpSoap && (errTmpSoap.message || errTmpSoap)) || errTmpSoap).slice(
+                    0,
+                    200,
+                  ),
+              )
+            }
+          } else {
+            console.log(
+              '[nfe-transmit] fallback curl — variante C PULADA (PEMs indisponíveis em /tmp — ver log de preparo)',
+            )
+          }
         }
         if (r.execErr) {
           // devolve o erro original (exit != 0 do subprocesso) COM A MENSAGEM
           // COMPLETA da exceção (requisito 3) — nunca mais "exceção do exec" seca.
           const mErr = r.out.match(/curl: \(\d+\)[^\n]*/)
           throw new Error(
-            'FALLBACK_CURL_FALHOU: ' +
+            'FALLBACK_CURL_FALHOU (variantes ' +
+              variantes +
+              '): ' +
               (mErr
                 ? mErr[0]
                 : 'exceção do exec: ' +
@@ -4112,20 +4168,24 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         if (/curl: \(\d+\)/.test(r.out) && r.httpCode === 0) {
           const mErr = r.out.match(/curl: \(\d+\)[^\n]*/)
           throw new Error(
-            'FALLBACK_CURL_FALHOU (variante ' +
-              (falhouTransporte ? 'A+B' : 'A') +
+            'FALLBACK_CURL_FALHOU (variantes ' +
+              variantes +
               '): ' +
               (mErr ? mErr[0] : r.out.slice(0, 300)),
           )
         }
+        console.log('[nfe-transmit] fallback curl — SUCESSO na variante ' + (r.label || variantes))
         return { statusCode: r.httpCode, body: r.body }
       } finally {
         try {
-          $os.remove(caPath)
-        } catch (errCaRm) {}
-        try {
-          $os.remove(soapPath)
+          if (tmpSoap) $os.remove(tmpSoap)
         } catch (errSoapRm) {}
+        try {
+          if (tmpCert) $os.remove(tmpCert)
+        } catch (errC1) {}
+        try {
+          if (tmpKey) $os.remove(tmpKey)
+        } catch (errC2) {}
       }
     }
 
@@ -4187,7 +4247,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       console.log(
         '[nfe-transmit] $http.send falhou (' +
           msg.slice(0, 200) +
-          ') — tentando transporte alternativo (curl --cacert + mTLS)',
+          ') — tentando transporte alternativo (curl inline -k + mTLS --cert/--key)',
       )
       let curlResp = null
       let curlErr = null

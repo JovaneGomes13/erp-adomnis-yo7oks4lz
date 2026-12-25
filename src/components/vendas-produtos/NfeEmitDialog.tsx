@@ -98,6 +98,10 @@ export default function NfeEmitDialog({
 
   const autorizada = !!result && (result.status === 'autorizada' || !!result.already)
   const motivo = nfeTransmitErrorMessage(result, 'Rejeição retornada pelo WebService da SEFAZ.')
+  // Erro de TRANSPORTE (sem cStat da SEFAZ): o backend prefixa com
+  // "Erro de comunicação com a SEFAZ: ..." — título próprio, estilo de erro de
+  // rede; o título de REJEIÇÃO fica só para motivo real da SEFAZ (cStat/xMotivo).
+  const isErroComunicacao = /^Erro de comunicação com a SEFAZ/i.test(motivo)
 
   return (
     <Dialog
@@ -198,6 +202,16 @@ export default function NfeEmitDialog({
                       <strong>Chave:</strong> {result.chave}
                     </div>
                   )}
+                </div>
+              </div>
+            ) : isErroComunicacao ? (
+              <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-4 space-y-2">
+                <div className="flex items-center gap-2 font-semibold text-amber-800">
+                  <XCircle className="h-5 w-5 text-amber-600" /> Erro de comunicação com a SEFAZ
+                </div>
+                <div className="text-xs text-amber-900">
+                  <strong>Detalhe:</strong>
+                  <p className="mt-1 break-words rounded bg-amber-100/60 p-2 font-mono">{motivo}</p>
                 </div>
               </div>
             ) : (
