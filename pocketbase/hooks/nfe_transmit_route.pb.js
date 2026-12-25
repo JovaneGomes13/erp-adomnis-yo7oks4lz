@@ -4010,6 +4010,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // (a mesma que decifra o cofre). folhaPem = PEM da FOLHA (pem.cert).
       const relPfx = String(pfxPath || '')
       const pfxPassStr = String(pfxPass || '')
+      // 0.0.326 — probe de isolamento NfeStatusServico4 (passado pelo
+      // chamador via curlExtras): só dispara quando o 400 seco do IIS
+      // persistir em todas as variantes de autorização.
+      const statusProbe = (curlExtras && curlExtras.statusProbe) || null
       // 0.0.320 — o --cacert segue REMOVIDO (inútil com o -k já aprovado).
       // Sobram ao curl só os arquivos do mTLS (--cert/--key) + o envelope
       // SOAP inline (--data-raw, UTF-8 sem BOM — strip em soapSend).
@@ -4132,6 +4136,312 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // do try), onde o finally também enxerga.
       let traceSeq = 1
       const tracePaths = []
+      // ================================================================
+      // DIAGNÓSTICO 0.0.326 — EXTRAÇÃO DO PEDIDO HTTP DO TRACE-ASCII
+      // O trace escrito pelo curl já é relido via readBackStringOf.
+      // Aqui a REQUEST LINE, TODOS os headers e os primeiros ~400 bytes
+      // do corpo são EXTRAÍDOS do trace e logados em pedaços numerados
+      // (logChunked, ≤240 chars por linha), com diff contra o conjunto
+      // canônico de um POST .asmx na SVRS. Sem adivinhação: só o que o
+      // curl realmente enviou. Senha do .pfx mascarada antes de logar.
+      // ================================================================
+      let diagLogged = false
+      const pathOfUrl = (u) => {
+        const s = String(u || '')
+        const m = s.match(/^https?:\/\/[^/]+(\/.*)$/)
+        return m ? m[1] : s
+      }
+      const hexOfBytesStr = (s) => {
+        let h = ''
+        for (let i = 0; i < s.length; i++) h += ('0' + s.charCodeAt(i).toString(16)).slice(-2)
+        return h
+      }
+      // Formato do --trace-ascii: "== Info", marcadores "=> Send header, N
+      // bytes (0x..)" seguidos de linhas de offset "00XX: <texto>" (16 bytes
+      // por linha) e "=> Send data, N bytes" para o corpo. CR/LF não aparecem
+      // no texto (consumidos entre as linhas de offset).
+      const extractRequestFromTraceAscii = (dump) => {
+        const lines = String(dump || '').split('\n')
+        const req = {
+          requestLine: '',
+          headerBlocks: [],
+          bodyFirstChars: '',
+          bodyBytes: 0,
+          hdrBytes: 0,
+          rawHeaderLines: [],
+        }
+        let mode = ''
+        let cur = ''
+        const flush = () => {
+          if (cur) {
+            req.headerBlocks.push(cur.replace(/\r/g, ''))
+            cur = ''
+          }
+        }
+        for (let i = 0; i < lines.length; i++) {
+          const t = lines[i].replace(/\r$/, '').trim()
+          if (!t) continue
+          if (/^=> Send header/.test(t)) {
+            flush()
+            mode = 'hdr'
+            const mB = t.match(/, (\d+) bytes/)
+            req.hdrBytes += mB ? Number(mB[1]) : 0
+            continue
+          }
+          if (/^=> Send SSL data/.test(t)) {
+            flush()
+            mode = 'ssl'
+            continue
+          }
+          if (/^=> Send data/.test(t)) {
+            flush()
+            mode = 'body'
+            const mB = t.match(/, (\d+) bytes/)
+            req.bodyBytes += mB ? Number(mB[1]) : 0
+            continue
+          }
+          if (/^<= Recv (header|SSL data|data)/.test(t)) {
+            flush()
+            mode = 'recv'
+            continue
+          }
+          if (!/^[0-9A-Fa-f]{4}: /.test(t)) continue
+          const text = t.replace(/^[0-9A-Fa-f]{4}: /, '')
+          if (mode === 'hdr') {
+            req.rawHeaderLines.push(text)
+            cur += text
+            if (!req.requestLine && /^POST /.test(cur)) req.requestLine = cur
+          } else if (mode === 'body') {
+            if (req.bodyFirstChars.length < 400) {
+              req.bodyFirstChars = (req.bodyFirstChars + text).slice(0, 400)
+            }
+          }
+        }
+        flush()
+        return req
+      }
+      // Builds antigas do curl juntam TODOS os headers num único marcador
+      // "Send header": a junção vira "POST /... HTTP/1.1Host: ...". Corte
+      // cada header novo em "Nome: " precedido de caractere não-espaço
+      // (continuação de valor sempre começa com espaço). Heurística — as
+      // HDR-LINHA CRUAS vão ao log como fonte da verdade.
+      const splitMergedHeaders = (s) => {
+        const out = []
+        let start = 0
+        for (let i = 1; i < s.length; i++) {
+          if (s.charAt(i - 1) === ' ') continue
+          const m = s.slice(i).match(/^[A-Za-z][A-Za-z0-9-]{0,30}: /)
+          if (m) {
+            out.push(s.slice(start, i))
+            start = i
+          }
+        }
+        if (start < s.length) out.push(s.slice(start))
+        return out
+      }
+      const headerListOf = (req) => {
+        let blocks = req.headerBlocks
+        if (blocks.length === 1 && blocks[0].indexOf('POST ') === 0) {
+          const one = blocks[0]
+          const rlEnd = one.indexOf('HTTP/1.')
+          const rlLine = rlEnd >= 0 ? one.slice(0, rlEnd + 8) : ''
+          const rest = rlEnd >= 0 ? one.slice(rlEnd + 8) : one
+          blocks = (rlLine ? [rlLine] : []).concat(splitMergedHeaders(rest))
+        }
+        return blocks
+      }
+      // CANÔNICO (0.0.326) — diff textual entre o pedido extraído e o
+      // conjunto esperado por um webservice .asmx da SVRS: POST <path>
+      // HTTP/1.1; Host; Content-Type SOAP 1.2 com action=; Content-Length
+      // igual ao corpo. Aponta EXPLICITAMENTE Expect, Transfer-Encoding,
+      // duplicados, User-Agent ausente e Content-Length divergente.
+      const canonicalRequestCheckOf = (req, urlStr, actionSemAspas) => {
+        const out = []
+        const wantRl = 'POST ' + pathOfUrl(urlStr) + ' HTTP/1.1'
+        const rlNorm = String(req.requestLine || '').replace(/\.+$/, '')
+        if (rlNorm === wantRl) out.push('REQUEST LINE: OK (' + wantRl + ')')
+        else
+          out.push(
+            'REQUEST LINE DIVERGE — extraída: "' +
+              req.requestLine +
+              '" vs esperada: "' +
+              wantRl +
+              '"',
+          )
+        const nameCount = {}
+        let hasExpect = ''
+        let hasTE = ''
+        let hasUA = ''
+        let hasCL = ''
+        let hasHost = ''
+        let hasCT = ''
+        const raws = req.rawHeaderLines
+        for (let i = 0; i < raws.length; i++) {
+          const nm = raws[i].match(/^([A-Za-z0-9-]+):\s*(.*)$/)
+          if (!nm) continue
+          const name = nm[1].toLowerCase()
+          nameCount[name] = (nameCount[name] || 0) + 1
+          if (name === 'expect') hasExpect = nm[2]
+          else if (name === 'transfer-encoding') hasTE = nm[2]
+          else if (name === 'user-agent') hasUA = nm[2]
+          else if (name === 'content-length') hasCL = nm[2]
+          else if (name === 'host') hasHost = nm[2]
+          else if (name === 'content-type') hasCT = raws[i]
+        }
+        const wantCT =
+          'Content-Type: application/soap+xml; charset=utf-8; action="' + actionSemAspas + '"'
+        if (hasCT === wantCT) out.push('Content-Type: OK (SOAP 1.2 com action=)')
+        else if (hasCT)
+          out.push('Content-Type: DIVERGE — "' + hasCT + '" (esperado "' + wantCT + '")')
+        else out.push('Content-Type: AUSENTE')
+        out.push('Host: ' + (hasHost || 'AUSENTE'))
+        out.push(
+          'Content-Length: ' +
+            (hasCL || 'AUSENTE') +
+            ' (corpo real no trace: ' +
+            req.bodyBytes +
+            ' bytes)',
+        )
+        out.push('User-Agent: ' + (hasUA || 'AUSENTE'))
+        out.push(
+          'Total de headers enviados: ' +
+            raws.length +
+            ' ("Send header" soma ' +
+            req.hdrBytes +
+            ' bytes)',
+        )
+        const estranhos = []
+        if (hasExpect)
+          estranhos.push(
+            'header "Expect" presente ("' + hasExpect + '") — causa clássica de 400 em IIS',
+          )
+        if (hasTE)
+          estranhos.push(
+            'header "Transfer-Encoding" presente ("' + hasTE + '") — .asmx espera Content-Length',
+          )
+        if (!hasUA)
+          estranhos.push(
+            'User-Agent AUSENTE (IIS aceita, mas anotar — quase todo cliente SOAP envia)',
+          )
+        if (!hasHost) estranhos.push('Host AUSENTE — HTTP/1.1 sem Host é 400 na certa')
+        if (!hasCL)
+          estranhos.push('Content-Length AUSENTE — POST sem length em .asmx é 400 na certa')
+        if (hasCL && req.bodyBytes > 0 && Number(hasCL) !== req.bodyBytes)
+          estranhos.push(
+            'Content-Length (' +
+              hasCL +
+              ') DIVERGE do corpo real do trace (' +
+              req.bodyBytes +
+              ' bytes) — IIS responde 400 seco exatamente por isso',
+          )
+        const names = Object.keys(nameCount)
+        for (let i = 0; i < names.length; i++) {
+          if (nameCount[names[i]] > 1)
+            estranhos.push(
+              'header "' + names[i] + '" enviado ' + nameCount[names[i]] + 'x (DUPLICADO)',
+            )
+        }
+        if (estranhos.length === 0) out.push('Nenhum header estranho ao canônico na extração')
+        for (let i = 0; i < estranhos.length; i++) out.push('ESTRANHO: ' + estranhos[i])
+        return out.join('\n')
+      }
+      const logDiagRequest = (label, maskedDump) => {
+        try {
+          const req = extractRequestFromTraceAscii(maskedDump)
+          if (!req.requestLine && req.headerBlocks.length === 0 && !req.bodyFirstChars) {
+            console.log(
+              '[nfe-transmit] DIAG pedido (' +
+                label +
+                '): extração não achou seções "=> Send header/data" no trace (formato inesperado)',
+            )
+            return
+          }
+          logChunked(
+            'DIAG pedido ' + label + ' — REQUEST LINE',
+            req.requestLine || '(não encontrada)',
+            0,
+            240,
+          )
+          const blocks = headerListOf(req)
+          for (let bi = 0; bi < blocks.length; bi++) {
+            logChunked('DIAG pedido ' + label + ' — HEADER ' + (bi + 1), blocks[bi], 0, 240)
+          }
+          const rawCap = Math.min(req.rawHeaderLines.length, 24)
+          for (let li = 0; li < rawCap; li++) {
+            logChunked(
+              'DIAG pedido ' + label + ' — HDR-LINHA CRUA ' + (li + 1),
+              req.rawHeaderLines[li],
+              0,
+              240,
+            )
+          }
+          logChunked(
+            'DIAG pedido ' + label + ' — CORPO TEXTO (primeiros ~400 chars)',
+            req.bodyFirstChars || '(corpo não capturado no trace)',
+            0,
+            240,
+          )
+          logChunked(
+            'DIAG pedido ' + label + ' — CORPO HEX (primeiros ~200 bytes)',
+            hexOfBytesStr(req.bodyFirstChars.slice(0, 200)),
+            0,
+            240,
+          )
+          logChunked(
+            'DIAG pedido ' + label + ' — COMPARAÇÃO CANÔNICA',
+            canonicalRequestCheckOf(req, url, soapActionSemAspas),
+            0,
+            240,
+          )
+        } catch (errDiag) {
+          console.log(
+            '[nfe-transmit] DIAG pedido (' +
+              label +
+              '): falhou — ' +
+              String((errDiag && (errDiag.message || errDiag)) || errDiag).slice(0, 200),
+          )
+        }
+      }
+      // Relê os tracePaths das ÚLTIMAS variantes (inclui as micro-variantes da
+      // base SOAP 1.2, configuração atual) e extrai/loga o pedido HTTP de cada
+      // uma, com diff canônico. Roda ANTES da limpeza dos traces no finally.
+      const logDiagForVariants = () => {
+        const paths = Array.isArray(tracePaths) ? tracePaths : []
+        if (paths.length === 0) return
+        const from = Math.max(0, paths.length - 3)
+        console.log(
+          '[nfe-transmit] DIAG pedido HTTP (0.0.326) — extraindo request line + headers + corpo do trace-ascii de ' +
+            (paths.length - from) +
+            ' variante(s)',
+        )
+        for (let di = from; di < paths.length; di++) {
+          try {
+            const dump = String(readBackStringOf(paths[di]) || '')
+            const masked = pfxPassStr ? dump.split(pfxPassStr).join('****') : dump
+            const labelOf = (variantRuns[di] && variantRuns[di].label) || 'variante ' + (di + 1)
+            if (!masked) {
+              console.log(
+                '[nfe-transmit] DIAG pedido (' +
+                  labelOf +
+                  '): trace vazio/ilegível em ' +
+                  paths[di] +
+                  ' (' +
+                  statDiagOf(paths[di]) +
+                  ')',
+              )
+              continue
+            }
+            logDiagRequest(labelOf, masked)
+          } catch (errDiagRd) {
+            console.log(
+              '[nfe-transmit] DIAG pedido: falha ao reler ' +
+                paths[di] +
+                ' — ' +
+                String((errDiagRd && (errDiagRd.message || errDiagRd)) || errDiagRd).slice(0, 160),
+            )
+          }
+        }
+      }
       try {
         console.log(
           '[nfe-transmit] fallback curl — envelope SOAP INLINE (--data-raw, 0.0.320): ' +
@@ -4567,6 +4877,13 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             traceDump: traceDump,
           }
         }
+        // 0.0.326 — DIAG deste exec: extração do pedido HTTP (request line +
+        // headers + primeiros 400 bytes do corpo + diff canônico) do trace
+        // RELIDO acima, ainda mascarado (senha do .pfx por ****).
+        if (traceDump) {
+          const diagMasked = pfxPassStr ? traceDump.split(pfxPassStr).join('****') : traceDump
+          logDiagRequest(label, diagMasked)
+        }
 
         const falhouTransporteDe = (rr) =>
           !!rr && (rr.execErr || (rr.httpCode === 0 && /curl: \(\d+\)/.test(rr.out)))
@@ -4709,6 +5026,123 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             )
           }
         }
+        // 0.0.326 — ISOLAMENTO POR SERVIÇO: o 400 seco do IIS persistiu em
+        // TODAS as variantes de autorização ⇒ MESMA variante de transporte
+        // vencedora (P12, .pfx original) contra NfeStatusServico4
+        // (consStatServ, SOAP 1.2). HTTP 200/cStat ⇒ transporte+HTTP OK e o
+        // problema é ESPECÍFICO do pedido de autorização; 400 também ⇒ o
+        // problema é ESTRUTURAL do pedido HTTP (request line/headers/corpo).
+        // NÃO muda o desfecho do fluxo: o resultado da AUTORIZAÇÃO continua
+        // subindo como estava (parse, retorno e variantes intactos).
+        if (
+          statusProbe &&
+          statusProbe.url &&
+          p12CertArg &&
+          r &&
+          !r.execErr &&
+          r.httpCode === 400 &&
+          !microVenceuDe(r)
+        ) {
+          try {
+            const statusActionSemAspas = String(statusProbe.action || '').replace(/^"+|"+$/g, '')
+            const stEnvelope = [
+              '<?xml version="1.0" encoding="UTF-8"?>',
+              '<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ',
+              'xmlns:xsd="http://www.w3.org/2001/XMLSchema" ',
+              'xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">',
+              '<soap12:Header/>',
+              '<soap12:Body><nfeDadosMsg><consStatServ xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">' +
+                '<tpAmb>' +
+                String(statusProbe.tpAmb || '2') +
+                '</tpAmb>' +
+                '<cUF>' +
+                String(statusProbe.cuf || '') +
+                '</cUF>' +
+                '<xServ>STATUS</xServ>' +
+                '</consStatServ></nfeDadosMsg></soap12:Body>',
+              '</soap12:Envelope>',
+            ].join('')
+            console.log(
+              '[nfe-transmit] DIAG status (0.0.326): 400 seco do IIS persistiu na autorização — probe NfeStatusServico4 (consStatServ tpAmb=' +
+                String(statusProbe.tpAmb || '2') +
+                ' cUF=' +
+                String(statusProbe.cuf || '') +
+                ' xServ=STATUS, envelope=' +
+                stEnvelope.length +
+                ' chars) com a MESMA variante P12',
+            )
+            // STATUS-1: Content-Type SOAP 1.2 com action= embutido (canônico).
+            const rrSt1 = runCurlOnce(
+              'STATUS-1:P12-consStatServ',
+              p12CertArg,
+              null,
+              p12DataArgs.concat(['--data-raw', stEnvelope]),
+              {
+                contentType:
+                  'application/soap+xml; charset=utf-8; action="' + statusActionSemAspas + '"',
+              },
+            )
+            // STATUS-2 (só se a 1 também deu 400): ct sem action= + header
+            // SOAPAction cru — cobre a outra forma de roteamento do ASP.NET.
+            let rrSt2 = null
+            if (!rrSt1.execErr && rrSt1.httpCode === 400) {
+              rrSt2 = runCurlOnce(
+                'STATUS-2:P12-soapaction-header',
+                p12CertArg,
+                null,
+                p12DataArgs.concat(['--data-raw', stEnvelope]),
+                {
+                  contentType: 'application/soap+xml; charset=utf-8',
+                  soapAction: statusActionSemAspas,
+                },
+              )
+            }
+            const rrSt = rrSt2 && !rrSt2.execErr && rrSt2.httpCode !== 400 ? rrSt2 : rrSt1
+            const stBody = String(rrSt.body || '')
+            const stCStat = (stBody.match(/<cStat>\s*(\d{3})\s*<\/cStat>/) || [])[1] || ''
+            const stMotivo = (stBody.match(/<xMotivo>([\s\S]*?)<\/xMotivo>/) || [])[1] || ''
+            let veredito
+            if (rrSt.execErr) {
+              veredito = 'probe falhou no transporte (exceção do exec) — sem veredito'
+            } else if (rrSt.httpCode === 200) {
+              veredito =
+                'TRANSPORTE OK (status HTTP 200' +
+                (stCStat ? ', cStat=' + stCStat : '') +
+                ') ⇒ mTLS/HTTP/transporte estão CORRETOS — o problema é ESPECÍFICO do pedido de AUTORIZAÇÃO (corpo/headers do NfeAutorizacao)'
+            } else if (rrSt.httpCode !== 400) {
+              veredito =
+                'status HTTP ' +
+                rrSt.httpCode +
+                ' (≠400) ⇒ transporte NÃO é o problema — investigar o pedido de autorização'
+            } else {
+              veredito =
+                'status TAMBÉM deu HTTP 400 seco ⇒ problema ESTRUTURAL do pedido HTTP (request line/headers/corpo) — NÃO é específico da autorização'
+            }
+            console.log(
+              '[nfe-transmit] DIAG status — RESULTADO: ' +
+                rrSt1.label +
+                ' → ' +
+                (rrSt1.execErr ? 'exceção do exec' : 'HTTP ' + rrSt1.httpCode) +
+                (rrSt2
+                  ? ' || ' +
+                    rrSt2.label +
+                    ' → ' +
+                    (rrSt2.execErr ? 'exceção do exec' : 'HTTP ' + rrSt2.httpCode)
+                  : '') +
+                (stCStat ? ' || cStat=' + stCStat : '') +
+                (stMotivo ? ' || xMotivo=' + String(stMotivo).slice(0, 80) : '') +
+                ' || VEREDITO: ' +
+                veredito,
+            )
+          } catch (errStatusProbe) {
+            console.log(
+              '[nfe-transmit] DIAG status: falhou sem afetar o fluxo — ' +
+                String(
+                  (errStatusProbe && (errStatusProbe.message || errStatusProbe)) || errStatusProbe,
+                ).slice(0, 200),
+            )
+          }
+        }
         // VARIANTE FOLHA — 0.0.316: a MESMA configuração mTLS da NFS-e (--cert
         // só a folha, --key a chave), que transmite com sucesso nesta VM —
         // compara se a cadeia completa no --cert é o que quebra o curl. O PEM
@@ -4780,6 +5214,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         // 0.0.323 — DESFECHO de UMA linha ANTES de qualquer lançamento: cada
         // variante com seu HTTP status/exit code + corpo do desfecho final.
         logDesfechoCurlDe('')
+        // 0.0.326 — DIAGNÓSTICO FECHADO: extração do pedido HTTP (request
+        // line + headers + primeiros 400 bytes do corpo + diff canônico) dos
+        // traces das últimas variantes, ANTES da limpeza no finally.
+        logDiagForVariants()
+        diagLogged = true
         // 0.0.322 — BLINDAGEM DO ENCERRAMENTO: nenhuma montagem de mensagem pode
         // lançar (um erro aqui, somado a um throw no finally, escondia o
         // desfecho real da variante). Se a montagem falhar, sobe o erro bruto
@@ -4834,6 +5273,23 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           '[nfe-transmit] DESFECHO fallback curl (exceção no pipeline): ' +
             String((errPipe && (errPipe.message || errPipe)) || errPipe).slice(0, 300),
         )
+        // 0.0.326 — DIAG de emergência: se a exceção veio antes do
+        // logDiagForVariants, relê os traces e extrai o pedido mesmo assim
+        // (melhor esforço; senha do .pfx mascarada dentro dele).
+        if (!diagLogged) {
+          try {
+            logDiagForVariants()
+            diagLogged = true
+          } catch (errDiagLate) {
+            console.log(
+              '[nfe-transmit] DIAG (catch): extração falhou — ' +
+                String((errDiagLate && (errDiagLate.message || errDiagLate)) || errDiagLate).slice(
+                  0,
+                  160,
+                ),
+            )
+          }
+        }
         throw errPipe
       } finally {
         // 0.0.322 — BLINDAGEM do finally: NADA aqui pode lançar (um throw no
@@ -5406,12 +5862,29 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           pem.key.length +
           ' chars key])',
       )
+      // 0.0.326 — probe de isolamento NfeStatusServico4 (mesma variante P12):
+      // passado ao fallback curl; só dispara se o 400 seco do IIS persistir
+      // em todas as variantes de autorização.
+      let statusProbeCfg = null
+      try {
+        const emitDataSt = jsonOf(note.get('emit_data')) || {}
+        statusProbeCfg = {
+          url: urls.nfeStatusServico,
+          action: '"http://www.portalfiscal.inf.br/nfe/wsdl/NFeStatusServico4/nfeStatusServicoNF"',
+          cuf: ufToCode(emitDataSt.uf || emitDataSt.city_code || ''),
+          tpAmb: ambiente === 'producao' ? '1' : '2',
+        }
+      } catch (errStatusCfg) {
+        statusProbeCfg = null
+      }
       soapResp = soapSend(urls.nfeAutorizacao, soap, pemCertPath, pemKeyPath, urls.action, {
         // 0.0.316 — variante P12 do fallback curl: .pfx ORIGINAL (caminho já
         // lido com sucesso) + senha do request; folha para a variante FOLHA.
         pfxPath: String(pfxData.path || ''),
         pfxPass: passphrase,
         folhaPem: pem.cert,
+        // 0.0.326 — probe de isolamento por serviço (NfeStatusServico4)
+        statusProbe: statusProbeCfg,
       })
       console.log(
         '[nfe-transmit] etapa parse — resposta recebida (' +
@@ -5531,7 +6004,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 // pb_hooks): aparece no stream 'hooks' a cada load/deploy e prova que este
 // arquivo compilou na JSVM com a rota registrada (ausência de 'Invalid module').
 console.log(
-  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido)',
+  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.326: DIAG do pedido HTTP extraído do trace-ascii (request line/headers/corpo + diff canônico) + probe de isolamento NfeStatusServico4 (mesma variante P12)',
 )
 
 // Selftest do KDF PKCS#12 (RFC 7292 §B.2) em CARGA do módulo (top-level):
