@@ -4136,6 +4136,41 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // do try), onde o finally também enxerga.
       let traceSeq = 1
       const tracePaths = []
+      // FIX 0.0.327 (classe ReferenceError) — state compartilhado HOISTED para
+      // o escopo da FUNÇÃO, onde try/catch/finally e TODOS os helpers (incl.
+      // logDiagRequest/logDiagForVariants, chamados também do catch) enxergam:
+      //   variantRuns: resultado de CADA variante (fonte do DESFECHO único);
+      //   logChunked: saída em chunks — usada por helpers fora do try;
+      //   soapActionSemAspas: derivado de soapActionHdr, uma vez só.
+      // Antes viviam DENTRO do try: a chamada logDiagForVariants() do catch
+      // estourava ReferenceError (tragado pelo try/catch local) e a linha de
+      // DESFECHO se perdia exatamente quando mais importava.
+      const variantRuns = []
+      const logChunked = (tag, text, maxChars, chunkSize) => {
+        const s = String(text || '')
+        if (!s) return
+        const capped = maxChars > 0 && s.length > maxChars ? s.slice(0, maxChars) : s
+        const CH = chunkSize > 0 ? chunkSize : 260
+        const total = Math.ceil(capped.length / CH)
+        for (let i = 0; i < total; i++) {
+          console.log(
+            '[nfe-transmit] ' +
+              tag +
+              ' [' +
+              (i + 1) +
+              '/' +
+              total +
+              ']: ' +
+              capped.slice(i * CH, (i + 1) * CH),
+          )
+        }
+        if (capped.length < s.length) {
+          console.log(
+            '[nfe-transmit] ' + tag + ': (+' + (s.length - capped.length) + ' chars não logados)',
+          )
+        }
+      }
+      const soapActionSemAspas = String(soapActionHdr || '').replace(/^"+|"+$/g, '')
       // ================================================================
       // DIAGNÓSTICO 0.0.326 — EXTRAÇÃO DO PEDIDO HTTP DO TRACE-ASCII
       // O trace escrito pelo curl já é relido via readBackStringOf.
@@ -4442,6 +4477,55 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           }
         }
       }
+      // FIX 0.0.327 (classe ReferenceError) — r/variantes/logDesfechoCurlDe
+      // HOISTED para o escopo da função: o catch TAMBÉM precisa emitir o
+      // DESFECHO por variante (a linha existe SEMPRE, inclusive quando
+      // qualquer parte do pipeline lança) — e o catch NÃO enxerga consts do
+      // bloco try (bug 0.0.325). logDesfechoCurlDe tem try/catch próprio:
+      // NUNCA lança; se a montagem da mensagem falhar, loga o ERRO BRUTO
+      // (variantes + runs em JSON) — nunca "not defined".
+      let r = null
+      let variantes = ''
+      const logDesfechoCurlDe = (prefixo) => {
+        try {
+          const runs = Array.isArray(variantRuns) ? variantRuns : []
+          const parts = []
+          for (let ri = 0; ri < runs.length; ri++) {
+            const rr = runs[ri] || {}
+            let desfecho = 'HTTP ' + String(rr.httpCode || 0)
+            if (rr.execErr) {
+              const mEx = String(rr.execMsg || '').match(/exit status (\d+)/)
+              desfecho = 'exit ' + (mEx ? mEx[1] : '?')
+            }
+            parts.push(String(rr.label || '?') + ' → ' + desfecho)
+          }
+          let linha =
+            '[nfe-transmit] DESFECHO fallback curl' +
+            (prefixo ? ' (' + prefixo + ')' : '') +
+            ': variantes=' +
+            (variantes || '(nenhuma)')
+          linha += parts.length ? ' | ' + parts.join(' | ') : ' | nenhuma variante executou'
+          if (r) {
+            linha +=
+              ' | DESFECHO FINAL: ' +
+              (r.execErr ? 'exceção do exec' : 'HTTP ' + String(r.httpCode || 0)) +
+              ' — corpo: ' +
+              String(r.body || '').slice(0, 200)
+          }
+          console.log(linha)
+        } catch (errDesf) {
+          // Montagem falhou → loga o ERRO BRUTO disponível (nunca engolir,
+          // nunca substituir por "not defined").
+          console.log(
+            '[nfe-transmit] DESFECHO fallback curl: montagem falhou (' +
+              String((errDesf && (errDesf.message || errDesf)) || errDesf).slice(0, 200) +
+              ') — bruto: variantes=' +
+              variantes +
+              ' runs=' +
+              JSON.stringify(variantRuns),
+          )
+        }
+      }
       try {
         console.log(
           '[nfe-transmit] fallback curl — envelope SOAP INLINE (--data-raw, 0.0.320): ' +
@@ -4473,37 +4557,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               return a
             })
             .join(' ')
-        // 0.0.316 — STDERR VISÍVEL: as linhas únicas do log eram truncadas pelo
-        // coletor; agora stderr/stdout/exceção vão em linhas de log SEPARADAS,
-        // em chunks de ~260 chars (uma linha de log por chunk), e o exit code
-        // em linha PRÓPRIA.
-        // 0.0.321 — chunkSize parametrizável: RESPONSE HEADERS e TRACE-ASCII
-        // vão em chunks de 200 chars (o coletor de logs truncava o chunk
-        // maior exatamente no header "X-A..." do IIS).
-        const logChunked = (tag, text, maxChars, chunkSize) => {
-          const s = String(text || '')
-          if (!s) return
-          const capped = maxChars > 0 && s.length > maxChars ? s.slice(0, maxChars) : s
-          const CH = chunkSize > 0 ? chunkSize : 260
-          const total = Math.ceil(capped.length / CH)
-          for (let i = 0; i < total; i++) {
-            console.log(
-              '[nfe-transmit] ' +
-                tag +
-                ' [' +
-                (i + 1) +
-                '/' +
-                total +
-                ']: ' +
-                capped.slice(i * CH, (i + 1) * CH),
-            )
-          }
-          if (capped.length < s.length) {
-            console.log(
-              '[nfe-transmit] ' + tag + ': (+' + (s.length - capped.length) + ' chars não logados)',
-            )
-          }
-        }
+        // 0.0.316/0.0.321 — logChunked HOISTED para o escopo da função (0.0.327,
+        // classe ReferenceError): o catch chama logDiagForVariants → logDiagRequest,
+        // que o usa. Ver comentário do hoist acima do traceSeq/tracePaths.
         // 0.0.323 — FILTRO DO TRACE: do trace-ascii do curl, mantém APENAS as
         // linhas relevantes de HTTP (request line, headers enviados/recebidos,
         // info de handshake SSL final e erros do curl). Hex dumps de dados
@@ -4625,16 +4681,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             traceDir +
             ' (mesmo dir de storage do .pfx; arquivo escrito e relido pelo par curl→hook)',
         )
-        // FIX 0.0.325 (classe ReferenceError, 4º bug do tipo) — soapActionSemAspas
-        // era const DENTRO de runCurlOnce e referenciado no microList FORA dela:
-        // quando a P12 voltava HTTP 400 e o fluxo entrava nas micro-variantes,
-        // estourava "soapActionSemAspas is not defined" e o resultado HTTP era
-        // descartado. HOISTED para este escopo (visível a runCurlOnce E ao
-        // microList): derivado de soapActionHdr do escopo de fora, uma vez só.
-        const soapActionSemAspas = String(soapActionHdr || '').replace(/^"+|"+$/g, '')
-        // 0.0.323 — resultado de CADA variante executada, para a linha única
-        // de DESFECHO (logada antes de qualquer throw).
-        const variantRuns = []
+        // 0.0.325/0.0.327 — soapActionSemAspas e variantRuns HOISTED para o
+        // escopo da função (ver comentário acima do traceSeq/tracePaths).
         const runCurlOnce = (label, cert, key, dataArgs, microOpts) => {
           microOpts = microOpts || {}
           // 0.0.324 — base SOAP 1.2 em TODAS as variantes: Content-Type
@@ -4877,57 +4925,21 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             traceDump: traceDump,
           }
         }
-        // 0.0.326 — DIAG deste exec: extração do pedido HTTP (request line +
-        // headers + primeiros 400 bytes do corpo + diff canônico) do trace
-        // RELIDO acima, ainda mascarado (senha do .pfx por ****).
-        if (traceDump) {
-          const diagMasked = pfxPassStr ? traceDump.split(pfxPassStr).join('****') : traceDump
-          logDiagRequest(label, diagMasked)
-        }
+        // FIX 0.0.327 (classe ReferenceError, 5º bug do tipo) — o bloco de DIAG
+        // "0.0.326" que vivia AQUI usava traceDump (let declarado DENTRO de
+        // runCurlOnce, linha do traceDump = '') e label (parâmetro de
+        // runCurlOnce) FORA dela — "ReferenceError: traceDump is not defined"
+        // estourava no INÍCIO do pipeline do fallback curl, antes de qualquer
+        // variante rodar, e a resposta se perdia. A extração do pedido HTTP
+        // não se perde: logDiagForVariants() (escopo da função, declarado
+        // antes do try) RELÊ os arquivos de tracePaths escritos pelo curl e
+        // chama o MESMO logDiagRequest(label, mascarado) — no fim do pipeline
+        // e no catch, sempre com as variantes que de fato executaram.
 
         const falhouTransporteDe = (rr) =>
           !!rr && (rr.execErr || (rr.httpCode === 0 && /curl: \(\d+\)/.test(rr.out)))
-        let r = null
-        let variantes = ''
-        // 0.0.323 — DESFECHO em UMA linha, com o resultado de CADA variante
-        // (nome → HTTP status ou exit code). try/catch próprio: NUNCA lança,
-        // e é logado ANTES de qualquer throw para o modal. Fecha sobre
-        // r/variantes/variantRuns do escopo da função.
-        const logDesfechoCurlDe = (prefixo) => {
-          try {
-            const runs = Array.isArray(variantRuns) ? variantRuns : []
-            const parts = []
-            for (let ri = 0; ri < runs.length; ri++) {
-              const rr = runs[ri] || {}
-              let desfecho = 'HTTP ' + String(rr.httpCode || 0)
-              if (rr.execErr) {
-                const mEx = String(rr.execMsg || '').match(/exit status (\d+)/)
-                desfecho = 'exit ' + (mEx ? mEx[1] : '?')
-              }
-              parts.push(String(rr.label || '?') + ' → ' + desfecho)
-            }
-            let linha =
-              '[nfe-transmit] DESFECHO fallback curl' +
-              (prefixo ? ' (' + prefixo + ')' : '') +
-              ': variantes=' +
-              (variantes || '(nenhuma)')
-            linha += parts.length ? ' | ' + parts.join(' | ') : ' | nenhuma variante executou'
-            if (r) {
-              linha +=
-                ' | DESFECHO FINAL: ' +
-                (r.execErr ? 'exceção do exec' : 'HTTP ' + String(r.httpCode || 0)) +
-                ' — corpo: ' +
-                String(r.body || '').slice(0, 200)
-            }
-            console.log(linha)
-          } catch (errDesf) {
-            console.log(
-              '[nfe-transmit] DESFECHO fallback curl: (falha ao montar a linha de resumo: ' +
-                String((errDesf && (errDesf.message || errDesf)) || errDesf).slice(0, 200) +
-                ')',
-            )
-          }
-        }
+        // 0.0.327 — r/variantes/logDesfechoCurlDe HOISTED acima do try, para o
+        // catch também emitir o DESFECHO (ver comentário do hoist).
         // VARIANTE P12 — 0.0.316 (PRIMEIRA): o .pfx ORIGINAL do storage vai
         // DIRETO ao curl, sem extrair/regravar PEM nenhum — elimina toda a
         // cadeia de extração/regravação de PEM como fonte do exit 58.
@@ -5264,15 +5276,16 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         console.log('[nfe-transmit] fallback curl — SUCESSO na variante ' + (r.label || variantes))
         return { statusCode: r.httpCode, body: r.body }
       } catch (errPipe) {
-        // FIX 0.0.325 — logDesfechoCurlDe é const do BLOCO TRY: o bloco catch
-        // NÃO o enxerga (a chamada antiga aqui era referência indefinida
-        // tragada em silêncio pelo try/catch local — a linha de DESFECHO se
-        // perdia exatamente quando mais importava). Loga o erro BRUTO direto,
-        // sem tocar em nada do escopo do try.
+        // FIX 0.0.325/0.0.327 — o erro BRUTO da exceção vai direto ao log e o
+        // DESFECHO por variante é emitido AQUI TAMBÉM (agora visível: hoisted
+        // para o escopo da função). logDesfechoCurlDe nunca lança (try/catch
+        // próprio) e, se a montagem falhar, loga o erro bruto — a linha de
+        // DESFECHO nunca mais se perde numa exceção do pipeline.
         console.log(
           '[nfe-transmit] DESFECHO fallback curl (exceção no pipeline): ' +
             String((errPipe && (errPipe.message || errPipe)) || errPipe).slice(0, 300),
         )
+        logDesfechoCurlDe('exceção no pipeline')
         // 0.0.326 — DIAG de emergência: se a exceção veio antes do
         // logDiagForVariants, relê os traces e extrai o pedido mesmo assim
         // (melhor esforço; senha do .pfx mascarada dentro dele).

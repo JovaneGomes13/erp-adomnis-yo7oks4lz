@@ -1,0 +1,41 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint"],
+  "categories": {
+    "correctness": "off"
+  },
+  "rules": {
+    "no-undef": "error"
+  },
+  "env": {
+    "builtin": true,
+    "es2021": true
+  },
+  "globals": {
+    "$os": "readonly",
+    "$http": "readonly",
+    "$app": "readonly",
+    "$security": "readonly",
+    "$filesystem": "readonly",
+    "$filepath": "readonly",
+    "$db": "readonly",
+    "$builders": "readonly",
+    "$mails": "readonly",
+    "$search": "readonly",
+    "$forms": "readonly",
+    "$logs": "readonly",
+    "$cronAdd": "readonly",
+    "$cronJob": "readonly",
+    "$routerAdd": "readonly",
+    "$routerUse": "readonly",
+    "routerAdd": "readonly",
+    "routerUse": "readonly",
+    "cronAdd": "readonly",
+    "cronJob": "readonly",
+    "hooks": "readonly",
+    "recordHooks": "readonly",
+    "load": "readonly",
+    "require": "readonly"
+  },
+  "ignorePatterns": ["dist", "node_modules", "src", "public"]
+}
