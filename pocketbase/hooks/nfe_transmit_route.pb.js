@@ -16,6 +16,10 @@
  * - SEM openssl: a VM não possui o binário e a chamada falhava em runtime.
  * - ASSINATURA XMLDSig pure-JS (RSA-SHA1 com SHA-1 próprio).
  * - Nunca lança: retorno 200 com ok:false e motivo legível ou erro estruturado.
+ * - 0.0.324: envelope SOAP 1.2 (soap12) exige Content-Type
+ *   application/soap+xml; charset=utf-8 (+ action= embutido) — text/xml +
+ *   SOAPAction cru é SOAP 1.1 e devolvia HTTP 400 seco do ASP.NET/IIS antes do
+ *   SOAP (provado pelo trace-ascii da 0.0.323).
  */
 /// <reference path="../_pb_hooks/types.d.ts" />
 
@@ -3927,20 +3931,31 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       folhaPem,
       soapActionHdr,
     ) {
-      // 0.0.318 — soapActionHdr = header SOAPAction do serviço em uso (o MESMO
-      // valor que o $http.send usa — urls.action, já com as aspas duplas do
-      // SOAP 1.1). Vai a TODAS as variantes do curl (P12, FOLHA, A, B, C) junto
-      // com Content-Type text/xml — sem eles o IIS da SVRS responde HTTP 400
-      // genérico de 12 chars ("Bad Request"), antes de olhar o envelope.
+      // 0.0.324 — CORREÇÃO DA CAUSA RAIZ DO HTTP 400 SECO: o envelope montado
+      // por buildSoapEnvelope é SOAP 1.2 (soap12:Envelope,
+      // xmlns:soap12="http://www.w3.org/2003/05/soap-envelope") — correto para
+      // NFe leiaute 4.00 — MAS os headers HTTP eram de SOAP 1.1
+      // (Content-Type: text/xml + SOAPAction cru). Envelope SOAP 1.2 com
+      // Content-Type SOAP 1.1 faz o ASP.NET/IIS responder 400 "Bad Request"
+      // (12 chars, text/html) ANTES de ler o SOAP — provado pelo trace-ascii
+      // da 0.0.323 ("Content-Type: text/xml; charset=utf-8 SOAPAction: ..."
+      // com envelope soap12). Content-Type correto p/ SOAP 1.2:
+      // application/soap+xml; charset=utf-8; action="<urls.action>" — soapActionHdr
+      // continua chegando com o valor de urls.action (aspas duplas do SOAP 1.1
+      // inclusas); as aspas EXTERNAS são tiradas para embutir no parâmetro
+      // action= e o header SOAPAction cru NÃO é mais enviado por padrão
+      // (é header de SOAP 1.1 — pode seguir apenas como micro-variante).
       // FIX 0.0.320 — REVERTIDA a gravação do envelope em arquivo (0.0.319):
       // provado ao vivo que o curl desta VM lê arquivos de UPLOAD (o .pfx)
       // mas NÃO os gravados pelo hook (exit 26 em qualquer diretório). O
       // envelope volta a ir INLINE via --data-raw, passado como ELEMENTO DO
       // ARRAY de args do $os.cmd (sem shell: aspas/<>/espaços do XML chegam
       // intatos ao curl; UTF-8 sem BOM garantido pelo strip em soapSend).
-      // Mantidos da 0.0.318/0.0.319: -H "Content-Type: text/xml; charset=utf-8",
-      // SOAPAction, -H "Expect:" (desativa o 100-continue, causa clássica de
-      // 400 em IIS) e -D - com RESPONSE HEADERS + corpo de HTTP >= 400 no log.
+      // Mantidos da 0.0.318/0.0.319: -H "Expect:" (desativa o 100-continue,
+      // causa clássica de 400 em IIS) e -D - com RESPONSE HEADERS + corpo de
+      // HTTP >= 400 no log. A partir da 0.0.324 o Content-Type é o SOAP 1.2
+      // (application/soap+xml) em TODAS as variantes (P12, FOLHA, A, B, C),
+      // com o action= embutido no Content-Type.
       //
       // Estratégia em CINCO VARIANTES (0.0.316; o 1º HTTP define o resultado):
       //   P12: o .pfx ORIGINAL vai DIRETO ao curl (--cert <pfx>:<senha>
@@ -4274,9 +4289,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         // chars. O log antigo truncava e escondia o @envelope e o erro real.
         const EXIT_26_HINT =
           ' || exit_26=read error: o curl não abriu/leu um dos arquivos da linha acima (--cert/--key — ver as provas de legibilidade por cat no log; o envelope vai INLINE, sem @arquivo)'
-        // Uma execução = no MÁXIMO 5 chamadas do curl: P12/FOLHA/A/B (envelope
-        // inline + cert/key em variados formatos de caminho) e C (/tmp —
-        // tentativa extra). Quem define o resultado é a PRIMEIRA variante com
+        // Uma execução = no MÁXIMO 10 chamadas do curl: P12 (+ até 5 micro-
+        // variantes HTTP sobre o mesmo mTLS P12), FOLHA/A/B (envelope inline +
+        // cert/key em variados formatos de caminho) e C (/tmp — tentativa
+        // extra). Quem define o resultado é a PRIMEIRA variante com
         // HTTP. Exit 26 = read error → falha EXPLÍCITA "FALLBACK_CURL_FALHOU".
         // 0.0.321 — diretório do trace-ascii: o MESMO diretório de storage do
         // .pfx (regra desta VM: arquivos ESCRITOS PELO CURL podem ser relidos
@@ -4304,9 +4320,17 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         const variantRuns = []
         const runCurlOnce = (label, cert, key, dataArgs, microOpts) => {
           microOpts = microOpts || {}
+          // 0.0.324 — base SOAP 1.2 em TODAS as variantes: Content-Type
+          // application/soap+xml; charset=utf-8 com o action= embutido
+          // (urls.action sem aspas externas). O header SOAPAction cru (SOAP
+          // 1.1) NÃO é enviado por padrão — só quando a micro-variante pede
+          // (microOpts.soapAction != null).
           // 0.0.321 — micro-variantes: Content-Type e SOAPAction substituíveis
           // (sem espaço / sem aspas) e versão HTTP forçada (--http1.1/1.0).
-          const mContentType = String(microOpts.contentType || 'text/xml; charset=utf-8')
+          const soapActionSemAspas = String(soapActionHdr || '').replace(/^"+|"+$/g, '')
+          const ctSoap12ComAction =
+            'application/soap+xml; charset=utf-8; action="' + soapActionSemAspas + '"'
+          const mContentType = String(microOpts.contentType || ctSoap12ComAction)
           const mSoapAction = String(
             microOpts.soapAction != null ? microOpts.soapAction : soapActionHdr || '',
           )
@@ -4336,19 +4360,22 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           if (key) {
             cmdArgs.push('--key', key)
           }
-          // FIX 0.0.318 — HTTP 400 "Bad Request" (12 chars) do IIS da SVRS: o
-          // webservice NFe é SOAP 1.1 e EXIGE Content-Type text/xml + header
-          // SOAPAction com a action do serviço (o application/soap+xml é SOAP
-          // 1.2 — o IIS nem chega a despachar ao .asmx). + Accept: text/xml
-          // (inofensivo e ajuda o IIS a negociar).
+          // 0.0.324 — CORREÇÃO DA CAUSA RAIZ: o envelope é SOAP 1.2
+          // (soap12:Envelope), logo o Content-Type é application/soap+xml
+          // (com action= embutido) — text/xml + SOAPAction cru é SOAP 1.1 e
+          // devolvia o 400 seco do ASP.NET antes do SOAP (trace-ascii 0.0.323).
+          // Header SOAPAction só vai quando a micro-variante pede
+          // (microOpts.soapAction != null).
           // 0.0.321 — Content-Type/SOAPAction podem vir da micro-variante
-          // (ex.: "text/xml;charset=UTF-8" sem espaço, SOAPAction sem aspas).
+          // (ex.: sem espaço, SOAPAction sem aspas).
           cmdArgs.push('-H', 'Content-Type: ' + mContentType)
           // 0.0.319 — "Expect:" vazio desativa o Expect: 100-continue do curl
           // (causa clássica de HTTP 400 em IIS).
           cmdArgs.push('-H', 'Expect:')
-          cmdArgs.push('-H', 'SOAPAction: ' + mSoapAction)
-          cmdArgs.push('-H', 'Accept: text/xml')
+          if (microOpts.soapAction != null) {
+            cmdArgs.push('-H', 'SOAPAction: ' + mSoapAction)
+          }
+          cmdArgs.push('-H', 'Accept: application/soap+xml')
           // 0.0.321 — micro-variante de versão HTTP (--http1.1 / --http1.0).
           if (microOpts.httpVer) {
             cmdArgs.push(String(microOpts.httpVer))
@@ -4618,26 +4645,39 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           )
           variantes = 'P12'
         }
-        // 0.0.321 — MICRO-VARIANTES HTTP (todas com o MESMO mTLS P12 que já
-        // passou no handshake): o IIS/HTTP.sys da SVRS responde HTTP 400 seco
-        // ("Bad Request", text/html, 12 chars) no nível HTTP, antes do SOAP.
-        // Cada micro-variante muda UM detalhe do pedido; a primeira que
-        // trouxer HTTP != 400 OU qualquer corpo XML/cStat da SEFAZ VENCE e o
-        // fluxo segue o parse normal (retorno abaixo, sem mudança de lógica).
+        // 0.0.324 — MICRO-VARIANTES HTTP (todas com o MESMO mTLS P12 que já
+        // passou no handshake, base Content-Type SOAP 1.2): o IIS/HTTP.sys da
+        // SVRS respondia 400 seco ("Bad Request", text/html, 12 chars) no
+        // nível HTTP, antes do SOAP — causa raiz corrigida na variante P12
+        // principal (application/soap+xml em vez de text/xml). As micro-
+        // variantes cobrem variações residuais sobre a base SOAP 1.2; a
+        // primeira que trouxer HTTP != 400 OU qualquer corpo XML/cStat da
+        // SEFAZ VENCE e o fluxo segue o parse normal (retorno abaixo, sem
+        // mudança de lógica).
         const microVenceuDe = (rr) =>
           !!rr && !rr.execErr && (rr.httpCode !== 400 || /<[a-zA-Z]/.test(rr.body || ''))
         if (r && !r.execErr && r.httpCode === 400 && !microVenceuDe(r)) {
           console.log(
-            '[nfe-transmit] micro-variantes HTTP: P12 recebeu HTTP 400 seco do IIS — testando 4 micro-variantes com o mesmo mTLS P12 (--http1.1, --http1.0, SOAPAction sem aspas, Content-Type sem espaço)',
+            '[nfe-transmit] micro-variantes HTTP: HTTP 400 seco persistiu — testando 5 micro-variantes com o mesmo mTLS P12 sobre a base SOAP 1.2 (--http1.1, --http1.0, SOAPAction header sem aspas, Content-Type sem espaço, Content-Type sem action=)',
           )
           const microList = [
             { label: 'MICRO-1:http1.1', httpVer: '--http1.1' },
             { label: 'MICRO-2:http1.0', httpVer: '--http1.0' },
             {
-              label: 'MICRO-3:soapaction-sem-aspas',
-              soapAction: String(soapActionHdr || '').replace(/^"+|"+$/g, ''),
+              label: 'MICRO-3:soapaction-header-sem-aspas',
+              soapAction: soapActionSemAspas,
             },
-            { label: 'MICRO-4:content-type-sem-espaco', contentType: 'text/xml;charset=UTF-8' },
+            {
+              label: 'MICRO-4:content-type-sem-espaco',
+              contentType:
+                'application/soap+xml;charset=utf-8; action="' + soapActionSemAspas + '"',
+            },
+            // 0.0.324 — micro-variante EXTRA: SOAP 1.2 content-type SEM o
+            // parâmetro action= (só application/soap+xml; charset=utf-8).
+            {
+              label: 'MICRO-5:ct-sem-action',
+              contentType: 'application/soap+xml; charset=utf-8',
+            },
           ]
           for (let mi = 0; mi < microList.length; mi++) {
             if (microVenceuDe(r)) break
@@ -4823,11 +4863,15 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         url: url,
         method: 'POST',
         headers: {
-          'Content-Type': 'text/xml; charset=utf-8',
-          // 0.0.318 — SOAP 1.1 do NFeAutorizacao4 exige o header SOAPAction
-          // (mesmo valor do curl do fallback). Sem ele o IIS responde 400
-          // antes de despachar ao .asmx.
-          SOAPAction: String(soapAction || ''),
+          // 0.0.324 — o envelope é SOAP 1.2 (soap12:Envelope): Content-Type
+          // application/soap+xml com o action= embutido (urls.action sem aspas
+          // externas). O header SOAPAction cru é de SOAP 1.1 — NÃO é enviado
+          // junto de application/soap+xml (o ASP.NET responde 400 seco antes
+          // de ler o SOAP — provado pelo trace-ascii da 0.0.323).
+          'Content-Type':
+            'application/soap+xml; charset=utf-8; action="' +
+            String(soapAction || '').replace(/^"+|"+$/g, '') +
+            '"',
         },
         body: soapBody,
         tlsClientCert: certPath,
@@ -4877,7 +4921,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       console.log(
         '[nfe-transmit] $http.send falhou (' +
           msg.slice(0, 200) +
-          ') — tentando transporte alternativo (curl inline -k + mTLS --cert/--key, headers SOAP 1.1 text/xml + SOAPAction)',
+          ') — tentando transporte alternativo (curl inline -k + mTLS --cert/--key, header SOAP 1.2 application/soap+xml com action= embutido)',
       )
       let curlResp = null
       let curlErr = null
