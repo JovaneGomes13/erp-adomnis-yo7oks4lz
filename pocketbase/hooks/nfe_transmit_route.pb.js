@@ -3912,7 +3912,21 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       }
       return s
     }
-    function soapSendCurl(url, soapBody, certPath, keyPath, pfxPath, pfxPass, folhaPem) {
+    function soapSendCurl(
+      url,
+      soapBody,
+      certPath,
+      keyPath,
+      pfxPath,
+      pfxPass,
+      folhaPem,
+      soapActionHdr,
+    ) {
+      // 0.0.318 — soapActionHdr = header SOAPAction do serviço em uso (o MESMO
+      // valor que o $http.send usa — urls.action, já com as aspas duplas do
+      // SOAP 1.1). Vai a TODAS as variantes do curl (P12, FOLHA, A, B, C) junto
+      // com Content-Type text/xml — sem eles o IIS da SVRS responde HTTP 400
+      // genérico de 12 chars ("Bad Request"), antes de olhar o envelope.
       // FIX 0.0.314 — EXIT 26 tratado pela RAIZ: o curl NÃO recebe mais
       // --cacert (inútil com o -k já aprovado pelo usuário: o -k desliga a
       // verificação do certificado do SERVIDOR; o --cacert era o candidato a
@@ -4168,7 +4182,14 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           if (key) {
             cmdArgs.push('--key', key)
           }
-          cmdArgs.push('-H', 'Content-Type: application/soap+xml; charset=utf-8')
+          // FIX 0.0.318 — HTTP 400 "Bad Request" (12 chars) do IIS da SVRS: o
+          // webservice NFe é SOAP 1.1 e EXIGE Content-Type text/xml + header
+          // SOAPAction com a action do serviço (o application/soap+xml é SOAP
+          // 1.2 — o IIS nem chega a despachar ao .asmx). + Accept: text/xml
+          // (inofensivo e ajuda o IIS a negociar).
+          cmdArgs.push('-H', 'Content-Type: text/xml; charset=utf-8')
+          cmdArgs.push('-H', 'SOAPAction: ' + String(soapActionHdr || ''))
+          cmdArgs.push('-H', 'Accept: text/xml')
           cmdArgs.push.apply(cmdArgs, dataArgs)
           cmdArgs.push('--max-time', '60', '-w', '\n__CURL_HTTP__%{http_code}', url)
           const cmdLine = cmdLineOf(cmdArgs)
@@ -4235,6 +4256,17 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             stderrOf(out) || '(vazio no combinedOutput)',
           )
           logChunked('fallback curl stdout (variante ' + label + ')', stdoutOf(out), 4000)
+          // 0.0.318 — em HTTP 4xx/5xx o corpo da resposta JÁ vem no stdout (curl
+          // -sS escreve o body mesmo em erro; aqui separado do marcador do -w).
+          // Loga os primeiros ~500 chars em chunks p/ distinguir erro do IIS
+          // ("Bad Request" seco) de SOAP Fault da SEFAZ (com cStat/xMotivo).
+          if (httpCode >= 400 && body) {
+            logChunked(
+              'fallback curl CORPO HTTP ' + httpCode + ' (variante ' + label + ')',
+              body,
+              500,
+            )
+          }
           if (execErr) {
             logChunked('fallback curl exceção (variante ' + label + ')', execMsgFull)
           }
@@ -4428,7 +4460,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         url: url,
         method: 'POST',
         headers: {
-          'Content-Type': 'application/soap+xml; charset=utf-8',
+          'Content-Type': 'text/xml; charset=utf-8',
+          // 0.0.318 — SOAP 1.1 do NFeAutorizacao4 exige o header SOAPAction
+          // (mesmo valor do curl do fallback). Sem ele o IIS responde 400
+          // antes de despachar ao .asmx.
+          SOAPAction: String(soapAction || ''),
         },
         body: soapBody,
         tlsClientCert: certPath,
@@ -4478,7 +4514,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       console.log(
         '[nfe-transmit] $http.send falhou (' +
           msg.slice(0, 200) +
-          ') — tentando transporte alternativo (curl inline -k + mTLS --cert/--key)',
+          ') — tentando transporte alternativo (curl inline -k + mTLS --cert/--key, headers SOAP 1.1 text/xml + SOAPAction)',
       )
       let curlResp = null
       let curlErr = null
@@ -4491,6 +4527,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           (curlExtras && curlExtras.pfxPath) || '',
           (curlExtras && curlExtras.pfxPass) || '',
           (curlExtras && curlExtras.folhaPem) || '',
+          soapAction,
         )
       } catch (errCurl) {
         curlErr = errCurl
