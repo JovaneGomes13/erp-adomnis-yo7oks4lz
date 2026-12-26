@@ -5495,7 +5495,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           )
         }
         // ================================================================
-        // 0.0.333 — BISSEÇÃO DE TRANSPORTE (roda ANTES da transmissão real):
+        // 0.0.333 — BISSEÇÃO DE TRANSPORTE (roda ANTES da transmissão real;
+        // 0.0.336 ampliou com os CONTROLES 8/9 — postman-echo e SVRS
+        // produção — que isolam egress da nuvem e bloqueio de datacenter):
         // testes compactos, 1 linha de log por teste (≤150 chars, sem
         // --trace-ascii, sem DIAG, sem arquivo) — isola em qual camada nasce
         // o 400 seco: rede/TLS → certificado → conteúdo SOAP. Nunca loga a
@@ -5514,6 +5516,16 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         //      limite/chunked do HTTP.sys contra o Content-Length)
         // ================================================================
         const bisectUrl = (statusProbe && statusProbe.url) || url
+        // 0.0.336 — BISECT 9: URL do serviço de status da SVRS de PRODUÇÃO
+        // (mesmo caminho /ws/, host de produção) para comparar o IIS da SEFAZ
+        // fora da homologação. Fallback: status de produção pelo sefazUrl.
+        const nfeProdStatusUrlOf = (homUrl) => {
+          const trocado = String(homUrl || '').replace(
+            'nfe-homologacao.svrs.rs.gov.br',
+            'nfe.svrs.rs.gov.br',
+          )
+          return trocado === String(homUrl || '') ? sefazUrl('producao').nfeStatusServico : trocado
+        }
         const bisectCuf = String((statusProbe && statusProbe.cuf) || '').replace(/\D/g, '') || '23'
         const bisectNs = 'http://www.portalfiscal.inf.br/nfe/wsdl/NfeStatusServico4'
         const bisectAction = bisectNs + '/nfeStatusServicoNF'
@@ -5598,9 +5610,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           return run
         }
         console.log(
-          '[nfe-transmit] BISSEÇÃO DE TRANSPORTE: 7 testes antes da transmissão real (alvo mínimo: NfeStatusServico4, cUF=' +
+          '[nfe-transmit] BISSEÇÃO DE TRANSPORTE: 9 testes antes da transmissão real (alvo mínimo: NfeStatusServico4, cUF=' +
             bisectCuf +
-            ')',
+            '; controles: postman-echo + SVRS produção)',
         )
         bisectRun(1, 'GET .asmx sem corpo/sem cert', [])
         const bisectHdrs = [
@@ -5681,6 +5693,26 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           'POST mínimo SEM cert + Transfer-Encoding: chunked',
           bisectHdrsChunked.concat(['--data-raw', bisectEnv]),
         )
+        // 0.0.336 — CONTROLES de egress/IIS (SEM certificado, sempre rodam,
+        // NÃO tocam na transmissão real):
+        //   8: POST NEUTRO para https://postman-echo.com/post — se ≠200, o
+        //      egress da VM corrompe/rejeita POST para a internet em geral
+        //      (problema de rede da nuvem, não do pedido SOAP).
+        //   9: POST SOAP mínimo (mesmo envelope do TESTE 2) para o webservice
+        //      de STATUS da SVRS de PRODUÇÃO — compara o comportamento HTTP do
+        //      IIS da SEFAZ fora do ambiente homologação.
+        bisectRun(
+          8,
+          'POST controle neutro postman-echo (sem cert)',
+          ['-H', 'Content-Type: text/plain', '-H', 'Expect:', '--data-raw', 'ping'],
+          'https://postman-echo.com/post',
+        )
+        bisectRun(
+          9,
+          'POST status SVRS produção sem cert (controle IIS SEFAZ)',
+          bisectHdrs.concat(['--data-raw', bisectEnv]),
+          nfeProdStatusUrlOf(bisectUrl),
+        )
         // DESFECHO da bisseção: em qual teste apareceu o PRIMEIRO resultado
         // ≠400 e o que isso isola (rede/TLS/cert/conteúdo). Uma linha, chunked
         // em 150 chars.
@@ -5700,8 +5732,54 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           5: 'o envelope COMPLETO real diverge dos mínimos — isola o CONTEÚDO do SOAP de autorização',
           6: 'o Expect: 100-continue muda o resultado — o IIS/HTTP.sys rejeita o corpo que chega ANTES do 100/da renegociação mTLS (0.0.319 o desativou) — usar Expect: 100-continue nas transmissões',
           7: 'o Transfer-Encoding: chunked muda o resultado — o HTTP.sys rejeita o Content-Length declarado (limite/chunked) — enviar chunked',
+          8: 'o POST de CONTROLE para postman-echo também falhou — o EGRESS da nuvem corrompe/rejeita POST para a internet em geral — problema de rede da nuvem, não do pedido',
+          9: 'o POST de CONTROLE para a SVRS de PRODUÇÃO NÃO deu 400 — o POST da VM chega bem à SEFAZ — o problema isola no pedido da AUTORIZAÇÃO (homologação)',
         }
-        if (primeiroOk) {
+        // 0.0.336 — vereditos dedicados aos CONTROLES 8/9 (avaliados sobre a
+        // bisseção inteira, independem do primeiroOk — que pode ter parado no
+        // GET 403 do TESTE 1):
+        const runOf = (n) => {
+          for (let rc = 0; rc < bisectRuns.length; rc++) {
+            if (bisectRuns[rc].n === n) return bisectRuns[rc]
+          }
+          return null
+        }
+        const ctl8 = runOf(8)
+        const ctl9 = runOf(9)
+        const falhouDe = (r) => !r || r.execErr || r.httpCode === 0
+        if (ctl8 && (ctl8.execErr || (ctl8.httpCode !== 0 && ctl8.httpCode !== 200))) {
+          bisectNotaTransporte =
+            'CONTROLE 8 (postman-echo) → HTTP ' +
+            ctl8.httpCode +
+            ' ⇒ EGRESS da VM corrompe/rejeita POST — problema de rede da nuvem, não do pedido'
+          if (ctl9 && !falhouDe(ctl9)) {
+            bisectNotaTransporte += ' | controle 9 (SVRS prod sem cert): HTTP ' + ctl9.httpCode
+          }
+        } else if (
+          ctl8 &&
+          ctl8.httpCode === 200 &&
+          ctl9 &&
+          !falhouDe(ctl9) &&
+          ctl9.httpCode === 400
+        ) {
+          bisectNotaTransporte =
+            'CONTROLES 8=200 e 9=400: IIS da SEFAZ recusa POST mesmo neutro — barato concluir que é bloqueio a IP de datacenter'
+        } else if (ctl9 && !falhouDe(ctl9) && ctl9.httpCode !== 400) {
+          bisectNotaTransporte =
+            'CONTROLE 9 (SVRS produção sem cert) → HTTP ' +
+            ctl9.httpCode +
+            ' (≠400, controle 8=' +
+            (ctl8 ? String(ctl8.httpCode) : '?') +
+            ') ⇒ o POST da VM chega bem à SEFAZ — o problema isola no pedido da AUTORIZAÇÃO'
+          if (ctl9.cStat) {
+            bisectNotaTransporte +=
+              ' | cStat=' + ctl9.cStat + (ctl9.motivo ? ' ' + ctl9.motivo : '')
+          }
+        }
+        // 0.0.336 — o primeiroOk segue como antes (testes 1–7); os CONTROLES
+        // 8/9 têm os próprios vereditos acima, que os cobrem em TODOS os
+        // cenários (egress quebrado / bloqueio de datacenter / pedido OK).
+        if (primeiroOk && primeiroOk.n < 8) {
           bisectNotaTransporte =
             'primeiro resultado ≠400 no TESTE ' +
             primeiroOk.n +
