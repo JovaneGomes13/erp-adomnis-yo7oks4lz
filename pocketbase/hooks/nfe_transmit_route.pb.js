@@ -4299,6 +4299,13 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // estourava ReferenceError (tragado pelo try/catch local) e a linha de
       // DESFECHO se perdia exatamente quando mais importava.
       const variantRuns = []
+      // 0.0.333 — BISSEÇÃO DE TRANSPORTE: resultado dos 5 testes compactos
+      // (rodados DENTRO do try, ANTES da transmissão real) + a linha de
+      // DESFECHO (primeiro resultado ≠400 e o que isso isola). Declarados no
+      // escopo da FUNÇÃO para o catch também enxergar, e para a nota subir na
+      // mensagem de erro que chega ao modal (resp.bisectNota).
+      const bisectRuns = []
+      let bisectNotaTransporte = ''
       const logChunked = (tag, text, maxChars, chunkSize) => {
         const s = String(text || '')
         if (!s) return
@@ -5422,6 +5429,209 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               ')',
           )
         }
+        // ================================================================
+        // 0.0.333 — BISSEÇÃO DE TRANSPORTE (roda ANTES da transmissão real):
+        // 5 testes compactos, 1 linha de log por teste (≤150 chars, sem
+        // --trace-ascii, sem DIAG, sem arquivo) — isola em qual camada nasce
+        // o 400 seco: rede/TLS → certificado → conteúdo SOAP. Nunca loga a
+        // senha do .pfx (o --cert só entra no exec, nunca no log).
+        //   1: GET no .asmx (sem corpo, sem certificado)
+        //   2: POST mínimo SOAP 1.2 SEM certificado (consStatServ)
+        //   3: POST mínimo SOAP 1.2 COM certificado (.pfx)
+        //   4: POST mínimo COM certificado + --tlsv1.2
+        //   5: POST do envelope completo real (referência — o que falha)
+        // ================================================================
+        const bisectUrl = (statusProbe && statusProbe.url) || url
+        const bisectCuf = String((statusProbe && statusProbe.cuf) || '').replace(/\D/g, '') || '23'
+        const bisectNs = 'http://www.portalfiscal.inf.br/nfe/wsdl/NfeStatusServico4'
+        const bisectAction = bisectNs + '/nfeStatusServicoNF'
+        const bisectEnv =
+          '<?xml version="1.0" encoding="UTF-8"?>' +
+          '<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ' +
+          'xmlns:xsd="http://www.w3.org/2001/XMLSchema" ' +
+          'xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">' +
+          '<soap12:Header><nfeCabecMsg xmlns="' +
+          bisectNs +
+          '"><cUF>' +
+          bisectCuf +
+          '</cUF><versaoDados>4.00</versaoDados></nfeCabecMsg></soap12:Header>' +
+          '<soap12:Body><nfeDadosMsg xmlns="' +
+          bisectNs +
+          '"><consStatServ xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00"><tpAmb>' +
+          String((statusProbe && statusProbe.tpAmb) || '2') +
+          '</tpAmb><cUF>' +
+          bisectCuf +
+          '</cUF><xServ>STATUS</xServ></consStatServ></nfeDadosMsg></soap12:Body></soap12:Envelope>'
+        const bisectRun = (n, desc, extraArgs, alvo) => {
+          let raw = null
+          let execErr = null
+          const args = [
+            curlBin,
+            '-sS',
+            '-k',
+            '-D',
+            '-',
+            '--max-time',
+            '30',
+            '-w',
+            '\n__CURL_HTTP__%{http_code}',
+          ]
+          args.push.apply(args, extraArgs || [])
+          args.push(String(alvo || bisectUrl))
+          try {
+            raw = $os.cmd.apply(null, args).combinedOutput()
+          } catch (errB) {
+            execErr = errB
+          }
+          const outB = cmdOutToString(raw)
+          const mCode = outB.match(/__CURL_HTTP__(\d+)\s*$/)
+          const httpCode = mCode ? Number(mCode[1]) : 0
+          const mExit = execErr
+            ? String((execErr && (execErr.message || execErr)) || execErr).match(
+                /exit status (\d+)/,
+              )
+            : null
+          const exitCod = execErr ? (mExit ? mExit[1] : '?') : '0'
+          console.log(
+            '[nfe-transmit] BISECT ' +
+              n +
+              ': ' +
+              desc +
+              ' → HTTP ' +
+              httpCode +
+              ' / exit ' +
+              exitCod,
+          )
+          const bodyB = mCode ? outB.slice(0, mCode.index) : outB
+          const cStatB = (bodyB.match(/<cStat>\s*(\d{3})\s*<\/cStat>/) || [])[1] || ''
+          const motivoB = (bodyB.match(/<xMotivo>([\s\S]*?)<\/xMotivo>/) || [])[1] || ''
+          if (cStatB || (bodyB && httpCode !== 400)) {
+            console.log(
+              '[nfe-transmit] BISECT ' +
+                n +
+                ' — corpo: ' +
+                String(bodyB).replace(/\s+/g, ' ').trim().slice(0, 120),
+            )
+          }
+          const run = {
+            n: n,
+            desc: desc,
+            httpCode: httpCode,
+            exitCode: exitCod,
+            execErr: !!execErr,
+            cStat: cStatB,
+            motivo: motivoB,
+          }
+          bisectRuns.push(run)
+          return run
+        }
+        console.log(
+          '[nfe-transmit] BISSEÇÃO DE TRANSPORTE: 5 testes antes da transmissão real (alvo mínimo: NfeStatusServico4, cUF=' +
+            bisectCuf +
+            ')',
+        )
+        bisectRun(1, 'GET .asmx sem corpo/sem cert', [])
+        const bisectHdrs = [
+          '-H',
+          'Content-Type: application/soap+xml; charset=utf-8; action="' + bisectAction + '"',
+          '-H',
+          'Expect:',
+          '-H',
+          'Accept: application/soap+xml',
+        ]
+        const bisectPost = bisectHdrs.concat(['--data-raw', bisectEnv])
+        bisectRun(
+          2,
+          'POST mínimo SOAP 1.2 SEM cert (consStatServ cUF=' + bisectCuf + ')',
+          bisectPost,
+        )
+        let bisectCertArgs = []
+        if (p12CertArg) {
+          bisectCertArgs = ['--cert', p12CertArg].concat(
+            Array.isArray(p12DataArgs) ? p12DataArgs : [],
+          )
+        } else if (relCert && relKey) {
+          bisectCertArgs = ['--cert', relCert, '--key', relKey]
+        }
+        if (bisectCertArgs.length) {
+          bisectRun(3, 'POST mínimo SOAP 1.2 COM cert (.pfx)', bisectCertArgs.concat(bisectPost))
+          bisectRun(
+            4,
+            'POST mínimo COM cert + --tlsv1.2',
+            bisectCertArgs.concat(['--tlsv1.2'], bisectPost),
+          )
+        } else {
+          console.log('[nfe-transmit] BISECT 3/4: PULADOS (sem .pfx/senha nem PEM para o mTLS)')
+        }
+        if (p12CertArg || (relCert && relKey)) {
+          const bisectCtAuth =
+            'application/soap+xml; charset=utf-8; action="' + soapActionSemAspas + '"'
+          bisectRun(
+            5,
+            'POST envelope COMPLETO real (referência)',
+            bisectCertArgs
+              .concat(['-H', 'Content-Type: ' + bisectCtAuth, '-H', 'Expect:'])
+              .concat(['--data-raw', soapBody]),
+            url,
+          )
+        }
+        // DESFECHO da bisseção: em qual teste apareceu o PRIMEIRO resultado
+        // ≠400 e o que isso isola (rede/TLS/cert/conteúdo). Uma linha, chunked
+        // em 150 chars.
+        let primeiroOk = null
+        for (let bi2 = 0; bi2 < bisectRuns.length; bi2++) {
+          const x = bisectRuns[bi2]
+          if (!x.execErr && x.httpCode > 0 && x.httpCode !== 400) {
+            primeiroOk = x
+            break
+          }
+        }
+        const isolamentoDe = {
+          1: 'rede/TLS e roteamento OK (o próprio GET passa) — o 400 nasce na camada de POST',
+          2: 'camada HTTP pura sem certificado OK — o 400 vem do nível TLS/certificado mTLS ou do conteúdo',
+          3: 'o mTLS com o .pfx muda o resultado — isola o CERTIFICADO (teste 2 sem cert deu 400)',
+          4: 'a versão TLS explícita muda o resultado — problema na NEGOCIAÇÃO TLS',
+          5: 'o envelope COMPLETO real diverge dos mínimos — isola o CONTEÚDO do SOAP de autorização',
+        }
+        if (primeiroOk) {
+          bisectNotaTransporte =
+            'primeiro resultado ≠400 no TESTE ' +
+            primeiroOk.n +
+            ' (' +
+            primeiroOk.desc +
+            ') → HTTP ' +
+            primeiroOk.httpCode +
+            ' ⇒ ' +
+            (isolamentoDe[primeiroOk.n] || 'camada isolada')
+          if (primeiroOk.cStat) {
+            bisectNotaTransporte +=
+              ' | cStat=' + primeiroOk.cStat + (primeiroOk.motivo ? ' ' + primeiroOk.motivo : '')
+          }
+        } else {
+          const t1 = bisectRuns[0] || null
+          if (!t1) {
+            bisectNotaTransporte = 'nenhum teste executou (curl indisponível?)'
+          } else if (t1.execErr || t1.httpCode === 0) {
+            bisectNotaTransporte =
+              'falha já no TESTE 1 (GET sem SOAP, exit ' +
+              t1.exitCode +
+              ') ⇒ problema de REDE/TLS — nem GET chega ao servidor'
+          } else if (t1.httpCode === 400) {
+            bisectNotaTransporte =
+              'TODOS os testes deram HTTP 400, INCLUSIVE o GET (sem SOAP) ⇒ bloqueio a MONTANTE da SEFAZ (possível bloqueio do IP/datacenter da Skip Cloud pela SEFAZ RS)'
+          } else {
+            let falhasPost = 0
+            for (let bi3 = 1; bi3 < bisectRuns.length; bi3++) {
+              if (bisectRuns[bi3].execErr || bisectRuns[bi3].httpCode === 0) falhasPost++
+            }
+            bisectNotaTransporte =
+              'GET respondeu HTTP ' +
+              t1.httpCode +
+              ' mas TODO POST devolveu 400 (mesmo mínimo, sem certificado) ⇒ o IIS rejeita o POST na camada HTTP antes do SOAP — não é o conteúdo nem o certificado' +
+              (falhasPost ? ' | ' + falhasPost + ' POST(s) também falharam no transporte' : '')
+          }
+        }
+        logChunked('DESFECHO BISECT', bisectNotaTransporte, 0, 150)
         // 0.0.328 — TESTE DE ISOLAMENTO DE STATUS — roda em PRIMEIRO LUGAR
         // (antes de qualquer variante de AUTORIZAÇÃO) e SEMPRE que o probe
         // estiver configurado. O envelope consStatServ (NFeStatusServico4,
@@ -5896,7 +6106,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             ' na variante ' +
             (r.label || variantes),
         )
-        return { statusCode: r.httpCode, body: r.body }
+        // 0.0.333 — a nota da BISSEÇÃO sobe junto: quem recebe (soapSend) a
+        // inclui no erro que chega ao modal quando o 400 persistir.
+        return { statusCode: r.httpCode, body: r.body, bisectNota: bisectNotaTransporte }
       } catch (errPipe) {
         // FIX 0.0.325/0.0.327 — o erro BRUTO da exceção vai direto ao log e o
         // DESFECHO por variante é emitido AQUI TAMBÉM (agora visível: hoisted
@@ -6081,7 +6293,13 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       console.log('[nfe-transmit] fallback curl retornou HTTP ' + resp.statusCode)
     }
     if (resp.statusCode >= 400) {
-      throw new Error('HTTP ' + resp.statusCode + ' da SEFAZ: ' + String(resp.body).slice(0, 300))
+      // 0.0.333 — quando o 400 persistir, o DESFECHO da BISSEÇÃO (primeiro
+      // teste ≠400 e o que isola) vai na mensagem que chega ao modal — o
+      // cStat/motivo de um teste mínimo bem-sucedido aparece ao usuário.
+      const notaBisect = resp && resp.bisectNota ? ' || BISSEÇÃO: ' + resp.bisectNota : ''
+      throw new Error(
+        'HTTP ' + resp.statusCode + ' da SEFAZ: ' + String(resp.body).slice(0, 300) + notaBisect,
+      )
     }
     return String(resp.body)
   }
