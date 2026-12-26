@@ -4045,6 +4045,57 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     // na 0.0.314 — inútil com o -k aprovado).
     // 0.0.320 — UTF-8 SEM BOM: o envelope vai INLINE no --data-raw; um BOM
     // (U+FEFF) no início do XML deformaria o body HTTP (IIS → 400).
+    // 0.0.335 — CAUSA RAIZ DO 400 SECO (prova 2026-12-26 22:24 UTC, CORPO HEX
+    // "31383330..." = "1830"): o corpo do POST chegava ao HTTP.sys com um
+    // PREFIXO DE TAMANHO/chunk (hex "1830" = 6192) gravado ANTES do "<?xml" —
+    // framing chunked (size-hex + CRLF) vazado PARA DENTRO do corpo. Corpo que
+    // começa com "1830" não é XML: o IIS responde 400 "Bad Request" (text/html,
+    // 12 chars) antes de qualquer processamento SOAP — explica TODOS os 400 das
+    // rodadas anteriores (todas as variantes, P12/micro/bisect). Fix: strip do
+    // prefixo NESTE ponto único de entrada do corpo (vale para o $http.send
+    // PRIMEIRO transporte E para o fallback curl, que recebe o mesmo soapBody):
+    // se após o strip o corpo começa com "<?xml", loga a PROVA do defeito; se
+    // já era limpo, a linha fica em silêncio (sem ruído no log).
+    {
+      const _bodyIn = String(soapBody || '')
+      let _body = _bodyIn
+      // forma A: "XXXX;...\r\n<xml" (token chunk-size com ext) e forma B:
+      // "XXXX\r\n<xml" — size em hex seguido de CRLF/LF imediatamente antes do
+      // "<?xml" (o traço do início delimita o CRLF do framing, não do XML).
+      let m = _body.match(/^([0-9A-Fa-f]{1,8})(?:;[^\r\n]*)?\r?\n(?=\s*<\?xml)/)
+      if (!m) m = _body.match(/^[0-9A-Fa-f]{1,8}\r\n(?=\s*<\?xml)/)
+      if (m && m.index === 0) {
+        _body = _body.slice(m[0].length)
+        console.log(
+          '[nfe-transmit] FIX 0.0.335 — PREFIXO DE CHUNK/LEN removido do corpo do POST: "' +
+            m[0].replace(/\r/g, '\\r').replace(/\n/g, '\\n') +
+            '" (' +
+            m[0].length +
+            ' bytes) antes de "<?xml" — era o framing chunked vazado no corpo, causa do HTTP 400 seco da SEFAZ',
+        )
+      }
+      // framing chunked COMPLETO prefixado (não termina em XML): descarta tudo
+      // antes do primeiro "<?xml" — o corpo de um POST SOAP NFe é 100% XML.
+      if (_body.indexOf('<?xml') > 0) {
+        console.log(
+          '[nfe-transmit] FIX 0.0.335 — ' +
+            _body.indexOf('<?xml') +
+            ' byte(s) estranho(s) ANTES de "<?xml" descartado(s) do corpo do POST (framing chunked/lixo de transporte)',
+        )
+        _body = _body.slice(_body.indexOf('<?xml'))
+      }
+      soapBody = _body
+      // PROVA (aceite 1): o CORPO TEXTO do log passa a começar com "<?xml".
+      // (chars JS — utf8ByteLengthOf vive em soapSendCurl, outro escopo)
+      console.log(
+        '[nfe-transmit] CORPO DO POST (prova 0.0.335): ' +
+          JSON.stringify(String(soapBody || '').slice(0, 40)) +
+          ' (' +
+          String(soapBody || '').length +
+          ' chars) — deve começar com "<?xml version="',
+      )
+    }
+    // fim do strip do prefixo de chunk
     soapBody = String(soapBody || '').replace(/^\uFEFF/, '')
 
     function findBinLocal(candidates) {
