@@ -2975,16 +2975,46 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     }
     return 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4'
   }
-  function buildSoapEnvelope(signedXml, urls) {
+  // 0.0.331 — SOAP Header OBRIGATÓRIO do webservice NFe 4.00 (causa raiz
+  // FINAL do 400 seco: mesmo com o xmlns do <nfeDadosMsg> corrigido na
+  // 0.0.330, o IIS devolvia "Bad Request" seco — o handler .NET do .asmx só
+  // é invocado com o <nfeCabecMsg> (cUF + versaoDados) no <soap12:Header>;
+  // sem ele o pedido é rejeitado ANTES de processar o Body). Referência
+  // canônica: repo público stoix-dev/sefaz-webservices-postman (SVRS).
+  function nfeCabecMsgXmlOf(serviceUrl, cufCode) {
+    const xmlnsCabec = nfeWsdlNamespaceOf(serviceUrl)
+    const cufLimpo = String(cufCode || '').replace(/\D/g, '')
+    // cUF = código IBGE da UF do EMISSOR; fallback CE=23 (SVRS atende o CE)
+    const cuf = cufLimpo || '23'
+    console.log(
+      '[nfe-transmit] nfeCabecMsg: xmlns="' +
+        xmlnsCabec +
+        '" cUF=' +
+        cuf +
+        (cufLimpo ? ' (UF do emissor)' : ' (FALLBACK CE=23 — UF do emissor ausente)') +
+        ' versaoDados=4.00',
+    )
+    return (
+      '<nfeCabecMsg xmlns="' +
+      xmlnsCabec +
+      '"><cUF>' +
+      cuf +
+      '</cUF><versaoDados>4.00</versaoDados></nfeCabecMsg>'
+    )
+  }
+  function buildSoapEnvelope(signedXml, urls, cufOverride) {
     const nfe = extractNfe(signedXml)
     // 0.0.330 — o <nfeDadosMsg> recebe o namespace WSDL do serviço de
     // destino (NFeAutorizacao4 aqui); o <enviNFe> interno mantém o
     // namespace do leiaute (http://www.portalfiscal.inf.br/nfe).
+    // 0.0.331 — e o <soap12:Header> deixa de ser vazio: leva o
+    // <nfeCabecMsg> OBRIGATÓRIO (cUF do emissor + versaoDados 4.00).
     const xmlnsDados = nfeWsdlNamespaceOf(urls && urls.nfeAutorizacao)
+    const cabecMsg = nfeCabecMsgXmlOf(urls && urls.nfeAutorizacao, cufOverride)
     console.log(
       '[nfe-transmit] envelope SOAP: <nfeDadosMsg xmlns="' +
         xmlnsDados +
-        '"> (namespace WSDL do serviço de destino — correção 0.0.330 do 400 seco)',
+        '"> + <nfeCabecMsg> no Header (namespace WSDL do serviço de destino — correções 0.0.330/0.0.331 do 400 seco)',
     )
     const body = [
       '<nfeDadosMsg xmlns="' + xmlnsDados + '">',
@@ -3000,7 +3030,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       '<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ',
       'xmlns:xsd="http://www.w3.org/2001/XMLSchema" ',
       'xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">',
-      '<soap12:Header/>',
+      '<soap12:Header>' + cabecMsg + '</soap12:Header>',
       '<soap12:Body>' + body + '</soap12:Body>',
       '</soap12:Envelope>',
     ].join('')
@@ -4449,6 +4479,26 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             req.bodyBytes +
             ' bytes)',
         )
+        // 0.0.331 — prova do SOAP Header obrigatório na COMPARAÇÃO CANÔNICA:
+        // o corpo do pedido TEM de abrir com <nfeCabecMsg> (cUF +
+        // versaoDados) — sem ele o IIS responde 400 seco antes de processar
+        // o Body (causa raiz 0.0.330/0.0.331).
+        const corpoDiag = String(req.bodyFirstChars || '')
+        const mCufHdr = corpoDiag.match(/<cUF>\s*(\d{2})\s*<\/cUF>/)
+        if (corpoDiag.indexOf('<nfeCabecMsg') >= 0) {
+          out.push(
+            'nfeCabecMsg: OK (SOAP Header presente' +
+              (mCufHdr ? ', cUF=' + mCufHdr[1] : '') +
+              (corpoDiag.indexOf('<versaoDados>4.00</versaoDados>') >= 0
+                ? ', versaoDados=4.00'
+                : '') +
+              ')',
+          )
+        } else {
+          out.push(
+            'nfeCabecMsg: AUSENTE no corpo do pedido — IIS/.NET responde 400 seco (Header obrigatório NFe 4.00)',
+          )
+        }
         out.push('User-Agent: ' + (hasUA || 'AUSENTE'))
         out.push(
           'Total de headers enviados: ' +
@@ -5210,12 +5260,17 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             // MESMO tratamento: namespace WSDL do PRÓPRIO serviço
             // (NfeStatusServico4) — era o mesmo defeito da autorização.
             const stNsDados = nfeWsdlNamespaceOf(statusProbe.url)
+            // 0.0.331 — o probe de status TAMBÉM leva o <nfeCabecMsg>
+            // OBRIGATÓRIO no <soap12:Header> (mesma causa raiz do 400 seco);
+            // cUF do probe com fallback CE=23 e log do valor (em
+            // nfeCabecMsgXmlOf).
+            const stCabecMsg = nfeCabecMsgXmlOf(statusProbe.url, statusProbe.cuf)
             const stEnvelope = [
               '<?xml version="1.0" encoding="UTF-8"?>',
               '<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ',
               'xmlns:xsd="http://www.w3.org/2001/XMLSchema" ',
               'xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">',
-              '<soap12:Header/>',
+              '<soap12:Header>' + stCabecMsg + '</soap12:Header>',
               '<soap12:Body><nfeDadosMsg xmlns="' +
                 stNsDados +
                 '"><consStatServ xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">' +
@@ -5363,8 +5418,16 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         const microVenceuDe = (rr) =>
           !!rr && !rr.execErr && (rr.httpCode !== 400 || /<[a-zA-Z]/.test(rr.body || ''))
         if (r && !r.execErr && r.httpCode === 400 && !microVenceuDe(r)) {
+          // 0.0.331 — MICRO-6 (namespace/action SEM "www."): o WSDL canônico
+          // da SVRS usa http://portalfiscal.inf.br/nfe/wsdl/... (sem www) —
+          // desambigua de uma vez se o "www." do namespace for resíduo do
+          // 400. Envelope derivado do canônico por troca SOMENTE do prefixo
+          // "/wsdl/" (o namespace do leiaute, sem "/wsdl/", não é tocado).
+          const soapBodySemWww = String(soapBody)
+            .split('http://www.portalfiscal.inf.br/nfe/wsdl/')
+            .join('http://portalfiscal.inf.br/nfe/wsdl/')
           console.log(
-            '[nfe-transmit] micro-variantes HTTP: HTTP 400 seco persistiu — testando 5 micro-variantes com o mesmo mTLS P12 sobre a base SOAP 1.2 (--http1.1, --http1.0, SOAPAction header sem aspas, Content-Type sem espaço, Content-Type sem action=)',
+            '[nfe-transmit] micro-variantes HTTP: HTTP 400 seco persistiu — testando 6 micro-variantes com o mesmo mTLS P12 sobre a base SOAP 1.2 (--http1.1, --http1.0, SOAPAction header sem aspas, Content-Type sem espaço, Content-Type sem action=, namespace/action sem www.)',
           )
           const microList = [
             { label: 'MICRO-1:http1.1', httpVer: '--http1.1' },
@@ -5384,17 +5447,25 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               label: 'MICRO-5:ct-sem-action',
               contentType: 'application/soap+xml; charset=utf-8',
             },
+            // 0.0.331 — namespace/action SEM o "www." (WSDL canônico) + o
+            // envelope com o xmlns do wrapper/nfeCabecMsg trocado na mesma
+            // medida (dataArgs próprio — ver mvDataArgs no loop abaixo).
+            {
+              label: 'MICRO-6:ns-sem-www',
+              contentType:
+                'application/soap+xml; charset=utf-8; action="http://portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4/nfeAutorizacaoLote"',
+              dataArgs: p12DataArgs.concat(['--data-raw', soapBodySemWww]),
+            },
           ]
           for (let mi = 0; mi < microList.length; mi++) {
             if (microVenceuDe(r)) break
             const mv = microList[mi]
-            r = runCurlOnce(
-              'P12+' + mv.label,
-              p12CertArg,
-              null,
-              p12DataArgs.concat(['--data-raw', soapBody]),
-              mv,
-            )
+            // 0.0.331 — mv.dataArgs (MICRO-6) leva o envelope com o namespace
+            // SEM www.; as demais continuam com o envelope canônico.
+            const mvDataArgs = Array.isArray(mv.dataArgs)
+              ? mv.dataArgs
+              : p12DataArgs.concat(['--data-raw', soapBody])
+            r = runCurlOnce('P12+' + mv.label, p12CertArg, null, mvDataArgs, mv)
             variantes = variantes + '+' + mv.label
             console.log(
               '[nfe-transmit] micro-variante ' +
@@ -6058,7 +6129,20 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     let pemCertPath = ''
     let pemKeyPath = ''
     try {
-      soap = buildSoapEnvelope(signed, urls)
+      // 0.0.331 — cUF do <nfeCabecMsg> derivado da UF do EMISSOR nos dados
+      // fiscais da nota (emit_data.uf / city_code); fallback CE=23 fica
+      // dentro de nfeCabecMsgXmlOf (com log do valor usado).
+      let emitDataCabec = {}
+      try {
+        emitDataCabec = jsonOf(note.get('emit_data')) || {}
+      } catch (errEmitCabec) {
+        emitDataCabec = {}
+      }
+      soap = buildSoapEnvelope(
+        signed,
+        urls,
+        ufToCode(emitDataCabec.uf || emitDataCabec.city_code || ''),
+      )
 
       const pfxDir = String(pfxData.path || '').replace(/\/[^/]+$/, '')
       // SOMENTE caminhos RELATIVOS (padrão NFS-e): o tempDir ABSOLUTO foi
