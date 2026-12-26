@@ -4173,6 +4173,35 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         }
       }
       const soapActionSemAspas = String(soapActionHdr || '').replace(/^"+|"+$/g, '')
+      // 0.0.329 — comprimento em BYTES UTF-8 de uma string JS (equivalente a
+      // Buffer.byteLength(s, 'utf8') — NÃO há Buffer no goja). Conta surrogates
+      // altos+baixos como 1 codepoint de 4 bytes; surrogate órfão conta como
+      // replacement (3 bytes). Usado pela PROVA CONTENT-LENGTH abaixo.
+      function utf8ByteLengthOf(s) {
+        const str = String(s || '')
+        let bytes = 0
+        for (let i = 0; i < str.length; i++) {
+          const c = str.charCodeAt(i)
+          if (c >= 0xd800 && c <= 0xdbff) {
+            const d = i + 1 < str.length ? str.charCodeAt(i + 1) : 0
+            if (d >= 0xdc00 && d <= 0xdfff) {
+              bytes += 4
+              i++
+            } else {
+              bytes += 3
+            }
+          } else if (c >= 0xdc00 && c <= 0xdfff) {
+            bytes += 3
+          } else if (c < 0x80) {
+            bytes += 1
+          } else if (c < 0x800) {
+            bytes += 2
+          } else {
+            bytes += 3
+          }
+        }
+        return bytes
+      }
       // ================================================================
       // DIAGNÓSTICO 0.0.326 — EXTRAÇÃO DO PEDIDO HTTP DO TRACE-ASCII
       // O trace escrito pelo curl já é relido via readBackStringOf.
@@ -4585,6 +4614,38 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             soapBody.length +
             ' chars, UTF-8 sem BOM (strip de U+FEFF em soapSend), passado como ELEMENTO DO ARRAY de args do $os.cmd (sem shell; gravação em arquivo REPROVADA nesta VM — exit 26 provado)',
         )
+        // 0.0.329 — PROVA CONTENT-LENGTH (só números, nada sensível): compara o
+        // comprimento em CARACTERES JS do envelope com o seu comprimento em
+        // BYTES UTF-8 — é este último que o curl usa no Content-Length que ele
+        // mesmo calcula (a partir de 0.0.329 o hook NÃO sobrescreve mais o
+        // Content-Length; o envio manual de CL calculado em chars é o suspeito
+        // do 400 seco do HTTP.sys do IIS). Se os números divergirem, a
+        // hipótese "CL em chars ≠ corpo em bytes" fica PROVADA no log; se
+        // coincidirem (envelope 100% ASCII), a causa do 400 está em outro
+        // lugar e a linha mostra isso explicitamente.
+        try {
+          const envBytes = utf8ByteLengthOf(soapBody)
+          console.log(
+            '[nfe-transmit] PROVA CONTENT-LENGTH: envelope autorização — ' +
+              soapBody.length +
+              ' chars (JS) vs ' +
+              envBytes +
+              ' bytes (UTF-8 real, Buffer.byteLength) — divergência confirma a hipótese do 400 seco; o Content-Length que o curl calcula sozinho vale ' +
+              envBytes +
+              (envBytes === soapBody.length
+                ? ' (IGUAL aos chars: envelope ASCII puro, hipótese DESCARTADA para este pedido)'
+                : ' (DIFERENTE dos chars: hipótese CONFIRMADA)'),
+          )
+        } catch (errClProof) {
+          console.log(
+            '[nfe-transmit] PROVA CONTENT-LENGTH: falhou ao calcular (' +
+              String((errClProof && (errClProof.message || errClProof)) || errClProof).slice(
+                0,
+                160,
+              ) +
+              ') — segue sem a prova',
+          )
+        }
         // 0.0.316 — comando mascarado: o valor de --cert pode ser "<pfx>:<senha>"
         // (variante P12) — a parte após ":" NUNCA vai ao log; --key e --pass
         // também ficam mascarados. O resto (flags, caminhos, url) vai visível.
@@ -5135,6 +5196,28 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
                 statusProbe.url +
                 ' com a MESMA variante P12 (curl, .pfx por caminho, -k, Content-Type SOAP 1.2); roda ANTES das variantes de autorização',
             )
+            // 0.0.329 — PROVA CONTENT-LENGTH do envelope de STATUS (só números):
+            // chars JS vs bytes UTF-8 — o CL que o curl calcula sozinho é o de
+            // BYTES; se divergir dos chars, confirma a hipótese do 400 seco.
+            try {
+              const stBytes = utf8ByteLengthOf(stEnvelope)
+              console.log(
+                '[nfe-transmit] PROVA CONTENT-LENGTH (ISOLAMENTO STATUS): envelope consStatServ — ' +
+                  stEnvelope.length +
+                  ' chars (JS) vs ' +
+                  stBytes +
+                  ' bytes (UTF-8 real)' +
+                  (stBytes === stEnvelope.length
+                    ? ' (IGUAL: ASCII puro, hipótese DESCARTADA para este pedido)'
+                    : ' (DIFERENTE: hipótese CONFIRMADA)'),
+              )
+            } catch (errStCl) {
+              console.log(
+                '[nfe-transmit] PROVA CONTENT-LENGTH (ISOLAMENTO STATUS): falhou ao calcular (' +
+                  String((errStCl && (errStCl.message || errStCl)) || errStCl).slice(0, 160) +
+                  ') — segue sem a prova',
+              )
+            }
             // STATUS-1: Content-Type SOAP 1.2 com action= embutido (canônico do
             // NFeStatusServico4) — targetUrlArg EXPLÍCITO (5º arg).
             const statusCt =
@@ -5477,6 +5560,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           // externas). O header SOAPAction cru é de SOAP 1.1 — NÃO é enviado
           // junto de application/soap+xml (o ASP.NET responde 400 seco antes
           // de ler o SOAP — provado pelo trace-ascii da 0.0.323).
+          // 0.0.329 — REGRA DA CASA: NUNCA colocar "Content-Length" aqui. O
+          // cliente HTTP do Go ($http.send) calcula o CL em BYTES reais do
+          // corpo sozinho; um CL manual calculado em chars JS diverge quando o
+          // envelope tem acentos (UTF-8 multibyte) e o HTTP.sys do IIS
+          // devolve 400 seco antes de qualquer processamento.
           'Content-Type':
             'application/soap+xml; charset=utf-8; action="' +
             String(soapAction || '').replace(/^"+|"+$/g, '') +
