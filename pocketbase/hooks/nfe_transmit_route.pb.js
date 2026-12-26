@@ -4132,6 +4132,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       pfxPass,
       folhaPem,
       soapActionHdr,
+      diagCompanyId,
+      debugDiag,
     ) {
       // 0.0.324 — CORREÇÃO DA CAUSA RAIZ DO HTTP 400 SECO: o envelope montado
       // por buildSoapEnvelope é SOAP 1.2 (soap12:Envelope,
@@ -4253,30 +4255,34 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         if (execErr) {
           const msgCat = String((execErr && (execErr.message || execErr)) || execErr)
           const mExit = msgCat.match(/exit status (\d+)/)
+          if (debugDiag) {
+            console.log(
+              '[nfe-transmit] fallback curl — legibilidade (cat, processo separado): ' +
+                label +
+                '=' +
+                p +
+                ' → cat FALHOU exit=' +
+                (mExit ? mExit[1] : '?') +
+                ' (' +
+                statDiagOf(p) +
+                ') || ' +
+                msgCat.slice(0, 200),
+            )
+          }
+          return nada
+        }
+        const content = cmdOutToString(raw)
+        if (debugDiag) {
           console.log(
             '[nfe-transmit] fallback curl — legibilidade (cat, processo separado): ' +
               label +
               '=' +
               p +
-              ' → cat FALHOU exit=' +
-              (mExit ? mExit[1] : '?') +
-              ' (' +
-              statDiagOf(p) +
-              ') || ' +
-              msgCat.slice(0, 200),
+              ' → cat OK exit=0, ' +
+              content.length +
+              ' bytes lidos',
           )
-          return nada
         }
-        const content = cmdOutToString(raw)
-        console.log(
-          '[nfe-transmit] fallback curl — legibilidade (cat, processo separado): ' +
-            label +
-            '=' +
-            p +
-            ' → cat OK exit=0, ' +
-            content.length +
-            ' bytes lidos',
-        )
         return { ok: true, bytes: content.length, content: content }
       }
       const catCertAbs = catProveOf('cert(abs)', absCert)
@@ -4857,12 +4863,74 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           )
         }
       }
+      // 0.0.337 — MEMÓRIA DURÁVEL DA BISSEÇÃO (coleção nfe_diag, migration
+      // 0086): grava/atualiza UM registro com o status HTTP de cada teste
+      // BISECT 1–9, a variante vencedora (quando conhecida) e o texto do
+      // DESFECHO — o resultado passa a ser lido por query do banco, imune ao
+      // truncamento do stream de logs. NUNCA lança (falha da coleção não
+      // derruba a transmissão) e NUNCA grava senha (bisectRuns/variantes não
+      // contêm segredo — a senha do .pfx jamais entra aqui).
+      let diagRecordId = ''
+      const writeNfeDiagRecord = (extraVerdict) => {
+        try {
+          const col = $app.findCollectionByNameOrId('nfe_diag')
+          const runs = Array.isArray(bisectRuns) ? bisectRuns : []
+          const parts = []
+          for (let ri = 0; ri < runs.length; ri++) {
+            const rr = runs[ri] || {}
+            let st = rr.execErr
+              ? 'exit ' + String(rr.exitCode || '?')
+              : 'HTTP ' + String(rr.httpCode || 0)
+            if (rr.cStat) st += ' cStat=' + rr.cStat
+            parts.push(rr.n + ':' + String(rr.desc || '') + '=' + st)
+          }
+          const detail = parts.join(' | ').slice(0, 19000)
+          let vencedora = String(variantes || '')
+          if (r && r.label) vencedora = (vencedora ? vencedora + '+' : '') + r.label
+          const verdict = String(
+            (bisectNotaTransporte || '') + (extraVerdict ? ' || ' + extraVerdict : ''),
+          ).slice(0, 19000)
+          let rec = null
+          if (diagRecordId) {
+            try {
+              rec = $app.findRecordById('nfe_diag', diagRecordId)
+            } catch (errRec) {
+              rec = null
+            }
+          }
+          if (!rec) rec = new Record(col)
+          rec.set('company', String(diagCompanyId || ''))
+          rec.set(
+            'test',
+            'BISECT 1-9' + (vencedora ? ' | vencedora=' + vencedora : ' | sem variante vencedora'),
+          )
+          rec.set(
+            'status',
+            r ? (r.execErr ? 'exit' : 'HTTP ' + String(r.httpCode || 0)) : 'sem-transmissao',
+          )
+          rec.set('exit', runs.length > 0 ? 'testes executados: ' + runs.length : 'nenhum')
+          rec.set('detail', detail)
+          rec.set('verdict', verdict)
+          $app.save(rec)
+          diagRecordId = rec.id
+        } catch (errDiagRec) {
+          console.log(
+            '[nfe-transmit] nfe_diag: gravação do veredito falhou (transmissão segue): ' +
+              String((errDiagRec && (errDiagRec.message || errDiagRec)) || errDiagRec).slice(
+                0,
+                160,
+              ),
+          )
+        }
+      }
       try {
-        console.log(
-          '[nfe-transmit] fallback curl — envelope SOAP INLINE (--data-raw, 0.0.320): ' +
-            soapBody.length +
-            ' chars, UTF-8 sem BOM (strip de U+FEFF em soapSend), passado como ELEMENTO DO ARRAY de args do $os.cmd (sem shell; gravação em arquivo REPROVADA nesta VM — exit 26 provado)',
-        )
+        if (debugDiag) {
+          console.log(
+            '[nfe-transmit] fallback curl — envelope SOAP INLINE (--data-raw, 0.0.320): ' +
+              soapBody.length +
+              ' chars, UTF-8 sem BOM (strip de U+FEFF em soapSend), passado como ELEMENTO DO ARRAY de args do $os.cmd (sem shell; gravação em arquivo REPROVADA nesta VM — exit 26 provado)',
+          )
+        }
         // 0.0.332 — WSDL LIVE (item 2): ANTES das variantes, baixar o contrato
         // real do serviço (GET simples via curl, SEM mTLS; falha → segue sem
         // bloquear) e extrair o namespace real do elemento nfeCabecMsg
@@ -5160,45 +5228,47 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           // nfeAutorizacaoLote; /ws/NfeStatusServico/NFeStatusServico4.asmx só
           // com envelope consStatServ. Divergência é AVISO no log (não muda o
           // desfecho do fluxo).
-          try {
-            let envStr = ''
-            for (let da = 0; da < dataArgs.length - 1; da++) {
-              if (String(dataArgs[da]) === '--data-raw') {
-                envStr = String(dataArgs[da + 1])
-                break
+          if (debugDiag) {
+            try {
+              let envStr = ''
+              for (let da = 0; da < dataArgs.length - 1; da++) {
+                if (String(dataArgs[da]) === '--data-raw') {
+                  envStr = String(dataArgs[da + 1])
+                  break
+                }
               }
-            }
-            const isAuthUrl = alvoUrl.indexOf('/NfeAutorizacao/') >= 0
-            const isStatusUrl = alvoUrl.indexOf('/NfeStatusServico/') >= 0
-            if (isAuthUrl && envStr) {
-              if (envStr.indexOf('nfeAutorizacaoLote') < 0) {
-                console.log(
-                  '[nfe-transmit] AVISO coerência AUTORIZAÇÃO: URL ' +
-                    alvoUrl +
-                    ' mas envelope SEM nfeAutorizacaoLote — pedido MISTURADO',
-                )
-              } else {
-                console.log(
-                  '[nfe-transmit] coerência AUTORIZAÇÃO OK: ' +
-                    alvoUrl +
-                    ' + envelope nfeAutorizacaoLote',
-                )
+              const isAuthUrl = alvoUrl.indexOf('/NfeAutorizacao/') >= 0
+              const isStatusUrl = alvoUrl.indexOf('/NfeStatusServico/') >= 0
+              if (isAuthUrl && envStr) {
+                if (envStr.indexOf('nfeAutorizacaoLote') < 0) {
+                  console.log(
+                    '[nfe-transmit] AVISO coerência AUTORIZAÇÃO: URL ' +
+                      alvoUrl +
+                      ' mas envelope SEM nfeAutorizacaoLote — pedido MISTURADO',
+                  )
+                } else {
+                  console.log(
+                    '[nfe-transmit] coerência AUTORIZAÇÃO OK: ' +
+                      alvoUrl +
+                      ' + envelope nfeAutorizacaoLote',
+                  )
+                }
               }
-            }
-            if (isStatusUrl && envStr) {
-              if (envStr.indexOf('<consStatServ') < 0) {
-                console.log(
-                  '[nfe-transmit] AVISO coerência STATUS: URL ' +
-                    alvoUrl +
-                    ' mas envelope SEM consStatServ — pedido MISTURADO',
-                )
-              } else {
-                console.log(
-                  '[nfe-transmit] coerência STATUS OK: ' + alvoUrl + ' + envelope consStatServ',
-                )
+              if (isStatusUrl && envStr) {
+                if (envStr.indexOf('<consStatServ') < 0) {
+                  console.log(
+                    '[nfe-transmit] AVISO coerência STATUS: URL ' +
+                      alvoUrl +
+                      ' mas envelope SEM consStatServ — pedido MISTURADO',
+                  )
+                } else {
+                  console.log(
+                    '[nfe-transmit] coerência STATUS OK: ' + alvoUrl + ' + envelope consStatServ',
+                  )
+                }
               }
-            }
-          } catch (errCoer) {}
+            } catch (errCoer) {}
+          }
           const tracePath =
             traceDir + '/nfe_trace_' + traceSeq + '_' + $security.randomString(8) + '.txt'
           traceSeq++
@@ -5308,21 +5378,23 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           // chunks de ~260 chars e, se o exec lançou, a exceção COMPLETA em
           // chunks também.
           const mExit = execMsgFull.match(/exit status (\d+)/)
-          if (execErr) {
-            console.log(
-              '[nfe-transmit] fallback curl FALHOU (variante ' +
-                label +
-                ', exceção do exec) — comando: ' +
-                cmdLine +
-                (mExit && mExit[1] === '26' ? EXIT_26_HINT : ''),
-            )
-          } else {
-            console.log(
-              '[nfe-transmit] fallback curl concluído (variante ' +
-                label +
-                ') — comando: ' +
-                cmdLine,
-            )
+          if (debugDiag) {
+            if (execErr) {
+              console.log(
+                '[nfe-transmit] fallback curl FALHOU (variante ' +
+                  label +
+                  ', exceção do exec) — comando: ' +
+                  cmdLine +
+                  (mExit && mExit[1] === '26' ? EXIT_26_HINT : ''),
+              )
+            } else {
+              console.log(
+                '[nfe-transmit] fallback curl concluído (variante ' +
+                  label +
+                  ') — comando: ' +
+                  cmdLine,
+              )
+            }
           }
           console.log(
             '[nfe-transmit] fallback curl exit (variante ' +
@@ -5333,16 +5405,18 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               body.length +
               ' chars)',
           )
-          logChunked(
-            'fallback curl stderr (variante ' + label + ')',
-            stderrOf(out) || '(vazio no combinedOutput)',
-          )
-          logChunked('fallback curl stdout (variante ' + label + ')', stdoutOf(out), 4000)
+          if (debugDiag) {
+            logChunked(
+              'fallback curl stderr (variante ' + label + ')',
+              stderrOf(out) || '(vazio no combinedOutput)',
+            )
+            logChunked('fallback curl stdout (variante ' + label + ')', stdoutOf(out), 4000)
+          }
           // 0.0.319 — os RESPONSE HEADERS HTTP capturados pelo -D - (Server:,
           // pistas do IIS) vão ao log chunked.
           // 0.0.321 — SEM cap (era 2000) e em chunks de 200 chars: o log
           // anterior truncava exatamente no trecho "X-A..." do IIS.
-          if (headersPart) {
+          if (headersPart && debugDiag) {
             logChunked(
               'fallback curl RESPONSE HEADERS (variante ' + label + ')',
               headersPart,
@@ -5354,7 +5428,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           // -sS escreve o body mesmo em erro; aqui separado do marcador do -w).
           // Loga os primeiros ~500 chars em chunks p/ distinguir erro do IIS
           // ("Bad Request" seco) de SOAP Fault da SEFAZ (com cStat/xMotivo).
-          if (httpCode >= 400 && body) {
+          if (httpCode >= 400 && body && debugDiag) {
             logChunked(
               'fallback curl CORPO HTTP ' + httpCode + ' (variante ' + label + ')',
               body,
@@ -5364,60 +5438,65 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           // 0.0.321 — TRACE-ASCII: releitura do arquivo ESCRITO PELO CURL
           // (readBackStringOf funciona para arquivos do curl nesta VM).
           // Mascarando a senha do .pfx ANTES de logar. Chunks de 200 chars.
-          try {
-            const traceRaw = readBackStringOf(tracePath)
-            traceDump = String(traceRaw || '')
-            if (traceDump) {
-              const traceMasked = pfxPassStr ? traceDump.split(pfxPassStr).join('****') : traceDump
-              console.log(
-                '[nfe-transmit] fallback curl TRACE-ASCII (variante ' +
-                  label +
-                  '): ' +
-                  traceDump.length +
-                  ' chars lidos de ' +
-                  tracePath +
-                  ' (senha do .pfx mascarada por ****)',
-              )
-              // 0.0.323 — SÓ as linhas HTTP relevantes vão ao log (sem hex dump
-              // de SSL/TLS): o trace inteiro eram 171 chunks que sepultavam o
-              // resumo. Fallback: 5 primeiras + 40 últimas linhas.
-              const traceRelevante = traceRelevantLinesOf(traceMasked)
-              if (traceRelevante) {
-                logChunked(
-                  'fallback curl TRACE-HTTP (variante ' + label + ')',
-                  traceRelevante,
-                  20000,
-                  300,
+          // 0.0.337 — só com debug=1 (dilúvio de DIAG silenciado por padrão).
+          if (debugDiag) {
+            try {
+              const traceRaw = readBackStringOf(tracePath)
+              traceDump = String(traceRaw || '')
+              if (traceDump) {
+                const traceMasked = pfxPassStr
+                  ? traceDump.split(pfxPassStr).join('****')
+                  : traceDump
+                console.log(
+                  '[nfe-transmit] fallback curl TRACE-ASCII (variante ' +
+                    label +
+                    '): ' +
+                    traceDump.length +
+                    ' chars lidos de ' +
+                    tracePath +
+                    ' (senha do .pfx mascarada por ****)',
                 )
+                // 0.0.323 — SÓ as linhas HTTP relevantes vão ao log (sem hex dump
+                // de SSL/TLS): o trace inteiro eram 171 chunks que sepultavam o
+                // resumo. Fallback: 5 primeiras + 40 últimas linhas.
+                const traceRelevante = traceRelevantLinesOf(traceMasked)
+                if (traceRelevante) {
+                  logChunked(
+                    'fallback curl TRACE-HTTP (variante ' + label + ')',
+                    traceRelevante,
+                    20000,
+                    300,
+                  )
+                } else {
+                  logChunked(
+                    'fallback curl TRACE-HTTP FALLBACK (variante ' + label + ')',
+                    traceFallbackLinesOf(traceMasked),
+                    20000,
+                    300,
+                  )
+                }
               } else {
-                logChunked(
-                  'fallback curl TRACE-HTTP FALLBACK (variante ' + label + ')',
-                  traceFallbackLinesOf(traceMasked),
-                  20000,
-                  300,
+                console.log(
+                  '[nfe-transmit] fallback curl TRACE-ASCII (variante ' +
+                    label +
+                    '): arquivo vazio/ilegível (' +
+                    statDiagOf(tracePath) +
+                    ')',
                 )
               }
-            } else {
+            } catch (errTrace) {
               console.log(
                 '[nfe-transmit] fallback curl TRACE-ASCII (variante ' +
                   label +
-                  '): arquivo vazio/ilegível (' +
-                  statDiagOf(tracePath) +
-                  ')',
+                  '): falha na releitura — ' +
+                  String((errTrace && (errTrace.message || errTrace)) || errTrace).slice(0, 200),
               )
             }
-          } catch (errTrace) {
-            console.log(
-              '[nfe-transmit] fallback curl TRACE-ASCII (variante ' +
-                label +
-                '): falha na releitura — ' +
-                String((errTrace && (errTrace.message || errTrace)) || errTrace).slice(0, 200),
-            )
           }
           // 0.0.320 — sem @arquivo de envelope, exit 26 NÃO é mais tratado como
           // "ENVELOPE ILEGIVEL": cai no tratamento genérico de transporte
           // (FALLBACK_CURL_FALHOU, com a linha "curl: (n) ..." no erro).
-          if (execErr) {
+          if (execErr && debugDiag) {
             logChunked('fallback curl exceção (variante ' + label + ')', execMsgFull)
           }
           variantRuns.push({
@@ -5470,23 +5549,29 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             // --pass (o comando mascarado esconde a senha inteira)
             p12CertArg = relPfx
             p12DataArgs = ['--cert-type', 'P12', '--pass', pfxPassStr]
-            console.log(
-              '[nfe-transmit] fallback curl — variante P12 preparada (senha contém ":" → --pass): --cert ' +
-                relPfx +
-                ' --cert-type P12 --pass <senha-mascarada> || stat: ' +
-                statDiagOf(relPfx),
-            )
+            if (debugDiag) {
+              console.log(
+                '[nfe-transmit] fallback curl — variante P12 preparada (senha contém ":" → --pass): --cert ' +
+                  relPfx +
+                  ' --cert-type P12 --pass <senha-mascarada> || stat: ' +
+                  statDiagOf(relPfx),
+              )
+            }
           } else {
             p12CertArg = relPfx + ':' + pfxPassStr
             p12DataArgs = ['--cert-type', 'P12']
-            console.log(
-              '[nfe-transmit] fallback curl — variante P12 preparada: --cert ' +
-                relPfx +
-                ':<senha-mascarada> --cert-type P12 || stat: ' +
-                statDiagOf(relPfx),
-            )
+            if (debugDiag) {
+              console.log(
+                '[nfe-transmit] fallback curl — variante P12 preparada: --cert ' +
+                  relPfx +
+                  ':<senha-mascarada> --cert-type P12 || stat: ' +
+                  statDiagOf(relPfx),
+              )
+            }
           }
-          catProveOf('p12(rel)', relPfx)
+          if (debugDiag) {
+            catProveOf('p12(rel)', relPfx)
+          }
         } else {
           console.log(
             '[nfe-transmit] fallback curl — variante P12 PULADA (' +
@@ -5701,24 +5786,45 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         //   9: POST SOAP mínimo (mesmo envelope do TESTE 2) para o webservice
         //      de STATUS da SVRS de PRODUÇÃO — compara o comportamento HTTP do
         //      IIS da SEFAZ fora do ambiente homologação.
+        // 0.0.337 — CONTROLES 8/9 com FRAMING LIMPO ("POST normal de
+        // biblioteca"): Content-Length correto em BYTES UTF-8 (o curl calcula
+        // sozinho a partir do --data-raw — nunca chunked, nunca CL em chars),
+        // SEM "Expect: 100-continue" (o "-H Expect:" neutro só o desativa) e
+        // SEM "Transfer-Encoding: chunked". Se este POST limpo der 400 na
+        // SEFAZ enquanto o postman-echo dá 200, a conclusão é bloqueio da
+        // SEFAZ ao IP de datacenter.
+        const ctl8Body = 'ping'
+        console.log(
+          '[nfe-transmit] BISECT 8/9 — framing limpo: Content-Length em bytes UTF-8 (8=' +
+            utf8ByteLengthOf(ctl8Body) +
+            'B, 9=' +
+            utf8ByteLengthOf(bisectEnv) +
+            'B), sem Expect: 100-continue, sem chunked, sem certificado',
+        )
         bisectRun(
           8,
-          'POST controle neutro postman-echo (sem cert)',
-          ['-H', 'Content-Type: text/plain', '-H', 'Expect:', '--data-raw', 'ping'],
+          'POST controle neutro postman-echo (sem cert, framing limpo)',
+          ['-H', 'Content-Type: text/plain', '-H', 'Expect:', '--data-raw', ctl8Body],
           'https://postman-echo.com/post',
         )
         bisectRun(
           9,
-          'POST status SVRS produção sem cert (controle IIS SEFAZ)',
+          'POST status SVRS produção sem cert (controle IIS SEFAZ, framing limpo)',
           bisectHdrs.concat(['--data-raw', bisectEnv]),
           nfeProdStatusUrlOf(bisectUrl),
         )
         // DESFECHO da bisseção: em qual teste apareceu o PRIMEIRO resultado
         // ≠400 e o que isso isola (rede/TLS/cert/conteúdo). Uma linha, chunked
         // em 150 chars.
+        // 0.0.337 — DESFECHO com os CONTROLES EXPLÍCITOS (postman-echo e
+        // status SVRS sem cert): o veredito dos controles NUNCA mais é
+        // apagado pelo primeiroOk do TESTE 1 (bug 0.0.336 — o modal caía no
+        // veredito antigo mesmo com ctl8/ctl9 conclusivos). O isolamento dos
+        // testes 1–7 COMPLEMENTA (nunca substitui) o veredito dos controles.
         let primeiroOk = null
         for (let bi2 = 0; bi2 < bisectRuns.length; bi2++) {
           const x = bisectRuns[bi2]
+          if (x.n >= 8) continue
           if (!x.execErr && x.httpCode > 0 && x.httpCode !== 400) {
             primeiroOk = x
             break
@@ -5746,42 +5852,46 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         }
         const ctl8 = runOf(8)
         const ctl9 = runOf(9)
-        const falhouDe = (r) => !r || r.execErr || r.httpCode === 0
-        if (ctl8 && (ctl8.execErr || (ctl8.httpCode !== 0 && ctl8.httpCode !== 200))) {
-          bisectNotaTransporte =
-            'CONTROLE 8 (postman-echo) → HTTP ' +
+        const falhouDe = (rr) => !rr || rr.execErr || rr.httpCode === 0
+        const estadoDe = (rr) =>
+          !rr
+            ? 'não executou'
+            : falhouDe(rr)
+              ? 'falhou no transporte (exit ' + String(rr.exitCode || '?') + ')'
+              : 'HTTP ' + String(rr.httpCode)
+        const linhaControles =
+          'controle postman-echo: ' +
+          estadoDe(ctl8) +
+          ' / controle status SEFAZ sem cert: ' +
+          estadoDe(ctl9)
+        let vereditoControles = ''
+        if (falhouDe(ctl8)) {
+          vereditoControles =
+            'controle 8 (postman-echo) sem resultado utilizável — veredito segue pelos testes 1–7'
+        } else if (ctl8.httpCode !== 200) {
+          vereditoControles =
+            'EGRESS da VM corrompe/rejeita POST (controle 8 = HTTP ' +
             ctl8.httpCode +
-            ' ⇒ EGRESS da VM corrompe/rejeita POST — problema de rede da nuvem, não do pedido'
-          if (ctl9 && !falhouDe(ctl9)) {
-            bisectNotaTransporte += ' | controle 9 (SVRS prod sem cert): HTTP ' + ctl9.httpCode
-          }
-        } else if (
-          ctl8 &&
-          ctl8.httpCode === 200 &&
-          ctl9 &&
-          !falhouDe(ctl9) &&
-          ctl9.httpCode === 400
-        ) {
-          bisectNotaTransporte =
-            'CONTROLES 8=200 e 9=400: IIS da SEFAZ recusa POST mesmo neutro — barato concluir que é bloqueio a IP de datacenter'
-        } else if (ctl9 && !falhouDe(ctl9) && ctl9.httpCode !== 400) {
-          bisectNotaTransporte =
-            'CONTROLE 9 (SVRS produção sem cert) → HTTP ' +
+            ') — problema de rede da nuvem, não do pedido'
+        } else if (falhouDe(ctl9)) {
+          vereditoControles =
+            'egress OK (controle 8 = HTTP 200) mas controle 9 sem resultado utilizável — veredito segue pelos testes 1–7'
+        } else if (ctl9.httpCode === 400) {
+          vereditoControles =
+            'controle 9 = HTTP 400 com egress OK (controle 8 = 200) ⇒ IIS da SEFAZ recusa até o POST neutro de biblioteca — bloqueio a IP de datacenter (tratativa fora do código: VPN/proxy/rede)'
+        } else {
+          vereditoControles =
+            'controle 9 = HTTP ' +
             ctl9.httpCode +
-            ' (≠400, controle 8=' +
-            (ctl8 ? String(ctl8.httpCode) : '?') +
-            ') ⇒ o POST da VM chega bem à SEFAZ — o problema isola no pedido da AUTORIZAÇÃO'
+            ' (≠400) com egress OK ⇒ o POST da VM chega bem à SEFAZ — o problema isola no pedido da AUTORIZAÇÃO (homologação)'
           if (ctl9.cStat) {
-            bisectNotaTransporte +=
-              ' | cStat=' + ctl9.cStat + (ctl9.motivo ? ' ' + ctl9.motivo : '')
+            vereditoControles += ' | cStat=' + ctl9.cStat + (ctl9.motivo ? ' ' + ctl9.motivo : '')
           }
         }
-        // 0.0.336 — o primeiroOk segue como antes (testes 1–7); os CONTROLES
-        // 8/9 têm os próprios vereditos acima, que os cobrem em TODOS os
-        // cenários (egress quebrado / bloqueio de datacenter / pedido OK).
-        if (primeiroOk && primeiroOk.n < 8) {
-          bisectNotaTransporte =
-            'primeiro resultado ≠400 no TESTE ' +
+        bisectNotaTransporte = linhaControles + ' ⇒ ' + vereditoControles
+        if (primeiroOk) {
+          bisectNotaTransporte +=
+            ' || primeiro resultado ≠400 no TESTE ' +
             primeiroOk.n +
             ' (' +
             primeiroOk.desc +
@@ -5796,28 +5906,29 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         } else {
           const t1 = bisectRuns[0] || null
           if (!t1) {
-            bisectNotaTransporte = 'nenhum teste executou (curl indisponível?)'
+            bisectNotaTransporte += ' || nenhum teste executou (curl indisponível?)'
           } else if (t1.execErr || t1.httpCode === 0) {
-            bisectNotaTransporte =
-              'falha já no TESTE 1 (GET sem SOAP, exit ' +
+            bisectNotaTransporte +=
+              ' || falha já no TESTE 1 (GET sem SOAP, exit ' +
               t1.exitCode +
               ') ⇒ problema de REDE/TLS — nem GET chega ao servidor'
           } else if (t1.httpCode === 400) {
-            bisectNotaTransporte =
-              'TODOS os testes deram HTTP 400, INCLUSIVE o GET (sem SOAP) ⇒ bloqueio a MONTANTE da SEFAZ (possível bloqueio do IP/datacenter da Skip Cloud pela SEFAZ RS)'
+            bisectNotaTransporte +=
+              ' || TODOS os testes deram HTTP 400, INCLUSIVE o GET (sem SOAP) ⇒ bloqueio a MONTANTE da SEFAZ (possível bloqueio do IP/datacenter da Skip Cloud pela SEFAZ RS)'
           } else {
             let falhasPost = 0
             for (let bi3 = 1; bi3 < bisectRuns.length; bi3++) {
               if (bisectRuns[bi3].execErr || bisectRuns[bi3].httpCode === 0) falhasPost++
             }
-            bisectNotaTransporte =
-              'GET respondeu HTTP ' +
+            bisectNotaTransporte +=
+              ' || GET respondeu HTTP ' +
               t1.httpCode +
               ' mas TODO POST devolveu 400 (mesmo mínimo, sem certificado) ⇒ o IIS rejeita o POST na camada HTTP antes do SOAP — não é o conteúdo nem o certificado' +
               (falhasPost ? ' | ' + falhasPost + ' POST(s) também falharam no transporte' : '')
           }
         }
         logChunked('DESFECHO BISECT', bisectNotaTransporte, 0, 150)
+        writeNfeDiagRecord('')
         // 0.0.328 — TESTE DE ISOLAMENTO DE STATUS — roda em PRIMEIRO LUGAR
         // (antes de qualquer variante de AUTORIZAÇÃO) e SEMPRE que o probe
         // estiver configurado. O envelope consStatServ (NFeStatusServico4,
@@ -6049,14 +6160,16 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               { contentType: ctWsdlLive },
             )
             variantes = 'P12:wsdl-live'
-            console.log(
-              '[nfe-transmit] variante P12:wsdl-live (contrato real > palpite' +
-                (wsdlNsDivergiu ? ', xmlns do WSDL' : '') +
-                (wsdlActDivergiu ? (wsdlNsDivergiu ? ' + action' : ', action do WSDL') : '') +
-                ') → ' +
-                (r.execErr ? 'exceção do exec' : 'HTTP ' + String(r.httpCode || 0)) +
-                (microVenceuDe(r) ? ' — VENCEU (segue o parse normal)' : ' — segue o 400 do IIS'),
-            )
+            if (debugDiag) {
+              console.log(
+                '[nfe-transmit] variante P12:wsdl-live (contrato real > palpite' +
+                  (wsdlNsDivergiu ? ', xmlns do WSDL' : '') +
+                  (wsdlActDivergiu ? (wsdlNsDivergiu ? ' + action' : ', action do WSDL') : '') +
+                  ') → ' +
+                  (r.execErr ? 'exceção do exec' : 'HTTP ' + String(r.httpCode || 0)) +
+                  (microVenceuDe(r) ? ' — VENCEU (segue o parse normal)' : ' — segue o 400 do IIS'),
+              )
+            }
           }
           if (!microVenceuDe(r)) {
             r = runCurlOnce(
@@ -6097,9 +6210,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           const envAmbosSem = envDadosSem.split(cabecWwwTag).join(cabecSemTag)
           const ctActionSemWww =
             'application/soap+xml; charset=utf-8; action="http://portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4/nfeAutorizacaoLote"'
-          console.log(
-            '[nfe-transmit] micro-variantes HTTP: HTTP 400 seco persistiu — testando 11 micro-variantes com o mesmo mTLS P12 sobre a base SOAP 1.2 (--http1.1, --http1.0, SOAPAction header sem aspas, Content-Type sem espaço, Content-Type sem action=, CRUZAMENTO de xmlns cabecMsg×dadosMsg: 6a cabec-sem-www, 6b dados-sem-www, 6c ambos-sem-www — 0.0.334: MICRO-7 expect-100, MICRO-8 chunked, MICRO-9 expect-100+chunked)',
-          )
+          if (debugDiag) {
+            console.log(
+              '[nfe-transmit] micro-variantes HTTP: HTTP 400 seco persistiu — testando 11 micro-variantes com o mesmo mTLS P12 sobre a base SOAP 1.2 (--http1.1, --http1.0, SOAPAction header sem aspas, Content-Type sem espaço, Content-Type sem action=, CRUZAMENTO de xmlns cabecMsg×dadosMsg: 6a cabec-sem-www, 6b dados-sem-www, 6c ambos-sem-www — 0.0.334: MICRO-7 expect-100, MICRO-8 chunked, MICRO-9 expect-100+chunked)',
+            )
+          }
           const microList = [
             { label: 'MICRO-1:http1.1', httpVer: '--http1.1' },
             { label: 'MICRO-2:http1.0', httpVer: '--http1.0' },
@@ -6163,13 +6278,15 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               : p12DataArgs.concat(['--data-raw', soapBody])
             r = runCurlOnce('P12+' + mv.label, p12CertArg, null, mvDataArgs, mv)
             variantes = variantes + '+' + mv.label
-            console.log(
-              '[nfe-transmit] micro-variante ' +
-                mv.label +
-                ' → ' +
-                (r.execErr ? 'exceção do exec' : 'HTTP ' + r.httpCode) +
-                (microVenceuDe(r) ? ' — VENCEU (segue o parse normal)' : ' — segue o 400 do IIS'),
-            )
+            if (debugDiag) {
+              console.log(
+                '[nfe-transmit] micro-variante ' +
+                  mv.label +
+                  ' → ' +
+                  (r.execErr ? 'exceção do exec' : 'HTTP ' + r.httpCode) +
+                  (microVenceuDe(r) ? ' — VENCEU (segue o parse normal)' : ' — segue o 400 do IIS'),
+              )
+            }
           }
         }
         // 0.0.328 — o teste de ISOLAMENTO DE STATUS subiu para ANTES da
@@ -6247,10 +6364,15 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         // 0.0.323 — DESFECHO de UMA linha ANTES de qualquer lançamento: cada
         // variante com seu HTTP status/exit code + corpo do desfecho final.
         logDesfechoCurlDe('')
-        // 0.0.326 — DIAGNÓSTICO FECHADO: extração do pedido HTTP (request
-        // line + headers + primeiros 400 bytes do corpo + diff canônico) dos
-        // traces das últimas variantes, ANTES da limpeza no finally.
-        logDiagForVariants()
+        // 0.0.337 — veredito da BISSEÇÃO gravado/atualizado na nfe_diag (com a
+        // variante vencedora, quando conhecida).
+        writeNfeDiagRecord('')
+        // 0.0.326/0.0.337 — DIAG do pedido HTTP (request line, HDR-LINHA CRUA,
+        // CORPO HEX/TEXTO, COMPARAÇÃO CANÔNICA) só com debug=1 — por padrão o
+        // log sai enxuto: BISECT + DESFECHO + registro na nfe_diag.
+        if (debugDiag) {
+          logDiagForVariants()
+        }
         diagLogged = true
         // 0.0.322 — BLINDAGEM DO ENCERRAMENTO: nenhuma montagem de mensagem pode
         // lançar (um erro aqui, somado a um throw no finally, escondia o
@@ -6322,10 +6444,13 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             String((errPipe && (errPipe.message || errPipe)) || errPipe).slice(0, 300),
         )
         logDesfechoCurlDe('exceção no pipeline')
-        // 0.0.326 — DIAG de emergência: se a exceção veio antes do
-        // logDiagForVariants, relê os traces e extrai o pedido mesmo assim
-        // (melhor esforço; senha do .pfx mascarada dentro dele).
-        if (!diagLogged) {
+        // 0.0.337 — mesmo em exceção do pipeline o veredito vai à nfe_diag.
+        writeNfeDiagRecord(
+          'exceção no pipeline: ' +
+            String((errPipe && (errPipe.message || errPipe)) || errPipe).slice(0, 300),
+        )
+        // 0.0.326/0.0.337 — DIAG de emergência só com debug=1.
+        if (!diagLogged && debugDiag) {
           try {
             logDiagForVariants()
             diagLogged = true
@@ -6458,6 +6583,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           (curlExtras && curlExtras.pfxPass) || '',
           (curlExtras && curlExtras.folhaPem) || '',
           soapAction,
+          (curlExtras && curlExtras.company) || '',
+          !!(curlExtras && curlExtras.debug),
         )
       } catch (errCurl) {
         curlErr = errCurl
@@ -6556,6 +6683,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 
     const noteId = String(body.note_id || '')
     const saleId = String(body.sale_id || '')
+    // 0.0.337 — DIAG por variante (CORPO HEX, HDR-LINHA CRUA, TRACE etc.)
+    // silenciado por padrão; reativar com debug=1 no payload da transmissão.
+    // Só muda o detalhamento do log — nada na transmissão.
+    const debugDiag = String(body.debug || '') === '1'
     if (!noteId && !saleId) {
       return e.json(400, { ok: false, error: 'note_id ou sale_id é obrigatório.' })
     }
@@ -6960,6 +7091,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         folhaPem: pem.cert,
         // 0.0.326 — probe de isolamento por serviço (NfeStatusServico4)
         statusProbe: statusProbeCfg,
+        // 0.0.337 — destino do registro nfe_diag + flag de DIAG detalhado
+        company: companyId,
+        debug: debugDiag,
       })
       console.log(
         '[nfe-transmit] etapa parse — resposta recebida (' +
@@ -7079,7 +7213,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 // pb_hooks): aparece no stream 'hooks' a cada load/deploy e prova que este
 // arquivo compilou na JSVM com a rota registrada (ausência de 'Invalid module').
 console.log(
-  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.332: nfeCabecMsg COM www. como PRINCIPAL + WSDL LIVE do contrato (NfeAutorizacao4/NfeStatusServico4 ?WSDL) extraído em runtime, MICRO-6a/b/c cruzam xmlns de cabecMsg×dadosMsg, COMPARAÇÃO CANÔNICA nomeia nfeCabecMsg (OK/AUSENTE/DIVERGE com xmlns)',
+  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.337: controles BISECT 8/9 com framing limpo (Content-Length em bytes UTF-8, sem Expect: 100-continue, sem chunked), veredito da BISSEÇÃO gravado na coleção nfe_diag, DESFECHO cita os controles explicitamente e DIAG por variante silenciado por padrão (debug=1 reativa)',
 )
 
 // Selftest do KDF PKCS#12 (RFC 7292 §B.2) em CARGA do módulo (top-level):
