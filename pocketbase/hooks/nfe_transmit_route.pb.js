@@ -2946,10 +2946,48 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // hoisting, quebrava o auto-teste e removía o guard de BER indefinido.)
 
   // ---------- SOAP NFeAutorizacao4 ----------
+  // 0.0.330 — CAUSA RAIZ DO HTTP 400 SECO (prova no trace-ascii do DIAG de
+  // 2026-12-26 02:32 UTC: chunk 1/2 do CORPO TEXTO termina em "<soap12:Body><nfe"
+  // e o chunk 2/2 começa com "feDadosMsg><enviNFe" — o wrapper NASCIA SEM
+  // namespace): o IIS/.NET do .asmx NFe 4.00 só aceita o <nfeDadosMsg> no
+  // namespace WSDL DO PRÓPRIO SERVIÇO (targetNamespace do .asmx). Sem xmlns —
+  // ou com o namespace de outro serviço/AN — o handler nem é invocado e o IIS
+  // responde 400 seco "Bad Request" (12 chars, text/html) para TODAS as
+  // variantes de header testadas, inclusive a sem action (recusa estrutural
+  // ANTES do handler — um handler .NET teria respondido 500). Mapa por
+  // serviço (não hardcoded só de autorização): NFeAutorizacao4,
+  // NfeRetAutorizacao4, NFeRecepcaoEvento4, NfeInutilizacao4 e
+  // NfeStatusServico4 — derivado do URL do serviço, reutilizável por
+  // qualquer envelope novo destes webservices.
+  function nfeWsdlNamespaceOf(serviceUrl) {
+    const u = String(serviceUrl || '')
+    if (u.indexOf('/NfeRetAutorizacao/') >= 0) {
+      return 'http://www.portalfiscal.inf.br/nfe/wsdl/NfeRetAutorizacao4'
+    }
+    if (u.indexOf('/recepcaoevento/') >= 0) {
+      return 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4'
+    }
+    if (u.indexOf('/nfeinutilizacao/') >= 0) {
+      return 'http://www.portalfiscal.inf.br/nfe/wsdl/NfeInutilizacao4'
+    }
+    if (u.indexOf('/NfeStatusServico/') >= 0) {
+      return 'http://www.portalfiscal.inf.br/nfe/wsdl/NfeStatusServico4'
+    }
+    return 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4'
+  }
   function buildSoapEnvelope(signedXml, urls) {
     const nfe = extractNfe(signedXml)
+    // 0.0.330 — o <nfeDadosMsg> recebe o namespace WSDL do serviço de
+    // destino (NFeAutorizacao4 aqui); o <enviNFe> interno mantém o
+    // namespace do leiaute (http://www.portalfiscal.inf.br/nfe).
+    const xmlnsDados = nfeWsdlNamespaceOf(urls && urls.nfeAutorizacao)
+    console.log(
+      '[nfe-transmit] envelope SOAP: <nfeDadosMsg xmlns="' +
+        xmlnsDados +
+        '"> (namespace WSDL do serviço de destino — correção 0.0.330 do 400 seco)',
+    )
     const body = [
-      '<nfeDadosMsg>',
+      '<nfeDadosMsg xmlns="' + xmlnsDados + '">',
       '<enviNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">',
       '<idLote>1</idLote>',
       '<indSinc>0</indSinc>',
@@ -5168,13 +5206,19 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         if (statusProbe && statusProbe.url && p12CertArg) {
           try {
             const statusActionSemAspas = String(statusProbe.action || '').replace(/^"+|"+$/g, '')
+            // 0.0.330 — o wrapper <nfeDadosMsg> do probe de status recebe o
+            // MESMO tratamento: namespace WSDL do PRÓPRIO serviço
+            // (NfeStatusServico4) — era o mesmo defeito da autorização.
+            const stNsDados = nfeWsdlNamespaceOf(statusProbe.url)
             const stEnvelope = [
               '<?xml version="1.0" encoding="UTF-8"?>',
               '<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ',
               'xmlns:xsd="http://www.w3.org/2001/XMLSchema" ',
               'xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">',
               '<soap12:Header/>',
-              '<soap12:Body><nfeDadosMsg><consStatServ xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">' +
+              '<soap12:Body><nfeDadosMsg xmlns="' +
+                stNsDados +
+                '"><consStatServ xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">' +
                 '<tpAmb>' +
                 String(statusProbe.tpAmb || '2') +
                 '</tpAmb>' +
@@ -5483,7 +5527,20 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         }
         // 0.0.323 — o RESUMO de UMA linha (DESFECHO) passou para
         // logDesfechoCurlDe, chamado acima ANTES de qualquer throw.
-        console.log('[nfe-transmit] fallback curl — SUCESSO na variante ' + (r.label || variantes))
+        // 0.0.330 — rótulo honesto: chegar aqui só prova que o curl EXECUTOU
+        // (sem exceção/exit de transporte); HTTP 400 NÃO é "SUCESSO".
+        const desfechoHttp =
+          r.httpCode >= 400
+            ? 'HTTP ' + String(r.httpCode) + ' (não aceita)'
+            : r.httpCode === 200
+              ? 'SUCESSO (HTTP 200)'
+              : 'HTTP ' + String(r.httpCode || 0)
+        console.log(
+          '[nfe-transmit] fallback curl — ' +
+            desfechoHttp +
+            ' na variante ' +
+            (r.label || variantes),
+        )
         return { statusCode: r.httpCode, body: r.body }
       } catch (errPipe) {
         // FIX 0.0.325/0.0.327 — o erro BRUTO da exceção vai direto ao log e o
