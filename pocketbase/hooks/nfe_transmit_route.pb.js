@@ -2146,7 +2146,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       recepcaoEvento: base + '/recepcaoevento/recepcaoevento4.asmx',
       nfeInutilizacao: base + '/nfeinutilizacao/nfeinutilizacao4.asmx',
       nfeStatusServico: base + '/NfeStatusServico/NfeStatusServico4.asmx',
-      action: '"http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4/nfeAutorizacaoLote"',
+      // 0.0.332 — action SEM www. (combinação canônica provável: nfeCabecMsg
+      // COM www. + action SEM www.); o WSDL LIVE do fallback curl compara com
+      // o soapAction do contrato real e corrige na variante P12:wsdl-live.
+      action: '"http://portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4/nfeAutorizacaoLote"',
       isHom: isHom,
     }
   }
@@ -2981,8 +2984,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // é invocado com o <nfeCabecMsg> (cUF + versaoDados) no <soap12:Header>;
   // sem ele o pedido é rejeitado ANTES de processar o Body). Referência
   // canônica: repo público stoix-dev/sefaz-webservices-postman (SVRS).
-  function nfeCabecMsgXmlOf(serviceUrl, cufCode) {
-    const xmlnsCabec = nfeWsdlNamespaceOf(serviceUrl)
+  // 0.0.332 — PRINCIPAL: xmlns COM www. (http://www.portalfiscal.inf.br/nfe/
+  // wsdl/<Servico>) — a micro-variante SEM www. continua disponível pelo 3º
+  // parâmetro (complementa MICRO-6: cruzamento de xmlns cabecMsg×dadosMsg).
+  function nfeCabecMsgXmlOf(serviceUrl, cufCode, semWww) {
+    let xmlnsCabec = nfeWsdlNamespaceOf(serviceUrl)
+    if (semWww) xmlnsCabec = xmlnsCabec.split('://www.').join('://')
     const cufLimpo = String(cufCode || '').replace(/\D/g, '')
     // cUF = código IBGE da UF do EMISSOR; fallback CE=23 (SVRS atende o CE)
     const cuf = cufLimpo || '23'
@@ -2992,7 +2999,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         '" cUF=' +
         cuf +
         (cufLimpo ? ' (UF do emissor)' : ' (FALLBACK CE=23 — UF do emissor ausente)') +
-        ' versaoDados=4.00',
+        ' versaoDados=4.00' +
+        (semWww ? ' (MICRO: xmlns SEM www.)' : ' (PRINCIPAL: xmlns COM www.)'),
     )
     return (
       '<nfeCabecMsg xmlns="' +
@@ -3001,6 +3009,81 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       cuf +
       '</cUF><versaoDados>4.00</versaoDados></nfeCabecMsg>'
     )
+  }
+  // 0.0.332 — WSDL LIVE (item 2): baixa o contrato real do serviço (.asmx?WSDL,
+  // GET simples via curl, SEM mTLS) e extrai o namespace real do elemento
+  // nfeCabecMsg (targetNamespace do schema do soap:header) e o soapAction da
+  // operação. NUNCA lança e NUNCA bloqueia: qualquer falha volta em err=''.
+  // Helper inline no próprio arquivo — NÃO usar require() de módulos sem
+  // sufixo .pb.js (não chegam ao ${__hooks} — 'Invalid module').
+  function fetchWsdlLiveOf(serviceUrl) {
+    const res = { ns: '', action: '', httpCode: 0, err: '' }
+    try {
+      let curlBin = ''
+      const cands = ['curl', '/usr/bin/curl', '/bin/curl', '/usr/local/bin/curl']
+      for (let i = 0; i < cands.length; i++) {
+        try {
+          $os.stat(cands[i])
+          curlBin = cands[i]
+          break
+        } catch (eStat) {}
+      }
+      if (!curlBin) {
+        res.err = 'curl indisponível'
+        return res
+      }
+      const wsdlUrl = String(serviceUrl || '').replace(/[?#]+$/, '') + '?WSDL'
+      const args = [
+        curlBin,
+        '-sS',
+        '-k',
+        '--max-time',
+        '25',
+        '-w',
+        '\n__CURL_HTTP__%{http_code}',
+        wsdlUrl,
+      ]
+      let raw = null
+      try {
+        raw = $os.cmd.apply(null, args).combinedOutput()
+      } catch (eCmd) {
+        res.err = String((eCmd && (eCmd.message || eCmd)) || eCmd).slice(0, 160)
+        return res
+      }
+      let s = ''
+      if (raw == null) s = ''
+      else if (typeof raw === 'string') s = raw
+      else {
+        const n = typeof raw.length === 'number' ? raw.length : 0
+        for (let i = 0; i < n; i += 4096) {
+          const chunk = []
+          const end = Math.min(i + 4096, n)
+          for (let j = i; j < end; j++) {
+            const v = Number(raw[j])
+            chunk.push(isNaN(v) ? 0 : v & 0xff)
+          }
+          s += String.fromCharCode.apply(null, chunk)
+        }
+      }
+      const mCode = s.match(/__CURL_HTTP__(\d+)\s*$/)
+      res.httpCode = mCode ? Number(mCode[1]) : 0
+      const corpo = mCode ? s.slice(0, mCode.index) : s
+      if (res.httpCode !== 200) {
+        res.err = 'HTTP ' + res.httpCode + ' ao baixar o WSDL'
+        return res
+      }
+      // targetNamespace com "/wsdl/" = namespace WSDL do serviço (o namespace
+      // do leiaute, http://www.portalfiscal.inf.br/nfe, NÃO tem /wsdl/).
+      const mNs = corpo.match(/targetNamespace="([^"]*\/wsdl\/[^"]*)"/)
+      res.ns = mNs ? mNs[1] : ''
+      const mAct = corpo.match(/soapAction="([^"]+)"/)
+      res.action = mAct ? mAct[1] : ''
+      if (!res.ns) res.err = 'targetNamespace do wsdl/* não encontrado no contrato'
+      return res
+    } catch (eWsdl) {
+      res.err = String((eWsdl && (eWsdl.message || eWsdl)) || eWsdl).slice(0, 160)
+      return res
+    }
   }
   function buildSoapEnvelope(signedXml, urls, cufOverride) {
     const nfe = extractNfe(signedXml)
@@ -4432,7 +4515,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // HTTP/1.1; Host; Content-Type SOAP 1.2 com action=; Content-Length
       // igual ao corpo. Aponta EXPLICITAMENTE Expect, Transfer-Encoding,
       // duplicados, User-Agent ausente e Content-Length divergente.
-      const canonicalRequestCheckOf = (req, urlStr, actionSemAspas) => {
+      const canonicalRequestCheckOf = (req, urlStr, actionSemAspas, expectCabecNs) => {
         const out = []
         const wantRl = 'POST ' + pathOfUrl(urlStr) + ' HTTP/1.1'
         const rlNorm = String(req.requestLine || '').replace(/\.+$/, '')
@@ -4479,25 +4562,38 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             req.bodyBytes +
             ' bytes)',
         )
-        // 0.0.331 — prova do SOAP Header obrigatório na COMPARAÇÃO CANÔNICA:
-        // o corpo do pedido TEM de abrir com <nfeCabecMsg> (cUF +
-        // versaoDados) — sem ele o IIS responde 400 seco antes de processar
-        // o Body (causa raiz 0.0.330/0.0.331).
+        // 0.0.331/0.0.332 — prova do SOAP Header obrigatório na COMPARAÇÃO
+        // CANÔNICA: o corpo do pedido TEM de abrir com <nfeCabecMsg> (cUF +
+        // versaoDados + xmlns) — sem ele o IIS responde 400 seco antes de
+        // processar o Body (causa raiz 0.0.330/0.0.331). Nomeia SEMPRE
+        // OK/AUSENTE/DIVERGE (nunca "not defined"): xmlns enviado vs montado.
         const corpoDiag = String(req.bodyFirstChars || '')
         const mCufHdr = corpoDiag.match(/<cUF>\s*(\d{2})\s*<\/cUF>/)
-        if (corpoDiag.indexOf('<nfeCabecMsg') >= 0) {
-          out.push(
-            'nfeCabecMsg: OK (SOAP Header presente' +
-              (mCufHdr ? ', cUF=' + mCufHdr[1] : '') +
-              (corpoDiag.indexOf('<versaoDados>4.00</versaoDados>') >= 0
-                ? ', versaoDados=4.00'
-                : '') +
-              ')',
-          )
-        } else {
+        const mCabecNs = corpoDiag.match(/<nfeCabecMsg[^>]*\sxmlns="([^"]+)"/)
+        const temCabec = corpoDiag.indexOf('<nfeCabecMsg') >= 0
+        const detalheCabec =
+          (mCufHdr ? 'cUF=' + mCufHdr[1] : 'cUF AUSENTE') +
+          ', ' +
+          (corpoDiag.indexOf('<versaoDados>4.00</versaoDados>') >= 0
+            ? 'versaoDados=4.00'
+            : 'versaoDados AUSENTE') +
+          ', xmlns=' +
+          (mCabecNs ? '"' + mCabecNs[1] + '"' : 'AUSENTE')
+        if (!temCabec) {
           out.push(
             'nfeCabecMsg: AUSENTE no corpo do pedido — IIS/.NET responde 400 seco (Header obrigatório NFe 4.00)',
           )
+        } else if (expectCabecNs && mCabecNs && mCabecNs[1] !== expectCabecNs) {
+          out.push(
+            'nfeCabecMsg: DIVERGE (enviado xmlns="' +
+              mCabecNs[1] +
+              '" ≠ montado/esperado "' +
+              expectCabecNs +
+              '") — ' +
+              detalheCabec,
+          )
+        } else {
+          out.push('nfeCabecMsg: OK (SOAP Header presente, ' + detalheCabec + ')')
         }
         out.push('User-Agent: ' + (hasUA || 'AUSENTE'))
         out.push(
@@ -4545,7 +4641,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // 0.0.328 — expectUrl/expectAction: canônico do serviço DE FATO enviado
       // (NFeStatusServico4 no teste de status; NFeAutorizacao4 na autorização),
       // vindo do run/variantRuns da variante — não mais sempre o da autorização.
-      const logDiagRequest = (label, maskedDump, expectUrl, expectAction) => {
+      const logDiagRequest = (label, maskedDump, expectUrl, expectAction, expectCabecNs) => {
         try {
           const req = extractRequestFromTraceAscii(maskedDump)
           if (!req.requestLine && req.headerBlocks.length === 0 && !req.bodyFirstChars) {
@@ -4589,7 +4685,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           )
           logChunked(
             'DIAG pedido ' + label + ' — COMPARAÇÃO CANÔNICA',
-            canonicalRequestCheckOf(req, expectUrl || url, expectAction || soapActionSemAspas),
+            canonicalRequestCheckOf(
+              req,
+              expectUrl || url,
+              expectAction || soapActionSemAspas,
+              expectCabecNs,
+            ),
             0,
             240,
           )
@@ -4636,6 +4737,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               masked,
               (variantRuns[di] && variantRuns[di].canonUrl) || url,
               (variantRuns[di] && variantRuns[di].canonAction) || soapActionSemAspas,
+              (variantRuns[di] && variantRuns[di].canonCabecNs) ||
+                nfeWsdlNamespaceOf((variantRuns[di] && variantRuns[di].canonUrl) || url),
             )
           } catch (errDiagRd) {
             console.log(
@@ -4702,6 +4805,65 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             soapBody.length +
             ' chars, UTF-8 sem BOM (strip de U+FEFF em soapSend), passado como ELEMENTO DO ARRAY de args do $os.cmd (sem shell; gravação em arquivo REPROVADA nesta VM — exit 26 provado)',
         )
+        // 0.0.332 — WSDL LIVE (item 2): ANTES das variantes, baixar o contrato
+        // real do serviço (GET simples via curl, SEM mTLS; falha → segue sem
+        // bloquear) e extrair o namespace real do elemento nfeCabecMsg
+        // (targetNamespace do schema do soap:header) e o soapAction da
+        // operação. Contrato real > palpite: se divergir do usado na
+        // montagem, a PRIMEIRA variante (P12:wsdl-live) usa o EXTRAÍDO.
+        const nsMontadoAuth = nfeWsdlNamespaceOf(url)
+        let soapBodyWsdlAuth = soapBody
+        let wsdlNsAuth = ''
+        let wsdlActionAuth = ''
+        try {
+          const wsdlLive = fetchWsdlLiveOf(url)
+          wsdlNsAuth = String(wsdlLive.ns || '')
+          wsdlActionAuth = String(wsdlLive.action || '').replace(/^"+|"+$/g, '')
+          if (wsdlNsAuth) {
+            console.log(
+              '[nfe-transmit] WSDL LIVE: nfeCabecMsg xmlns=' +
+                wsdlNsAuth +
+                ' (extraído do contrato ' +
+                url +
+                '?WSDL)' +
+                (wsdlNsAuth === nsMontadoAuth
+                  ? ' — IGUAL ao usado na montagem'
+                  : ' — DIVERGE do usado na montagem (' +
+                    nsMontadoAuth +
+                    ') — contrato real > palpite: a PRIMEIRA variante usa o EXTRAÍDO'),
+            )
+            if (wsdlNsAuth !== nsMontadoAuth) {
+              soapBodyWsdlAuth = String(soapBody).split(nsMontadoAuth).join(wsdlNsAuth)
+            }
+          } else {
+            console.log(
+              '[nfe-transmit] WSDL LIVE: indisponível (' +
+                (wsdlLive.err || '?') +
+                ' — HTTP ' +
+                String(wsdlLive.httpCode || 0) +
+                ') — segue com o namespace da montagem, sem bloquear',
+            )
+          }
+          if (wsdlActionAuth) {
+            console.log(
+              '[nfe-transmit] WSDL LIVE: soapAction do contrato = "' +
+                wsdlActionAuth +
+                '" (usado na montagem: "' +
+                soapActionSemAspas +
+                '")' +
+                (wsdlActionAuth === soapActionSemAspas ? ' — IGUAL' : ' — DIVERGE'),
+            )
+          }
+        } catch (errWsdlLive) {
+          console.log(
+            '[nfe-transmit] WSDL LIVE: falhou (' +
+              String((errWsdlLive && (errWsdlLive.message || errWsdlLive)) || errWsdlLive).slice(
+                0,
+                160,
+              ) +
+              ') — segue com o namespace da montagem, sem bloquear',
+          )
+        }
         // 0.0.329 — PROVA CONTENT-LENGTH (só números, nada sensível): compara o
         // comprimento em CARACTERES JS do envelope com o seu comprimento em
         // BYTES UTF-8 — é este último que o curl usa no Content-Length que ele
@@ -4918,6 +5080,22 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               ? microOpts.canonAction
               : actionFromCt || soapActionSemAspas,
           )
+          // 0.0.332 — xmlns do nfeCabecMsg DE FATO enviado (extraído do
+          // envelope nos dataArgs): vai ao run/variantRuns e nomeia a
+          // COMPARAÇÃO CANÔNICA (OK/AUSENTE/DIVERGE — nunca "not defined").
+          let cabecNsSent = ''
+          try {
+            for (let daN = 0; daN < dataArgs.length - 1; daN++) {
+              if (String(dataArgs[daN]) === '--data-raw') {
+                cabecNsSent =
+                  (String(dataArgs[daN + 1]).match(/<nfeCabecMsg[^>]*\sxmlns="([^"]+)"/) ||
+                    [])[1] || ''
+                break
+              }
+            }
+          } catch (errCabecNs) {
+            cabecNsSent = ''
+          }
           // 0.0.328 — guarda de coerência serviço × envelope × URL (item 3):
           // /ws/NfeAutorizacao/NFeAutorizacao4.asmx só com envelope
           // nfeAutorizacaoLote; /ws/NfeStatusServico/NFeStatusServico4.asmx só
@@ -5177,6 +5355,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             httpCode: httpCode,
             canonUrl: canonUrl,
             canonAction: canonAction,
+            canonCabecNs: cabecNsSent,
           })
           return {
             label: label,
@@ -5187,6 +5366,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             httpCode: httpCode,
             canonUrl: canonUrl,
             canonAction: canonAction,
+            canonCabecNs: cabecNsSent,
             body: body,
             out: out,
             traceDump: traceDump,
@@ -5255,16 +5435,68 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         // subindo como estava (parse, retorno e variantes intactos).
         if (statusProbe && statusProbe.url && p12CertArg) {
           try {
-            const statusActionSemAspas = String(statusProbe.action || '').replace(/^"+|"+$/g, '')
+            let statusActionSemAspas = String(statusProbe.action || '').replace(/^"+|"+$/g, '')
             // 0.0.330 — o wrapper <nfeDadosMsg> do probe de status recebe o
             // MESMO tratamento: namespace WSDL do PRÓPRIO serviço
             // (NfeStatusServico4) — era o mesmo defeito da autorização.
-            const stNsDados = nfeWsdlNamespaceOf(statusProbe.url)
+            let stNsDados = nfeWsdlNamespaceOf(statusProbe.url)
+            // 0.0.332 — WSDL LIVE do serviço de STATUS (mesma regra da
+            // autorização, item 3): nfeCabecMsg COM www. extraído do contrato
+            // real quando possível; divergiu → contrato real > palpite.
+            try {
+              const stWsdl = fetchWsdlLiveOf(statusProbe.url)
+              if (stWsdl.ns) {
+                console.log(
+                  '[nfe-transmit] WSDL LIVE (STATUS): nfeCabecMsg xmlns=' +
+                    stWsdl.ns +
+                    ' (extraído do contrato ' +
+                    statusProbe.url +
+                    '?WSDL)' +
+                    (stWsdl.ns === stNsDados
+                      ? ' — IGUAL ao usado na montagem'
+                      : ' — DIVERGE do usado na montagem (' +
+                        stNsDados +
+                        ') — usando o EXTRAÍDO como principal'),
+                )
+                if (stWsdl.ns !== stNsDados) stNsDados = stWsdl.ns
+              } else {
+                console.log(
+                  '[nfe-transmit] WSDL LIVE (STATUS): indisponível (' +
+                    (stWsdl.err || '?') +
+                    ') — segue com o namespace da montagem, sem bloquear',
+                )
+              }
+              if (stWsdl.action) {
+                const stAct = String(stWsdl.action).replace(/^"+|"+$/g, '')
+                if (stAct && stAct !== statusActionSemAspas) {
+                  console.log(
+                    '[nfe-transmit] WSDL LIVE (STATUS): soapAction do contrato = "' +
+                      stAct +
+                      '" (≠ "' +
+                      statusActionSemAspas +
+                      '" montado) — usando o do CONTRATO no STATUS-1',
+                  )
+                  statusActionSemAspas = stAct
+                }
+              }
+            } catch (errWsdlSt) {
+              console.log(
+                '[nfe-transmit] WSDL LIVE (STATUS): falhou (' +
+                  String((errWsdlSt && (errWsdlSt.message || errWsdlSt)) || errWsdlSt).slice(
+                    0,
+                    160,
+                  ) +
+                  ') — segue sem bloquear',
+              )
+            }
             // 0.0.331 — o probe de status TAMBÉM leva o <nfeCabecMsg>
             // OBRIGATÓRIO no <soap12:Header> (mesma causa raiz do 400 seco);
             // cUF do probe com fallback CE=23 e log do valor (em
-            // nfeCabecMsgXmlOf).
+            // nfeCabecMsgXmlOf). 0.0.332 — xmlns do cabecMsg acompanha o
+            // namespace EXTRAÍDO do WSDL quando divergiu.
             const stCabecMsg = nfeCabecMsgXmlOf(statusProbe.url, statusProbe.cuf)
+              .split(nfeWsdlNamespaceOf(statusProbe.url))
+              .join(stNsDados)
             const stEnvelope = [
               '<?xml version="1.0" encoding="UTF-8"?>',
               '<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ',
@@ -5397,14 +5629,48 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             )
           }
         }
+        // 0.0.332 — microVenceuDe movido PARA CIMA: a variante WSDL LIVE
+        // (abaixo) o usa para decidir se a P12 canônica ainda precisa rodar.
+        const microVenceuDe = (rr) =>
+          !!rr && !rr.execErr && (rr.httpCode !== 400 || /<[a-zA-Z]/.test(rr.body || ''))
         if (p12CertArg) {
-          r = runCurlOnce(
-            'P12:pfx-original',
-            p12CertArg,
-            null,
-            p12DataArgs.concat(['--data-raw', soapBody]),
-          )
-          variantes = 'P12'
+          // 0.0.332 — WSDL LIVE como PRINCIPAL (contrato real > palpite): se o
+          // namespace do nfeCabecMsg e/ou o soapAction extraídos do WSDL real
+          // divergirem do que a montagem usou, a PRIMEIRA variante posta o
+          // envelope/headers com os valores do CONTRATO.
+          const wsdlNsDivergiu = !!wsdlNsAuth && wsdlNsAuth !== nsMontadoAuth
+          const wsdlActDivergiu = !!wsdlActionAuth && wsdlActionAuth !== soapActionSemAspas
+          if (wsdlNsDivergiu || wsdlActDivergiu) {
+            const envWsdlLive = wsdlNsDivergiu ? soapBodyWsdlAuth : soapBody
+            const ctWsdlLive = wsdlActDivergiu
+              ? 'application/soap+xml; charset=utf-8; action="' + wsdlActionAuth + '"'
+              : 'application/soap+xml; charset=utf-8; action="' + soapActionSemAspas + '"'
+            r = runCurlOnce(
+              'P12:wsdl-live',
+              p12CertArg,
+              null,
+              p12DataArgs.concat(['--data-raw', envWsdlLive]),
+              { contentType: ctWsdlLive },
+            )
+            variantes = 'P12:wsdl-live'
+            console.log(
+              '[nfe-transmit] variante P12:wsdl-live (contrato real > palpite' +
+                (wsdlNsDivergiu ? ', xmlns do WSDL' : '') +
+                (wsdlActDivergiu ? (wsdlNsDivergiu ? ' + action' : ', action do WSDL') : '') +
+                ') → ' +
+                (r.execErr ? 'exceção do exec' : 'HTTP ' + String(r.httpCode || 0)) +
+                (microVenceuDe(r) ? ' — VENCEU (segue o parse normal)' : ' — segue o 400 do IIS'),
+            )
+          }
+          if (!microVenceuDe(r)) {
+            r = runCurlOnce(
+              'P12:pfx-original',
+              p12CertArg,
+              null,
+              p12DataArgs.concat(['--data-raw', soapBody]),
+            )
+            variantes = variantes ? variantes + '+P12' : 'P12'
+          }
         }
         // 0.0.324 — MICRO-VARIANTES HTTP (todas com o MESMO mTLS P12 que já
         // passou no handshake, base Content-Type SOAP 1.2): o IIS/HTTP.sys da
@@ -5415,19 +5681,28 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         // primeira que trouxer HTTP != 400 OU qualquer corpo XML/cStat da
         // SEFAZ VENCE e o fluxo segue o parse normal (retorno abaixo, sem
         // mudança de lógica).
-        const microVenceuDe = (rr) =>
-          !!rr && !rr.execErr && (rr.httpCode !== 400 || /<[a-zA-Z]/.test(rr.body || ''))
         if (r && !r.execErr && r.httpCode === 400 && !microVenceuDe(r)) {
-          // 0.0.331 — MICRO-6 (namespace/action SEM "www."): o WSDL canônico
-          // da SVRS usa http://portalfiscal.inf.br/nfe/wsdl/... (sem www) —
-          // desambigua de uma vez se o "www." do namespace for resíduo do
-          // 400. Envelope derivado do canônico por troca SOMENTE do prefixo
-          // "/wsdl/" (o namespace do leiaute, sem "/wsdl/", não é tocado).
-          const soapBodySemWww = String(soapBody)
-            .split('http://www.portalfiscal.inf.br/nfe/wsdl/')
-            .join('http://portalfiscal.inf.br/nfe/wsdl/')
+          // 0.0.332 — MICRO-6 em CRUZAMENTO de xmlns (item 1): a combinação
+          // canônica provável é nfeCabecMsg COM www. + action SEM www. (já é a
+          // principal), mas o contrato pode exigir outras combinações de
+          // xmlns de cabecMsg/dadosMsg — testa as TRÊS cruzadas sobre a base
+          // canônica (o namespace do leiaute, sem "/wsdl/", nunca é tocado):
+          //   6a: cabecMsg SEM www. + dadosMsg COM www.
+          //   6b: cabecMsg COM www. + dadosMsg SEM www.
+          //   6c: ambos SEM www. (equivalente à MICRO-6 da 0.0.331)
+          const NS_WSDL_WWW = 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4'
+          const NS_WSDL_SEM = 'http://portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4'
+          const cabecWwwTag = '<nfeCabecMsg xmlns="' + NS_WSDL_WWW + '">'
+          const cabecSemTag = '<nfeCabecMsg xmlns="' + NS_WSDL_SEM + '">'
+          const dadosWwwTag = '<nfeDadosMsg xmlns="' + NS_WSDL_WWW + '">'
+          const dadosSemTag = '<nfeDadosMsg xmlns="' + NS_WSDL_SEM + '">'
+          const envCabecSem = String(soapBody).split(cabecWwwTag).join(cabecSemTag)
+          const envDadosSem = String(soapBody).split(dadosWwwTag).join(dadosSemTag)
+          const envAmbosSem = envDadosSem.split(cabecWwwTag).join(cabecSemTag)
+          const ctActionSemWww =
+            'application/soap+xml; charset=utf-8; action="http://portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4/nfeAutorizacaoLote"'
           console.log(
-            '[nfe-transmit] micro-variantes HTTP: HTTP 400 seco persistiu — testando 6 micro-variantes com o mesmo mTLS P12 sobre a base SOAP 1.2 (--http1.1, --http1.0, SOAPAction header sem aspas, Content-Type sem espaço, Content-Type sem action=, namespace/action sem www.)',
+            '[nfe-transmit] micro-variantes HTTP: HTTP 400 seco persistiu — testando 8 micro-variantes com o mesmo mTLS P12 sobre a base SOAP 1.2 (--http1.1, --http1.0, SOAPAction header sem aspas, Content-Type sem espaço, Content-Type sem action=, CRUZAMENTO de xmlns cabecMsg×dadosMsg: 6a cabec-sem-www, 6b dados-sem-www, 6c ambos-sem-www — todas com action SEM www.)',
           )
           const microList = [
             { label: 'MICRO-1:http1.1', httpVer: '--http1.1' },
@@ -5447,14 +5722,23 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               label: 'MICRO-5:ct-sem-action',
               contentType: 'application/soap+xml; charset=utf-8',
             },
-            // 0.0.331 — namespace/action SEM o "www." (WSDL canônico) + o
-            // envelope com o xmlns do wrapper/nfeCabecMsg trocado na mesma
-            // medida (dataArgs próprio — ver mvDataArgs no loop abaixo).
+            // 0.0.332 — CRUZAMENTO de xmlns de cabecMsg/dadosMsg (complementa
+            // MICRO-6 em vez de substituí-la; dataArgs próprio — mvDataArgs no
+            // loop abaixo).
             {
-              label: 'MICRO-6:ns-sem-www',
-              contentType:
-                'application/soap+xml; charset=utf-8; action="http://portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4/nfeAutorizacaoLote"',
-              dataArgs: p12DataArgs.concat(['--data-raw', soapBodySemWww]),
+              label: 'MICRO-6a:cabec-sem-www',
+              contentType: ctActionSemWww,
+              dataArgs: p12DataArgs.concat(['--data-raw', envCabecSem]),
+            },
+            {
+              label: 'MICRO-6b:dados-sem-www',
+              contentType: ctActionSemWww,
+              dataArgs: p12DataArgs.concat(['--data-raw', envDadosSem]),
+            },
+            {
+              label: 'MICRO-6c:ambos-sem-www',
+              contentType: ctActionSemWww,
+              dataArgs: p12DataArgs.concat(['--data-raw', envAmbosSem]),
             },
           ]
           for (let mi = 0; mi < microList.length; mi++) {
@@ -6239,7 +6523,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         const emitDataSt = jsonOf(note.get('emit_data')) || {}
         statusProbeCfg = {
           url: urls.nfeStatusServico,
-          action: '"http://www.portalfiscal.inf.br/nfe/wsdl/NFeStatusServico4/nfeStatusServicoNF"',
+          // 0.0.332 — action SEM www. (mesma regra da autorização); o WSDL LIVE
+          // do serviço de STATUS compara com o contrato real no probe.
+          action: '"http://portalfiscal.inf.br/nfe/wsdl/NFeStatusServico4/nfeStatusServicoNF"',
           cuf: ufToCode(emitDataSt.uf || emitDataSt.city_code || ''),
           tpAmb: ambiente === 'producao' ? '1' : '2',
         }
@@ -6373,7 +6659,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 // pb_hooks): aparece no stream 'hooks' a cada load/deploy e prova que este
 // arquivo compilou na JSVM com a rota registrada (ausência de 'Invalid module').
 console.log(
-  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.328: probe de ISOLAMENTO STATUS roda PRIMEIRO no URL correto NfeStatusServico4.asmx (linha "ISOLAMENTO STATUS: HTTP <n>"), diff canônico por serviço (autorização × status) e headers do DIAG uma linha inteira por header',
+  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.332: nfeCabecMsg COM www. como PRINCIPAL + WSDL LIVE do contrato (NfeAutorizacao4/NfeStatusServico4 ?WSDL) extraído em runtime, MICRO-6a/b/c cruzam xmlns de cabecMsg×dadosMsg, COMPARAÇÃO CANÔNICA nomeia nfeCabecMsg (OK/AUSENTE/DIVERGE com xmlns)',
 )
 
 // Selftest do KDF PKCS#12 (RFC 7292 §B.2) em CARGA do módulo (top-level):
