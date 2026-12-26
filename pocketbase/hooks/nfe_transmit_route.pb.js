@@ -4010,9 +4010,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // (a mesma que decifra o cofre). folhaPem = PEM da FOLHA (pem.cert).
       const relPfx = String(pfxPath || '')
       const pfxPassStr = String(pfxPass || '')
-      // 0.0.326 — probe de isolamento NfeStatusServico4 (passado pelo
-      // chamador via curlExtras): só dispara quando o 400 seco do IIS
-      // persistir em todas as variantes de autorização.
+      // 0.0.328 — probe de isolamento NfeStatusServico4 (passado pelo chamador
+      // via curlExtras): roda em PRIMEIRO LUGAR, contra o URL CORRETO do
+      // serviço de status (NfeStatusServico4.asmx) — nunca mais contra o URL
+      // da autorização (bug 0.0.326/0.0.327: consStatServ postado em
+      // /ws/NfeAutorizacao/NFeAutorizacao4.asmx).
       const statusProbe = (curlExtras && curlExtras.statusProbe) || null
       // 0.0.320 — o --cacert segue REMOVIDO (inútil com o -k já aprovado).
       // Sobram ao curl só os arquivos do mTLS (--cert/--key) + o envelope
@@ -4255,24 +4257,58 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         flush()
         return req
       }
-      // Builds antigas do curl juntam TODOS os headers num único marcador
-      // "Send header": a junção vira "POST /... HTTP/1.1Host: ...". Corte
-      // cada header novo em "Nome: " precedido de caractere não-espaço
-      // (continuação de valor sempre começa com espaço). Heurística — as
-      // HDR-LINHA CRUAS vão ao log como fonte da verdade.
+      // FIX 0.0.328 — o split antigo casava QUALQUER sequência "Xxx: " e achava
+      // "ost: " DENTRO do próprio "Host: ...": cada header saía PARTIDO em um
+      // caractere por linha ("HEADER 2: H", "HEADER 3: o", "HEADER 4: s"...).
+      // Agora: (a) cada bloco é pré-dividido por \n (UMA LINHA INTEIRA por
+      // header); (b) o remanescente mesclado do trace (CR/LF consumidos pelo
+      // trace-ascii) só é cortado em nomes de header CONHECIDOS de um POST
+      // curl → .asmx (Host, User-Agent, Accept, Content-Type, Content-Length,
+      // Expect, SOAPAction, Cookie, Connection, Authorization, Pragma) —
+      // nunca mais em heurística genérica.
+      const KNOWN_REQ_HEADERS = [
+        'Host',
+        'User-Agent',
+        'Accept',
+        'Content-Type',
+        'Content-Length',
+        'Expect',
+        'SOAPAction',
+        'Cookie',
+        'Connection',
+        'Authorization',
+        'Pragma',
+      ]
       const splitMergedHeaders = (s) => {
         const out = []
-        let start = 0
-        for (let i = 1; i < s.length; i++) {
-          if (s.charAt(i - 1) === ' ') continue
-          const m = s.slice(i).match(/^[A-Za-z][A-Za-z0-9-]{0,30}: /)
-          if (m) {
-            out.push(s.slice(start, i))
-            start = i
+        const s0 = String(s || '')
+        if (!s0) return out
+        const bounds = []
+        for (let k = 0; k < KNOWN_REQ_HEADERS.length; k++) {
+          const needle = KNOWN_REQ_HEADERS[k] + ': '
+          let idx = s0.indexOf(needle)
+          while (idx >= 0) {
+            // rejeita match no MEIO de um nome maior (caractere anterior
+            // alfanumérico/hífen — ex. dentro de "Content-Length") e no MEIO
+            // de um valor (continuação de valor sempre começa com espaço)
+            const prev = idx > 0 ? s0.charAt(idx - 1) : ''
+            if (prev !== ' ' && !/[A-Za-z0-9-]/.test(prev)) bounds.push(idx)
+            idx = s0.indexOf(needle, idx + 1)
           }
         }
-        if (start < s.length) out.push(s.slice(start))
-        return out
+        bounds.sort(function (a, b) {
+          return a - b
+        })
+        let lastEnd = 0
+        for (let b = 0; b < bounds.length; b++) {
+          if (bounds[b] < lastEnd) continue
+          out.push(s0.slice(lastEnd, bounds[b]))
+          lastEnd = bounds[b]
+        }
+        if (lastEnd < s0.length) out.push(s0.slice(lastEnd))
+        return out.filter(function (x) {
+          return String(x || '').trim() !== ''
+        })
       }
       const headerListOf = (req) => {
         let blocks = req.headerBlocks
@@ -4283,7 +4319,16 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           const rest = rlEnd >= 0 ? one.slice(rlEnd + 8) : one
           blocks = (rlLine ? [rlLine] : []).concat(splitMergedHeaders(rest))
         }
-        return blocks
+        // 0.0.328 — cada header como UMA LINHA INTEIRA (split por \n): nada de
+        // um caractere por linha no log.
+        const out = []
+        for (let bi = 0; bi < blocks.length; bi++) {
+          const parts = String(blocks[bi] || '').split('\n')
+          for (let pi = 0; pi < parts.length; pi++) {
+            if (String(parts[pi] || '').trim() !== '') out.push(parts[pi])
+          }
+        }
+        return out
       }
       // CANÔNICO (0.0.326) — diff textual entre o pedido extraído e o
       // conjunto esperado por um webservice .asmx da SVRS: POST <path>
@@ -4380,7 +4425,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         for (let i = 0; i < estranhos.length; i++) out.push('ESTRANHO: ' + estranhos[i])
         return out.join('\n')
       }
-      const logDiagRequest = (label, maskedDump) => {
+      // 0.0.328 — expectUrl/expectAction: canônico do serviço DE FATO enviado
+      // (NFeStatusServico4 no teste de status; NFeAutorizacao4 na autorização),
+      // vindo do run/variantRuns da variante — não mais sempre o da autorização.
+      const logDiagRequest = (label, maskedDump, expectUrl, expectAction) => {
         try {
           const req = extractRequestFromTraceAscii(maskedDump)
           if (!req.requestLine && req.headerBlocks.length === 0 && !req.bodyFirstChars) {
@@ -4424,7 +4472,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           )
           logChunked(
             'DIAG pedido ' + label + ' — COMPARAÇÃO CANÔNICA',
-            canonicalRequestCheckOf(req, url, soapActionSemAspas),
+            canonicalRequestCheckOf(req, expectUrl || url, expectAction || soapActionSemAspas),
             0,
             240,
           )
@@ -4466,7 +4514,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               )
               continue
             }
-            logDiagRequest(labelOf, masked)
+            logDiagRequest(
+              labelOf,
+              masked,
+              (variantRuns[di] && variantRuns[di].canonUrl) || url,
+              (variantRuns[di] && variantRuns[di].canonAction) || soapActionSemAspas,
+            )
           } catch (errDiagRd) {
             console.log(
               '[nfe-transmit] DIAG pedido: falha ao reler ' +
@@ -4535,7 +4588,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         // 0.0.316 — comando mascarado: o valor de --cert pode ser "<pfx>:<senha>"
         // (variante P12) — a parte após ":" NUNCA vai ao log; --key e --pass
         // também ficam mascarados. O resto (flags, caminhos, url) vai visível.
-        const cmdLineOf = (args) =>
+        const cmdLineOf = (args, alvoUrl) =>
           args
             .map((a) => String(a))
             .map((a, i, arr) => {
@@ -4553,7 +4606,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
                 const env = String(a)
                 return '<envelope-soap-inline ' + env.length + ' chars: ' + env.slice(0, 80) + '>'
               }
-              if (a === url) return '<url-sefaz>'
+              if (a === alvoUrl) return '<url-sefaz>'
               return a
             })
             .join(' ')
@@ -4683,8 +4736,13 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         )
         // 0.0.325/0.0.327 — soapActionSemAspas e variantRuns HOISTED para o
         // escopo da função (ver comentário acima do traceSeq/tracePaths).
-        const runCurlOnce = (label, cert, key, dataArgs, microOpts) => {
+        // 0.0.328 — targetUrlArg EXPLÍCITO por chamada (item 1): o probe de
+        // status posta o consStatServ no URL do NfeStatusServico4; o fallback
+        // para `url` (closure) só vale para as variantes de AUTORIZAÇÃO. Nada
+        // de reusar o URL da autorização para outro serviço (bug 0.0.326/0.0.327).
+        const runCurlOnce = (label, cert, key, dataArgs, microOpts, targetUrlArg) => {
           microOpts = microOpts || {}
+          const alvoUrl = String(targetUrlArg || url)
           // 0.0.324 — base SOAP 1.2 em TODAS as variantes: Content-Type
           // application/soap+xml; charset=utf-8 com o action= embutido
           // (urls.action sem aspas externas). O header SOAPAction cru (SOAP
@@ -4699,6 +4757,62 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           const mSoapAction = String(
             microOpts.soapAction != null ? microOpts.soapAction : soapActionHdr || '',
           )
+          // 0.0.328 — canônico do serviço DE FATO enviado (item 2): URL + action
+          // do NFeStatusServico4 quando for o teste de status; NFeAutorizacao4
+          // quando for a autorização. Guardado no run/variantRuns e usado pela
+          // COMPARAÇÃO CANÔNICA do DIAG (antes comparava SEMPRE com o canônico
+          // da autorização — errado para o probe de status).
+          const actionFromCt = (String(mContentType).match(/action="([^"]*)"/) || [])[1] || ''
+          const canonUrl = String(microOpts.canonUrl || alvoUrl)
+          const canonAction = String(
+            microOpts.canonAction != null
+              ? microOpts.canonAction
+              : actionFromCt || soapActionSemAspas,
+          )
+          // 0.0.328 — guarda de coerência serviço × envelope × URL (item 3):
+          // /ws/NfeAutorizacao/NFeAutorizacao4.asmx só com envelope
+          // nfeAutorizacaoLote; /ws/NfeStatusServico/NFeStatusServico4.asmx só
+          // com envelope consStatServ. Divergência é AVISO no log (não muda o
+          // desfecho do fluxo).
+          try {
+            let envStr = ''
+            for (let da = 0; da < dataArgs.length - 1; da++) {
+              if (String(dataArgs[da]) === '--data-raw') {
+                envStr = String(dataArgs[da + 1])
+                break
+              }
+            }
+            const isAuthUrl = alvoUrl.indexOf('/NfeAutorizacao/') >= 0
+            const isStatusUrl = alvoUrl.indexOf('/NfeStatusServico/') >= 0
+            if (isAuthUrl && envStr) {
+              if (envStr.indexOf('nfeAutorizacaoLote') < 0) {
+                console.log(
+                  '[nfe-transmit] AVISO coerência AUTORIZAÇÃO: URL ' +
+                    alvoUrl +
+                    ' mas envelope SEM nfeAutorizacaoLote — pedido MISTURADO',
+                )
+              } else {
+                console.log(
+                  '[nfe-transmit] coerência AUTORIZAÇÃO OK: ' +
+                    alvoUrl +
+                    ' + envelope nfeAutorizacaoLote',
+                )
+              }
+            }
+            if (isStatusUrl && envStr) {
+              if (envStr.indexOf('<consStatServ') < 0) {
+                console.log(
+                  '[nfe-transmit] AVISO coerência STATUS: URL ' +
+                    alvoUrl +
+                    ' mas envelope SEM consStatServ — pedido MISTURADO',
+                )
+              } else {
+                console.log(
+                  '[nfe-transmit] coerência STATUS OK: ' + alvoUrl + ' + envelope consStatServ',
+                )
+              }
+            }
+          } catch (errCoer) {}
           const tracePath =
             traceDir + '/nfe_trace_' + traceSeq + '_' + $security.randomString(8) + '.txt'
           traceSeq++
@@ -4751,8 +4865,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           // exit 26). Relido e logado logo abaixo do exec.
           cmdArgs.push('--trace-ascii', tracePath)
           cmdArgs.push.apply(cmdArgs, dataArgs)
-          cmdArgs.push('--max-time', '60', '-w', '\n__CURL_HTTP__%{http_code}', url)
-          const cmdLine = cmdLineOf(cmdArgs)
+          cmdArgs.push('--max-time', '60', '-w', '\n__CURL_HTTP__%{http_code}', alvoUrl)
+          const cmdLine = cmdLineOf(cmdArgs, alvoUrl)
           let raw = null
           let execErr = null
           try {
@@ -4912,6 +5026,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             execErr: !!execErr,
             execMsg: execMsgFull,
             httpCode: httpCode,
+            canonUrl: canonUrl,
+            canonAction: canonAction,
           })
           return {
             label: label,
@@ -4920,6 +5036,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             // (antes rr.execMsg nunca existia e a linha saía "exit ?").
             execMsg: execErr ? String((execErr && (execErr.message || execErr)) || execErr) : '',
             httpCode: httpCode,
+            canonUrl: canonUrl,
+            canonAction: canonAction,
             body: body,
             out: out,
             traceDump: traceDump,
@@ -4974,6 +5092,128 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               (!relPfx ? 'caminho do .pfx indisponível' : 'senha do .pfx indisponível') +
               ')',
           )
+        }
+        // 0.0.328 — TESTE DE ISOLAMENTO DE STATUS — roda em PRIMEIRO LUGAR
+        // (antes de qualquer variante de AUTORIZAÇÃO) e SEMPRE que o probe
+        // estiver configurado. O envelope consStatServ (NFeStatusServico4,
+        // SOAP 1.2) vai no URL CORRETO do serviço de status — nunca mais no
+        // URL da autorização (bug 0.0.326/0.0.327: a request line capturada
+        // mostrava "POST /ws/NfeAutorizacao/NFeAutorizacao4.asmx" para um
+        // pedido rotulado "P12-consStatServ"). Mesma variante P12: curl,
+        // .pfx por caminho, -k, Content-Type SOAP 1.2
+        // (application/soap+xml; charset=utf-8, action= embutido).
+        // NÃO muda o desfecho do fluxo: o resultado da AUTORIZAÇÃO continua
+        // subindo como estava (parse, retorno e variantes intactos).
+        if (statusProbe && statusProbe.url && p12CertArg) {
+          try {
+            const statusActionSemAspas = String(statusProbe.action || '').replace(/^"+|"+$/g, '')
+            const stEnvelope = [
+              '<?xml version="1.0" encoding="UTF-8"?>',
+              '<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ',
+              'xmlns:xsd="http://www.w3.org/2001/XMLSchema" ',
+              'xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">',
+              '<soap12:Header/>',
+              '<soap12:Body><nfeDadosMsg><consStatServ xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">' +
+                '<tpAmb>' +
+                String(statusProbe.tpAmb || '2') +
+                '</tpAmb>' +
+                '<cUF>' +
+                String(statusProbe.cuf || '') +
+                '</cUF>' +
+                '<xServ>STATUS</xServ>' +
+                '</consStatServ></nfeDadosMsg></soap12:Body>',
+              '</soap12:Envelope>',
+            ].join('')
+            console.log(
+              '[nfe-transmit] ISOLAMENTO STATUS — probe NfeStatusServico4 (consStatServ tpAmb=' +
+                String(statusProbe.tpAmb || '2') +
+                ' cUF=' +
+                String(statusProbe.cuf || '') +
+                ' xServ=STATUS, envelope=' +
+                stEnvelope.length +
+                ' chars) — URL CORRETO ' +
+                statusProbe.url +
+                ' com a MESMA variante P12 (curl, .pfx por caminho, -k, Content-Type SOAP 1.2); roda ANTES das variantes de autorização',
+            )
+            // STATUS-1: Content-Type SOAP 1.2 com action= embutido (canônico do
+            // NFeStatusServico4) — targetUrlArg EXPLÍCITO (5º arg).
+            const statusCt =
+              'application/soap+xml; charset=utf-8; action="' + statusActionSemAspas + '"'
+            const rrSt1 = runCurlOnce(
+              'STATUS-1:P12-consStatServ',
+              p12CertArg,
+              null,
+              p12DataArgs.concat(['--data-raw', stEnvelope]),
+              { contentType: statusCt },
+              statusProbe.url,
+            )
+            // STATUS-2 (só se a 1 falhar no transporte ou der 400): ct sem
+            // action= + header SOAPAction cru — cobre a outra forma de
+            // roteamento do ASP.NET.
+            let rrSt2 = null
+            if (rrSt1.execErr || rrSt1.httpCode === 400) {
+              rrSt2 = runCurlOnce(
+                'STATUS-2:P12-soapaction-header',
+                p12CertArg,
+                null,
+                p12DataArgs.concat(['--data-raw', stEnvelope]),
+                {
+                  contentType: 'application/soap+xml; charset=utf-8',
+                  soapAction: statusActionSemAspas,
+                  // 0.0.328 — sem action= no Content-Type, o canônico da
+                  // COMPARAÇÃO tem de ser o do NFeStatusServico4 (o fallback
+                  // interno de runCurlOnce seria o action da AUTORIZAÇÃO).
+                  canonUrl: statusProbe.url,
+                  canonAction: statusActionSemAspas,
+                },
+                statusProbe.url,
+              )
+            }
+            const rrSt = rrSt2 && !rrSt2.execErr && rrSt2.httpCode !== 400 ? rrSt2 : rrSt1
+            const stBody = String(rrSt.body || '')
+            const stCStat = (stBody.match(/<cStat>\s*(\d{3})\s*<\/cStat>/) || [])[1] || ''
+            const stMotivo = (stBody.match(/<xMotivo>([\s\S]*?)<\/xMotivo>/) || [])[1] || ''
+            let veredito
+            if (rrSt.execErr) {
+              veredito = 'probe falhou no transporte (exceção do exec) — sem veredito'
+            } else if (rrSt.httpCode === 200) {
+              veredito =
+                'TRANSPORTE OK (status HTTP 200' +
+                (stCStat ? ', cStat=' + stCStat : '') +
+                ') ⇒ mTLS/HTTP/transporte estão CORRETOS — o problema é ESPECÍFICO do pedido de AUTORIZAÇÃO (corpo/headers do NfeAutorizacao)'
+            } else if (rrSt.httpCode !== 400) {
+              veredito =
+                'status HTTP ' +
+                rrSt.httpCode +
+                ' (≠400) ⇒ transporte NÃO é o problema — investigar o pedido de autorização'
+            } else {
+              veredito =
+                'status TAMBÉM deu HTTP 400 seco ⇒ problema ESTRUTURAL do pedido HTTP (request line/headers/corpo) — NÃO é específico da autorização'
+            }
+            // LINHA PRÓPRIA INEQUÍVOCA (item 1 da tarefa): resultado do teste
+            // de status em linha isolada, com corpo da resposta (at 500 chars
+            // logo abaixo em chunk próprio).
+            console.log(
+              '[nfe-transmit] ISOLAMENTO STATUS: HTTP ' +
+                (rrSt.execErr ? '0 (exceção do exec)' : String(rrSt.httpCode || 0)) +
+                ' — url=' +
+                statusProbe.url +
+                ' | variante=' +
+                String(rrSt.label || '?') +
+                (stCStat ? ' | cStat=' + stCStat : '') +
+                (stMotivo ? ' | xMotivo=' + String(stMotivo).slice(0, 120) : '') +
+                ' || VEREDITO: ' +
+                veredito,
+            )
+            logChunked('ISOLAMENTO STATUS — CORPO DA RESPOSTA', stBody || '(vazio)', 500)
+          } catch (errStatusProbe) {
+            console.log(
+              '[nfe-transmit] ISOLAMENTO STATUS: FALHOU sem afetar o fluxo — ' +
+                String(
+                  (errStatusProbe && (errStatusProbe.message || errStatusProbe)) || errStatusProbe,
+                ).slice(0, 200),
+            )
+          }
         }
         if (p12CertArg) {
           r = runCurlOnce(
@@ -5038,123 +5278,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             )
           }
         }
-        // 0.0.326 — ISOLAMENTO POR SERVIÇO: o 400 seco do IIS persistiu em
-        // TODAS as variantes de autorização ⇒ MESMA variante de transporte
-        // vencedora (P12, .pfx original) contra NfeStatusServico4
-        // (consStatServ, SOAP 1.2). HTTP 200/cStat ⇒ transporte+HTTP OK e o
-        // problema é ESPECÍFICO do pedido de autorização; 400 também ⇒ o
-        // problema é ESTRUTURAL do pedido HTTP (request line/headers/corpo).
-        // NÃO muda o desfecho do fluxo: o resultado da AUTORIZAÇÃO continua
-        // subindo como estava (parse, retorno e variantes intactos).
-        if (
-          statusProbe &&
-          statusProbe.url &&
-          p12CertArg &&
-          r &&
-          !r.execErr &&
-          r.httpCode === 400 &&
-          !microVenceuDe(r)
-        ) {
-          try {
-            const statusActionSemAspas = String(statusProbe.action || '').replace(/^"+|"+$/g, '')
-            const stEnvelope = [
-              '<?xml version="1.0" encoding="UTF-8"?>',
-              '<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ',
-              'xmlns:xsd="http://www.w3.org/2001/XMLSchema" ',
-              'xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">',
-              '<soap12:Header/>',
-              '<soap12:Body><nfeDadosMsg><consStatServ xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">' +
-                '<tpAmb>' +
-                String(statusProbe.tpAmb || '2') +
-                '</tpAmb>' +
-                '<cUF>' +
-                String(statusProbe.cuf || '') +
-                '</cUF>' +
-                '<xServ>STATUS</xServ>' +
-                '</consStatServ></nfeDadosMsg></soap12:Body>',
-              '</soap12:Envelope>',
-            ].join('')
-            console.log(
-              '[nfe-transmit] DIAG status (0.0.326): 400 seco do IIS persistiu na autorização — probe NfeStatusServico4 (consStatServ tpAmb=' +
-                String(statusProbe.tpAmb || '2') +
-                ' cUF=' +
-                String(statusProbe.cuf || '') +
-                ' xServ=STATUS, envelope=' +
-                stEnvelope.length +
-                ' chars) com a MESMA variante P12',
-            )
-            // STATUS-1: Content-Type SOAP 1.2 com action= embutido (canônico).
-            const rrSt1 = runCurlOnce(
-              'STATUS-1:P12-consStatServ',
-              p12CertArg,
-              null,
-              p12DataArgs.concat(['--data-raw', stEnvelope]),
-              {
-                contentType:
-                  'application/soap+xml; charset=utf-8; action="' + statusActionSemAspas + '"',
-              },
-            )
-            // STATUS-2 (só se a 1 também deu 400): ct sem action= + header
-            // SOAPAction cru — cobre a outra forma de roteamento do ASP.NET.
-            let rrSt2 = null
-            if (!rrSt1.execErr && rrSt1.httpCode === 400) {
-              rrSt2 = runCurlOnce(
-                'STATUS-2:P12-soapaction-header',
-                p12CertArg,
-                null,
-                p12DataArgs.concat(['--data-raw', stEnvelope]),
-                {
-                  contentType: 'application/soap+xml; charset=utf-8',
-                  soapAction: statusActionSemAspas,
-                },
-              )
-            }
-            const rrSt = rrSt2 && !rrSt2.execErr && rrSt2.httpCode !== 400 ? rrSt2 : rrSt1
-            const stBody = String(rrSt.body || '')
-            const stCStat = (stBody.match(/<cStat>\s*(\d{3})\s*<\/cStat>/) || [])[1] || ''
-            const stMotivo = (stBody.match(/<xMotivo>([\s\S]*?)<\/xMotivo>/) || [])[1] || ''
-            let veredito
-            if (rrSt.execErr) {
-              veredito = 'probe falhou no transporte (exceção do exec) — sem veredito'
-            } else if (rrSt.httpCode === 200) {
-              veredito =
-                'TRANSPORTE OK (status HTTP 200' +
-                (stCStat ? ', cStat=' + stCStat : '') +
-                ') ⇒ mTLS/HTTP/transporte estão CORRETOS — o problema é ESPECÍFICO do pedido de AUTORIZAÇÃO (corpo/headers do NfeAutorizacao)'
-            } else if (rrSt.httpCode !== 400) {
-              veredito =
-                'status HTTP ' +
-                rrSt.httpCode +
-                ' (≠400) ⇒ transporte NÃO é o problema — investigar o pedido de autorização'
-            } else {
-              veredito =
-                'status TAMBÉM deu HTTP 400 seco ⇒ problema ESTRUTURAL do pedido HTTP (request line/headers/corpo) — NÃO é específico da autorização'
-            }
-            console.log(
-              '[nfe-transmit] DIAG status — RESULTADO: ' +
-                rrSt1.label +
-                ' → ' +
-                (rrSt1.execErr ? 'exceção do exec' : 'HTTP ' + rrSt1.httpCode) +
-                (rrSt2
-                  ? ' || ' +
-                    rrSt2.label +
-                    ' → ' +
-                    (rrSt2.execErr ? 'exceção do exec' : 'HTTP ' + rrSt2.httpCode)
-                  : '') +
-                (stCStat ? ' || cStat=' + stCStat : '') +
-                (stMotivo ? ' || xMotivo=' + String(stMotivo).slice(0, 80) : '') +
-                ' || VEREDITO: ' +
-                veredito,
-            )
-          } catch (errStatusProbe) {
-            console.log(
-              '[nfe-transmit] DIAG status: falhou sem afetar o fluxo — ' +
-                String(
-                  (errStatusProbe && (errStatusProbe.message || errStatusProbe)) || errStatusProbe,
-                ).slice(0, 200),
-            )
-          }
-        }
+        // 0.0.328 — o teste de ISOLAMENTO DE STATUS subiu para ANTES da
+        // variante P12 de AUTORIZAÇÃO (item 1): roda sempre, no URL CORRETO
+        // do NfeStatusServico4, com a MESMA variante P12 (ver bloco
+        // "TESTE DE ISOLAMENTO DE STATUS" acima).
         // VARIANTE FOLHA — 0.0.316: a MESMA configuração mTLS da NFS-e (--cert
         // só a folha, --key a chave), que transmite com sucesso nesta VM —
         // compara se a cadeia completa no --cert é o que quebra o curl. O PEM
@@ -6017,7 +6144,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 // pb_hooks): aparece no stream 'hooks' a cada load/deploy e prova que este
 // arquivo compilou na JSVM com a rota registrada (ausência de 'Invalid module').
 console.log(
-  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.326: DIAG do pedido HTTP extraído do trace-ascii (request line/headers/corpo + diff canônico) + probe de isolamento NfeStatusServico4 (mesma variante P12)',
+  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.328: probe de ISOLAMENTO STATUS roda PRIMEIRO no URL correto NfeStatusServico4.asmx (linha "ISOLAMENTO STATUS: HTTP <n>"), diff canônico por serviço (autorização × status) e headers do DIAG uma linha inteira por header',
 )
 
 // Selftest do KDF PKCS#12 (RFC 7292 §B.2) em CARGA do módulo (top-level):
