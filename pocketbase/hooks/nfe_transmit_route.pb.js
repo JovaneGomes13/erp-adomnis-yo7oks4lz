@@ -5026,10 +5026,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         // chars. O log antigo truncava e escondia o @envelope e o erro real.
         const EXIT_26_HINT =
           ' || exit_26=read error: o curl não abriu/leu um dos arquivos da linha acima (--cert/--key — ver as provas de legibilidade por cat no log; o envelope vai INLINE, sem @arquivo)'
-        // Uma execução = no MÁXIMO 10 chamadas do curl: P12 (+ até 5 micro-
-        // variantes HTTP sobre o mesmo mTLS P12), FOLHA/A/B (envelope inline +
-        // cert/key em variados formatos de caminho) e C (/tmp — tentativa
-        // extra). Quem define o resultado é a PRIMEIRA variante com
+        // Uma execução = no MÁXIMO ~16 chamadas do curl: P12 (+ até 8 micro-
+        // variantes HTTP sobre o mesmo mTLS P12, incl. expect-100/chunked da
+        // 0.0.334), FOLHA/A/B (envelope inline + cert/key em variados formatos
+        // de caminho) e C (/tmp — tentativa extra). Quem define o resultado é
+        // a PRIMEIRA variante com
         // HTTP. Exit 26 = read error → falha EXPLÍCITA "FALLBACK_CURL_FALHOU".
         // 0.0.321 — diretório do trace-ascii: o MESMO diretório de storage do
         // .pfx (regra desta VM: arquivos ESCRITOS PELO CURL podem ser relidos
@@ -5184,7 +5185,20 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           cmdArgs.push('-H', 'Content-Type: ' + mContentType)
           // 0.0.319 — "Expect:" vazio desativa o Expect: 100-continue do curl
           // (causa clássica de HTTP 400 em IIS).
-          cmdArgs.push('-H', 'Expect:')
+          // 0.0.334 — micro-variantes podem REATIVAR o Expect: 100-continue
+          // (microOpts.expectContinue): com mTLS, o IIS pode renegociar o
+          // handshake após os headers e o HTTP.sys devolve 400 seco quando o
+          // corpo chega antes — o Expect faz o curl ESPERAR o 100.
+          if (microOpts.expectContinue) {
+            cmdArgs.push('-H', 'Expect: 100-continue')
+          } else {
+            cmdArgs.push('-H', 'Expect:')
+          }
+          // 0.0.334 — micro-variante chunked: Transfer-Encoding: chunked no
+          // lugar do Content-Length (cobertura da hipótese HTTP.sys).
+          if (microOpts.chunked) {
+            cmdArgs.push('-H', 'Transfer-Encoding: chunked')
+          }
           if (microOpts.soapAction != null) {
             cmdArgs.push('-H', 'SOAPAction: ' + mSoapAction)
           }
@@ -5431,7 +5445,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         }
         // ================================================================
         // 0.0.333 — BISSEÇÃO DE TRANSPORTE (roda ANTES da transmissão real):
-        // 5 testes compactos, 1 linha de log por teste (≤150 chars, sem
+        // testes compactos, 1 linha de log por teste (≤150 chars, sem
         // --trace-ascii, sem DIAG, sem arquivo) — isola em qual camada nasce
         // o 400 seco: rede/TLS → certificado → conteúdo SOAP. Nunca loga a
         // senha do .pfx (o --cert só entra no exec, nunca no log).
@@ -5440,6 +5454,13 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         //   3: POST mínimo SOAP 1.2 COM certificado (.pfx)
         //   4: POST mínimo COM certificado + --tlsv1.2
         //   5: POST do envelope completo real (referência — o que falha)
+        // 0.0.334 — dirigidos pelo resultado da rodada anterior (TODOS os
+        // POSTs → 400 seco, GET → 403 ⇒ o 400 nasce na camada de POST):
+        //   6: POST mínimo SEM cert + Expect: 100-continue (0.0.319 o
+        //      DESATIVOU; com mTLS o IIS renegocia o handshake após os
+        //      headers e o HTTP.sys devolve 400 quando o corpo chega antes)
+        //   7: POST mínimo SEM cert + Transfer-Encoding: chunked (cobre o
+        //      limite/chunked do HTTP.sys contra o Content-Length)
         // ================================================================
         const bisectUrl = (statusProbe && statusProbe.url) || url
         const bisectCuf = String((statusProbe && statusProbe.cuf) || '').replace(/\D/g, '') || '23'
@@ -5526,7 +5547,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           return run
         }
         console.log(
-          '[nfe-transmit] BISSEÇÃO DE TRANSPORTE: 5 testes antes da transmissão real (alvo mínimo: NfeStatusServico4, cUF=' +
+          '[nfe-transmit] BISSEÇÃO DE TRANSPORTE: 7 testes antes da transmissão real (alvo mínimo: NfeStatusServico4, cUF=' +
             bisectCuf +
             ')',
         )
@@ -5540,6 +5561,27 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           'Accept: application/soap+xml',
         ]
         const bisectPost = bisectHdrs.concat(['--data-raw', bisectEnv])
+        // 0.0.334 — mesmas montagens com Expect: 100-continue e chunked
+        // (BISECT 6/7), SEM certificado — igual ao TESTE 2, só muda o header
+        // em prova: se algum passar, a correção é esse header na transmissão.
+        const bisectHdrsExpect = [
+          '-H',
+          'Content-Type: application/soap+xml; charset=utf-8; action="' + bisectAction + '"',
+          '-H',
+          'Expect: 100-continue',
+          '-H',
+          'Accept: application/soap+xml',
+        ]
+        const bisectHdrsChunked = [
+          '-H',
+          'Content-Type: application/soap+xml; charset=utf-8; action="' + bisectAction + '"',
+          '-H',
+          'Expect:',
+          '-H',
+          'Transfer-Encoding: chunked',
+          '-H',
+          'Accept: application/soap+xml',
+        ]
         bisectRun(
           2,
           'POST mínimo SOAP 1.2 SEM cert (consStatServ cUF=' + bisectCuf + ')',
@@ -5575,6 +5617,19 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             url,
           )
         }
+        // 0.0.334 — BISECT 6/7 (SEM certificado, sempre rodam): isolam o
+        // header em prova — Expect: 100-continue e Transfer-Encoding: chunked
+        // — sobre o MESMO POST mínimo que já deu 400 no TESTE 2.
+        bisectRun(
+          6,
+          'POST mínimo SEM cert + Expect: 100-continue',
+          bisectHdrsExpect.concat(['--data-raw', bisectEnv]),
+        )
+        bisectRun(
+          7,
+          'POST mínimo SEM cert + Transfer-Encoding: chunked',
+          bisectHdrsChunked.concat(['--data-raw', bisectEnv]),
+        )
         // DESFECHO da bisseção: em qual teste apareceu o PRIMEIRO resultado
         // ≠400 e o que isso isola (rede/TLS/cert/conteúdo). Uma linha, chunked
         // em 150 chars.
@@ -5592,6 +5647,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           3: 'o mTLS com o .pfx muda o resultado — isola o CERTIFICADO (teste 2 sem cert deu 400)',
           4: 'a versão TLS explícita muda o resultado — problema na NEGOCIAÇÃO TLS',
           5: 'o envelope COMPLETO real diverge dos mínimos — isola o CONTEÚDO do SOAP de autorização',
+          6: 'o Expect: 100-continue muda o resultado — o IIS/HTTP.sys rejeita o corpo que chega ANTES do 100/da renegociação mTLS (0.0.319 o desativou) — usar Expect: 100-continue nas transmissões',
+          7: 'o Transfer-Encoding: chunked muda o resultado — o HTTP.sys rejeita o Content-Length declarado (limite/chunked) — enviar chunked',
         }
         if (primeiroOk) {
           bisectNotaTransporte =
@@ -5912,7 +5969,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           const ctActionSemWww =
             'application/soap+xml; charset=utf-8; action="http://portalfiscal.inf.br/nfe/wsdl/NFeAutorizacao4/nfeAutorizacaoLote"'
           console.log(
-            '[nfe-transmit] micro-variantes HTTP: HTTP 400 seco persistiu — testando 8 micro-variantes com o mesmo mTLS P12 sobre a base SOAP 1.2 (--http1.1, --http1.0, SOAPAction header sem aspas, Content-Type sem espaço, Content-Type sem action=, CRUZAMENTO de xmlns cabecMsg×dadosMsg: 6a cabec-sem-www, 6b dados-sem-www, 6c ambos-sem-www — todas com action SEM www.)',
+            '[nfe-transmit] micro-variantes HTTP: HTTP 400 seco persistiu — testando 11 micro-variantes com o mesmo mTLS P12 sobre a base SOAP 1.2 (--http1.1, --http1.0, SOAPAction header sem aspas, Content-Type sem espaço, Content-Type sem action=, CRUZAMENTO de xmlns cabecMsg×dadosMsg: 6a cabec-sem-www, 6b dados-sem-www, 6c ambos-sem-www — 0.0.334: MICRO-7 expect-100, MICRO-8 chunked, MICRO-9 expect-100+chunked)',
           )
           const microList = [
             { label: 'MICRO-1:http1.1', httpVer: '--http1.1' },
@@ -5949,6 +6006,22 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               label: 'MICRO-6c:ambos-sem-www',
               contentType: ctActionSemWww,
               dataArgs: p12DataArgs.concat(['--data-raw', envAmbosSem]),
+            },
+            // 0.0.334 — dirigido pela BISEÇÃO (TODOS os POSTs → 400, GET →
+            // 403): reativa o Expect: 100-continue e testa o Transfer-Encoding:
+            // chunked. ADITIVO — nada das variantes anteriores foi removido.
+            {
+              label: 'MICRO-7:expect-100',
+              expectContinue: true,
+            },
+            {
+              label: 'MICRO-8:chunked',
+              chunked: true,
+            },
+            {
+              label: 'MICRO-9:expect-100+chunked',
+              expectContinue: true,
+              chunked: true,
             },
           ]
           for (let mi = 0; mi < microList.length; mi++) {
