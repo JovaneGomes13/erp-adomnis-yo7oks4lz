@@ -6458,6 +6458,198 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           } else {
             console.log('[nfe-transmit] BISECT 20/21: PULADOS (sem .pfx/senha nem PEM para o mTLS)')
           }
+          // ================================================================
+          // 0.0.340 — SANITIZAÇÃO DO ENVELOPE + BISECT 22 (conteúdo ASCII)
+          // Escaneia o envelope SOAP completo à procura de caracteres
+          // inválidos em XML 1.0 (code points < 0x20 fora de \t \n \r; 0x7F;
+          // surrogados órfãos), valida o round-trip UTF-8 e envia o BISECT 22
+          // (mesma estrutura, TODO o conteúdo de texto em placeholders ASCII).
+          // Tudo em try/catch próprio: uma falha aqui NÃO derruba a escada
+          // nem o DESFECHO da bisseção.
+          // ================================================================
+          try {
+            const reXmlInvalidDe = () =>
+              new RegExp(
+                '[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]|[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|[\\uDC00-\\uDFFF]',
+                'g',
+              )
+            const xmlScanInvalidOf = (str) => {
+              const s = String(str || '')
+              const re = reXmlInvalidDe()
+              let count = 0
+              const amostras = []
+              let mInv
+              while ((mInv = re.exec(s)) !== null) {
+                const ccInv = mInv[0].charCodeAt(0)
+                if (ccInv >= 0xdc00 && ccInv <= 0xdfff && mInv.index > 0) {
+                  const prevInv = s.charCodeAt(mInv.index - 1)
+                  if (prevInv >= 0xd800 && prevInv <= 0xdbff) continue // par válido (falso positivo do regex)
+                }
+                count++
+                if (amostras.length < 8) {
+                  let ctx = ''
+                  for (
+                    let k = Math.max(0, mInv.index - 6);
+                    k < Math.min(s.length, mInv.index + 6);
+                    k++
+                  ) {
+                    const ck = s.charCodeAt(k)
+                    ctx +=
+                      ck === 0x9 || ck === 0xa || ck === 0xd || (ck >= 0x20 && ck < 0x7f)
+                        ? s.charAt(k)
+                        : '.'
+                  }
+                  amostras.push(
+                    'pos=' +
+                      mInv.index +
+                      ' U+' +
+                      ('000' + ccInv.toString(16).toUpperCase()).slice(-4) +
+                      ' ctx="' +
+                      ctx +
+                      '"',
+                  )
+                }
+                if (count > 500) break
+              }
+              return { count: count, amostras: amostras }
+            }
+            // Round-trip UTF-8: codifica cada code point em bytes e decodifica
+            // de volta — divergência ⇒ sequência UTF-8 quebrada/surrogado.
+            const roundTripUtf8De = (str) => {
+              const s = String(str || '')
+              const bytes = []
+              for (let i = 0; i < s.length; i++) {
+                let c = s.charCodeAt(i)
+                if (
+                  c >= 0xd800 &&
+                  c <= 0xdbff &&
+                  i + 1 < s.length &&
+                  s.charCodeAt(i + 1) >= 0xdc00 &&
+                  s.charCodeAt(i + 1) <= 0xdfff
+                ) {
+                  c = 0x10000 + ((c - 0xd800) << 10) + (s.charCodeAt(i + 1) - 0xdc00)
+                  i++
+                } else if (c >= 0xd800 && c <= 0xdfff) {
+                  return false // surrogado órfão — UTF-8 inválido
+                }
+                if (c < 0x80) bytes.push(c)
+                else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 63))
+                else if (c < 0x10000)
+                  bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63))
+                else
+                  bytes.push(
+                    0xf0 | (c >> 18),
+                    0x80 | ((c >> 12) & 63),
+                    0x80 | ((c >> 6) & 63),
+                    0x80 | (c & 63),
+                  )
+              }
+              let out = ''
+              for (let j = 0; j < bytes.length; j++) {
+                const b = bytes[j]
+                if (b < 0x80) out += String.fromCharCode(b)
+                else if (b < 0xe0) {
+                  out += String.fromCharCode(((b & 31) << 6) | (bytes[j + 1] & 63))
+                  j++
+                } else {
+                  const cp = ((b & 15) << 12) | ((bytes[j + 1] & 63) << 6) | (bytes[j + 2] & 63)
+                  if (cp > 0xffff) {
+                    const cp2 = cp - 0x10000
+                    out += String.fromCharCode(0xd800 + (cp2 >> 10), 0xdc00 + (cp2 & 0x3ff))
+                  } else out += String.fromCharCode(cp)
+                  j += 2
+                }
+              }
+              return out === s
+            }
+            const scanEnv = xmlScanInvalidOf(soapBody)
+            const scanChars = String(soapBody).length
+            let scanBytes = -1
+            try {
+              scanBytes = utf8ByteLengthOf(soapBody)
+            } catch (errScanBytes) {}
+            const scanRt = roundTripUtf8De(soapBody)
+            const linSan =
+              scanEnv.count > 0
+                ? 'SANITIZAÇÃO: ' +
+                  scanEnv.count +
+                  ' caractere(s) XML inválido(s) no envelope — ' +
+                  scanEnv.amostras.join('; ') +
+                  ' | ' +
+                  scanChars +
+                  ' chars / ' +
+                  scanBytes +
+                  ' bytes UTF-8 / round-trip ' +
+                  (scanRt ? 'OK' : 'QUEBRADO')
+                : 'SANITIZAÇÃO: envelope limpo (nenhum caractere XML inválido; ' +
+                  scanChars +
+                  ' chars / ' +
+                  scanBytes +
+                  ' bytes UTF-8; round-trip ' +
+                  (scanRt ? 'OK' : 'QUEBRADO') +
+                  ')'
+            console.log('[nfe-transmit] ' + linSan)
+            bisectNotaTransporte += ' || ' + linSan
+            // BISECT 22 — envelope real com TODO o conteúdo de texto em
+            // placeholders ASCII (mesma estrutura, mesmos tamanhos aprox; os
+            // xmlns/atributos ficam intactos). Responder ≠400 ⇒ o veneno está
+            // nos DADOS; persistir 400 com estrutura idêntica em ASCII ⇒ o
+            // problema é ESTRUTURAL do XML do envelope.
+            const xmlAsciiPlaceholderOf = (str) =>
+              String(str || '').replace(/>([^<>]*)</g, (mAll, txt) => {
+                if (!String(txt).trim()) return mAll
+                let rep = ''
+                for (let i = 0; i < txt.length; i++) {
+                  const cTxt = txt.charCodeAt(i)
+                  rep +=
+                    cTxt >= 48 && cTxt <= 57
+                      ? '0'
+                      : (cTxt >= 65 && cTxt <= 90) || (cTxt >= 97 && cTxt <= 122)
+                        ? 'x'
+                        : 'q'
+                }
+                return '>' + rep + '<'
+              })
+            const soapBodyAscii22 = xmlAsciiPlaceholderOf(soapBodySemSigAlt)
+            if (bisectCertArgs.length) {
+              bisectRun(
+                22,
+                'POST autorização COM cert — envelope real com TODO o conteúdo em placeholders ASCII (' +
+                  utf8ByteLengthOf(soapBodyAscii22) +
+                  'B)',
+                bisectCertArgs.concat(ladderHdrs, ['--data-binary', soapBodyAscii22]),
+                url,
+              )
+              let rr22 = null
+              for (let bi22 = 0; bi22 < bisectRuns.length; bi22++) {
+                if (bisectRuns[bi22] && bisectRuns[bi22].n === 22) rr22 = bisectRuns[bi22]
+              }
+              let veredito22 = ''
+              if (!rr22 || rr22.httpCode === undefined || rr22.httpCode === null)
+                veredito22 = 'BISECT 22 (ASCII): sem resultado'
+              else if (rr22.execErr)
+                veredito22 = 'BISECT 22 (ASCII): falhou no transporte (execErr) — inconclusivo'
+              else if (rr22.httpCode === 400)
+                veredito22 =
+                  'BISECT 22 (ASCII): HTTP 400 com estrutura idêntica em ASCII ⇒ problema ESTRUTURAL do XML do envelope (não é o conteúdo dos campos)'
+              else
+                veredito22 =
+                  'BISECT 22 (ASCII): HTTP ' +
+                  rr22.httpCode +
+                  ' (≠400) com estrutura idêntica em ASCII' +
+                  (rr22.cStat ? ' cStat=' + rr22.cStat : '') +
+                  ' ⇒ o VENENO está nos DADOS (conteúdo dos campos) — a sanitização deve corrigir a emissão'
+              console.log('[nfe-transmit] ' + veredito22)
+              bisectNotaTransporte += ' || ' + veredito22
+            } else {
+              console.log('[nfe-transmit] BISECT 22: PULADO (sem .pfx/senha nem PEM para o mTLS)')
+            }
+          } catch (errSan22) {
+            console.log(
+              '[nfe-transmit] SANITIZAÇÃO/BISECT 22: falhou sem afetar o fluxo — ' +
+                String((errSan22 && (errSan22.message || errSan22)) || errSan22).slice(0, 200),
+            )
+          }
           // --- DESFECHO das alternativas (20/21) ---
           const a20 = runOf(20)
           const a21 = runOf(21)
@@ -6745,6 +6937,106 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               )
             }
           }
+          // 0.0.340 — SANITIZAÇÃO no transporte principal: se o envelope tem
+          // caracteres inválidos para XML 1.0, o PRIMEIRO POST da autorização
+          // (depois do wsdl-live, que segue como variante de comparação) leva
+          // o envelope SANITIZADO; o original segue logo abaixo com o mesmo
+          // mTLS/framing. Nunca loga a senha do certificado.
+          const reInvalidMain = new RegExp(
+            '[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]|[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF])|[\\uDC00-\\uDFFF]',
+            'g',
+          )
+          const scanMain = (() => {
+            const s = String(soapBody || '')
+            let count = 0
+            const amostras = []
+            let mInv
+            while ((mInv = reInvalidMain.exec(s)) !== null) {
+              const ccMain = mInv[0].charCodeAt(0)
+              if (ccMain >= 0xdc00 && ccMain <= 0xdfff && mInv.index > 0) {
+                const prevMain = s.charCodeAt(mInv.index - 1)
+                if (prevMain >= 0xd800 && prevMain <= 0xdbff) continue // par válido
+              }
+              count++
+              if (amostras.length < 8)
+                amostras.push(
+                  'pos=' +
+                    mInv.index +
+                    ' U+' +
+                    ('000' + ccMain.toString(16).toUpperCase()).slice(-4),
+                )
+              if (count > 500) break
+            }
+            reInvalidMain.lastIndex = 0
+            return { count: count, amostras: amostras }
+          })()
+          const sanitizeEnvelopeMain = (str) => {
+            const s = String(str || '')
+            let out = ''
+            let removed = 0
+            for (let i = 0; i < s.length; i++) {
+              const ccS = s.charCodeAt(i)
+              let ok =
+                ccS === 0x9 ||
+                ccS === 0xa ||
+                ccS === 0xd ||
+                (ccS >= 0x20 && ccS <= 0x7e) ||
+                (ccS >= 0x80 && ccS <= 0xd7ff) ||
+                (ccS >= 0xe000 && ccS <= 0xfffd)
+              if (ccS >= 0xd800 && ccS <= 0xdbff) {
+                const c2S = i + 1 < s.length ? s.charCodeAt(i + 1) : 0
+                if (c2S >= 0xdc00 && c2S <= 0xdfff) {
+                  out += s.charAt(i) + s.charAt(i + 1)
+                  i++
+                  continue
+                }
+                ok = false
+              }
+              if (ok) out += s.charAt(i)
+              else removed++
+            }
+            return { text: out, removed: removed }
+          }
+          if (scanMain.count > 0 && !microVenceuDe(r)) {
+            const sanMain = sanitizeEnvelopeMain(soapBody)
+            const linSanMain =
+              'TRANSMISSÃO SANITIZADA: removidos ' +
+              sanMain.removed +
+              ' caractere(s) XML inválido(s) — envelope ' +
+              utf8ByteLengthOf(soapBody) +
+              'B → ' +
+              utf8ByteLengthOf(sanMain.text) +
+              'B (original mantido como variante de comparação)'
+            console.log('[nfe-transmit] SANITIZAÇÃO (transporte principal): ' + linSanMain)
+            bisectNotaTransporte += ' || ' + linSanMain
+            r = runCurlOnce(
+              'P12:SANITIZADO',
+              p12CertArg,
+              null,
+              p12DataArgs.concat(['--data-raw', sanMain.text]),
+            )
+            variantes = variantes ? variantes + '+SANITIZADO' : 'SANITIZADO'
+            const sanCStat =
+              (String(r.body || '').match(/<cStat>\s*(\d{3})\s*<\/cStat>/) || [])[1] || ''
+            const sanMotivo =
+              (String(r.body || '').match(/<xMotivo>([\s\S]*?)<\/xMotivo>/) || [])[1] || ''
+            const sanResLin =
+              'TRANSMISSÃO SANITIZADA → ' +
+              (r.execErr ? 'exceção do exec' : 'HTTP ' + String(r.httpCode || 0)) +
+              (sanCStat ? ' cStat=' + sanCStat : '') +
+              (sanMotivo ? ' xMotivo=' + String(sanMotivo).slice(0, 120) : '') +
+              (r.execErr || r.httpCode === 400
+                ? ' ⇒ sanitização NÃO resolveu (400 persiste com o envelope limpo)'
+                : ' ⇒ SANITIZAÇÃO RESOLVEU — o veneno eram os caracteres XML inválidos')
+            console.log('[nfe-transmit] ' + sanResLin)
+            bisectNotaTransporte += ' || ' + sanResLin
+          } else if (scanMain.count > 0) {
+            console.log(
+              '[nfe-transmit] SANITIZAÇÃO: envelope tem ' +
+                scanMain.count +
+                ' caractere(s) inválido(s), mas a variante anterior já venceu — envelope sanitizado não foi necessário',
+            )
+          }
           if (!microVenceuDe(r)) {
             r = runCurlOnce(
               'P12:pfx-original',
@@ -6938,6 +7230,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         // 0.0.323 — DESFECHO de UMA linha ANTES de qualquer lançamento: cada
         // variante com seu HTTP status/exit code + corpo do desfecho final.
         logDesfechoCurlDe('')
+        // 0.0.340 — DESFECHO BISECT atualizado com SANITIZAÇÃO + BISECT 22 +
+        // o resultado da transmissão sanitizada (gravado na nfe_diag abaixo).
+        logChunked('DESFECHO BISECT (atualizado)', bisectNotaTransporte, 0, 150)
         // 0.0.337 — veredito da BISSEÇÃO gravado/atualizado na nfe_diag (com a
         // variante vencedora, quando conhecida).
         writeNfeDiagRecord('')
