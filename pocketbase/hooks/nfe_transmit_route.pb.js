@@ -2177,6 +2177,280 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     )
   }
 
+  // 0.0.346 — LINT DO LEIAUTE 4.00: quando a SEFAZ não nomeia a tag culpada
+  // (cStat 215 "Falha no schema XML" genérico), este hook é o auditor: valida
+  // o envelope ANTES da transmissão e reporta a PRIMEIRA violação — ordem dos
+  // elementos fora do sequence do XSD (emit → dest → det(prod → imposto
+  // (ICMS → PIS → COFINS)) → total → Signature / infRespTec ÚLTIMO filho de
+  // emit), tag obrigatória ausente (cProd, NCM, CFOP, qCom, vUnCom, indTot,
+  // ICMSTot inteiro, <pag> etc.) e atributo mal formado (Id/versao/nItem).
+  // Roda sobre o XML JÁ MONTADO (buildNfeXml) e devolve {violations, ok} —
+  // NUNCA lança; o resultado vai para o console e para o verdict do nfe_diag.
+  function lintNfeLeiaute400(xml) {
+    const violations = []
+    const s = String(xml || '')
+    if (!s) return { ok: false, violations: ['XML vazio'] }
+
+    // --- helper: tags filhas DIRETAS de um grupo (uma ocorrência, sem aninhar)
+    const childrenOf = (src, groupRe) => {
+      const g = src.match(groupRe)
+      if (!g) return null
+      const body = g[0]
+      const out = []
+      const re = /<(\/?)([A-Za-z][A-Za-z0-9]*)([^>]*)>/g
+      let depth = 0
+      let m
+      while ((m = re.exec(body)) !== null) {
+        const closing = m[1] === '/'
+        const name = m[2]
+        if (closing) {
+          depth--
+          continue
+        }
+        if (m[3] && /\/\s*$/.test(m[3])) continue // self-closing
+        if (depth === 0) out.push({ name: name, at: g.index + m.index })
+        depth++
+      }
+      return out
+    }
+
+    // --- 1) estrutura de topo: ide → emit → dest → det → total → Signature
+    const infNfeM = s.match(/<infNFe[^>]*>/)
+    if (!infNfeM) {
+      violations.push('infNFe ausente (envelope raiz malformado)')
+      return { ok: false, violations: violations }
+    }
+    const top = childrenOf(s, /<infNFe[^>]*>[\s\S]*<\/infNFe>/)
+    if (top) {
+      const names = top.map((t) => t.name)
+      const want = ['ide', 'emit', 'dest', 'det', 'total', 'Signature']
+      let lastIdx = -1
+      let lastName = ''
+      for (let wi = 0; wi < want.length; wi++) {
+        const idx = names.indexOf(want[wi])
+        if (idx < 0) continue // ausência de dest/Signature é tolerada aqui
+        if (idx < lastIdx) {
+          violations.push(
+            'ordem XSD: <' +
+              want[wi] +
+              '> aparece ANTES de <' +
+              lastName +
+              '> no infNFe (sequence: ide, emit, dest, det, total, Signature)',
+          )
+        } else {
+          lastIdx = idx
+          lastName = want[wi]
+        }
+      }
+      if (names.indexOf('ide') < 0) violations.push('tag obrigatória ausente: <ide>')
+      if (names.indexOf('emit') < 0) violations.push('tag obrigatória ausente: <emit>')
+      if (names.indexOf('det') < 0) violations.push('tag obrigatória ausente: <det>')
+      if (names.indexOf('total') < 0) violations.push('tag obrigatória ausente: <total>')
+    }
+
+    // --- 2) emit: xNome/enderEmit/IE/CRT presentes e infRespTec por ÚLTIMO
+    const emitChildren = childrenOf(s, /<emit>[\s\S]*?<\/emit>/)
+    if (emitChildren) {
+      const names = emitChildren.map((t) => t.name)
+      const irtIdx = names.lastIndexOf('infRespTec')
+      if (irtIdx >= 0 && irtIdx < names.length - 1) {
+        violations.push(
+          'ordem XSD: <infRespTec> deve ser o ÚLTIMO filho de <emit> (depois de CRT/IE) — vem antes de <' +
+            names[names.length - 1] +
+            '>',
+        )
+      }
+      const emitBody = s.match(/<emit>[\s\S]*?<\/emit>/)[0]
+      ;['CNPJ', 'xNome', 'enderEmit', 'IE', 'CRT'].forEach((t) => {
+        if (emitBody.indexOf('<' + t + '>') < 0)
+          violations.push('tag obrigatória ausente em <emit>: <' + t + '>')
+      })
+    }
+
+    // --- 3) dest: xNome e enderDest obrigatórios quando dest existe
+    const destM = s.match(/<dest>[\s\S]*?<\/dest>/)
+    if (destM) {
+      ;['xNome', 'enderDest'].forEach((t) => {
+        if (destM[0].indexOf('<' + t + '>') < 0)
+          violations.push('tag obrigatória ausente em <dest>: <' + t + '>')
+      })
+    }
+
+    // --- 4) cada det/prod/imposto: ordem e obrigatoriedades
+    const detM = s.match(/<det [^>]*>[\s\S]*?<\/det>/g) || []
+    if (detM.length === 0) violations.push('tag obrigatória ausente: nenhum <det> na nota')
+    for (let di = 0; di < detM.length; di++) {
+      const detXml = detM[di]
+      const nItemM = detXml.match(/nItem="([^"]*)"/)
+      if (!nItemM || !/^\d+$/.test(nItemM[1] || '')) {
+        violations.push(
+          'atributo mal formado em <det>: nItem não é numérico (' +
+            String(nItemM ? nItemM[1] : '(ausente)') +
+            ')',
+        )
+      }
+      const prodM = detXml.match(/<prod>[\s\S]*?<\/prod>/)
+      if (!prodM) {
+        violations.push('tag obrigatória ausente em <det nItem=' + (di + 1) + '>: <prod>')
+        continue
+      }
+      const prodBody = prodM[0]
+      // ordem canônica do prod (sequence do XSD)
+      const prodOrder = [
+        'cProd',
+        'cEAN',
+        'xProd',
+        'NCM',
+        'CFOP',
+        'uCom',
+        'qCom',
+        'vUnCom',
+        'vDesc',
+        'vProd',
+        'cEANTrib',
+        'indTot',
+      ]
+      let lastPos = -1
+      let lastName = ''
+      for (let pi = 0; pi < prodOrder.length; pi++) {
+        const tag = prodOrder[pi]
+        const pos = prodBody.indexOf('<' + tag + '>')
+        if (pos < 0) continue
+        if (lastPos >= 0 && pos < lastPos) {
+          violations.push(
+            'ordem XSD em <prod> (det ' +
+              (di + 1) +
+              '): <' +
+              tag +
+              '> aparece ANTES de <' +
+              lastName +
+              '> (sequence: cProd, cEAN, xProd, NCM, CFOP, uCom, qCom, vUnCom, vDesc, vProd, cEANTrib, indTot)',
+          )
+        }
+        lastPos = pos
+        lastName = tag
+      }
+      ;[
+        'cProd',
+        'cEAN',
+        'xProd',
+        'NCM',
+        'CFOP',
+        'uCom',
+        'qCom',
+        'vUnCom',
+        'vProd',
+        'cEANTrib',
+        'indTot',
+      ].forEach((t) => {
+        if (prodBody.indexOf('<' + t + '>') < 0)
+          violations.push('tag obrigatória ausente em <prod> (det ' + (di + 1) + '): <' + t + '>')
+      })
+      // valores numéricos com formato válido (vírgula/proibido)
+      const qComM = prodBody.match(/<qCom>([^<]*)<\/qCom>/)
+      if (qComM && !/^\d+(\.\d+)?$/.test(qComM[1]))
+        violations.push(
+          'atributo/valor mal formado em <prod>: qCom="' + qComM[1] + '" não é decimal com ponto',
+        )
+      const vUnM = prodBody.match(/<vUnCom>([^<]*)<\/vUnCom>/)
+      if (vUnM && !/^\d+(\.\d+)?$/.test(vUnM[1]))
+        violations.push(
+          'atributo/valor mal formado em <prod>: vUnCom="' + vUnM[1] + '" não é decimal com ponto',
+        )
+
+      // imposto: ICMS antes de PIS antes de COFINS
+      const impM = detXml.match(/<imposto>[\s\S]*?<\/imposto>/)
+      if (impM) {
+        const impBody = impM[0]
+        const posIcms = impBody.indexOf('<ICMS')
+        const posPis = impBody.indexOf('<PIS>')
+        const posCofins = impBody.indexOf('<COFINS>')
+        if (posIcms < 0)
+          violations.push('tag obrigatória ausente em <imposto> (det ' + (di + 1) + '): <ICMS>')
+        if (posPis < 0)
+          violations.push('tag obrigatória ausente em <imposto> (det ' + (di + 1) + '): <PIS>')
+        if (posCofins < 0)
+          violations.push('tag obrigatória ausente em <imposto> (det ' + (di + 1) + '): <COFINS>')
+        if (posIcms >= 0 && posPis >= 0 && posPis < posIcms)
+          violations.push('ordem XSD em <imposto> (det ' + (di + 1) + '): <PIS> antes de <ICMS>')
+        if (posPis >= 0 && posCofins >= 0 && posCofins < posPis)
+          violations.push('ordem XSD em <imposto> (det ' + (di + 1) + '): <COFINS> antes de <PIS>')
+        // grupo ICMS: abertura e fecho do MESMO tipo (ICMSSN102 ≠ </ICMS>)
+        const icmsOpenM = impBody.match(/<ICMS([A-Za-z0-9]*)>/)
+        if (icmsOpenM) {
+          const grp = icmsOpenM[1]
+          if (grp !== '' && impBody.indexOf('</ICMS' + grp + '>') < 0) {
+            violations.push(
+              'tag obrigatória ausente em <imposto> (det ' +
+                (di + 1) +
+                '): fecho </ICMS' +
+                grp +
+                '> (abertura sem fecho)',
+            )
+          }
+        }
+      } else {
+        violations.push('tag obrigatória ausente em <det nItem=' + (di + 1) + '>: <imposto>')
+      }
+    }
+
+    // --- 5) total/ICMSTot: campos obrigatórios na ordem do XSD
+    const icmsTotM = s.match(/<ICMSTot>[\s\S]*?<\/ICMSTot>/)
+    if (!icmsTotM) {
+      violations.push('tag obrigatória ausente: <ICMSTot>')
+    } else {
+      const totOrder = [
+        'vBC',
+        'vICMS',
+        'vICMSDeson',
+        'vFCP',
+        'vBCST',
+        'vST',
+        'vProd',
+        'vFrete',
+        'vSeg',
+        'vDesc',
+        'vII',
+        'vIPI',
+        'vPIS',
+        'vCOFINS',
+        'vOutro',
+        'vNF',
+      ]
+      let lastPos = -1
+      let lastName = ''
+      for (let ti = 0; ti < totOrder.length; ti++) {
+        const tag = totOrder[ti]
+        const pos = icmsTotM[0].indexOf('<' + tag + '>')
+        if (pos < 0) continue
+        if (lastPos >= 0 && pos < lastPos) {
+          violations.push(
+            'ordem XSD em <ICMSTot>: <' + tag + '> aparece ANTES de <' + lastName + '>',
+          )
+        }
+        lastPos = pos
+        lastName = tag
+      }
+      ;['vBC', 'vICMS', 'vProd', 'vDesc', 'vNF'].forEach((t) => {
+        if (icmsTotM[0].indexOf('<' + t + '>') < 0)
+          violations.push('tag obrigatória ausente em <ICMSTot>: <' + t + '>')
+      })
+    }
+
+    // --- 6) <pag> obrigatório no leiaute 4.00 (grupo de pagamento do lote)
+    if (s.indexOf('<pag>') < 0) {
+      violations.push(
+        'tag obrigatória ausente: <pag> (pagamento da NFe — obrigatório no leiaute 4.00)',
+      )
+    }
+
+    // --- 7) chave de acesso no Id
+    const idM = s.match(/Id="NFe(\d{44})"/)
+    if (!idM) violations.push('atributo mal formado em <infNFe>: Id não é "NFe" + 44 dígitos')
+
+    return { ok: violations.length === 0, violations: violations }
+  }
+
   // Webservices NFe leiaute 4.00 — SVRS (Sefaz-RS virtual, que atende o CE
   // desde 03/2024 na homologação). URLs OFICIAIS do portal
   // https://dfe-portal.svrs.rs.gov.br/Nfe/Servicos — caminho /ws/<Serviço>/
@@ -2466,9 +2740,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       xml += '<det nItem="' + d.idx + '">'
       xml += '<prod>'
       xml += '<cProd>' + d.idx + '</cProd>'
-      // 0.0.344 — cEAN/cEANTrib SEM_GTIN: tag vazio viola o pattern do schema
-      // (cStat 215); o leiaute exige o literal SEM_GTIN quando não há GTIN/EAN
-      xml += '<cEAN>SEM_GTIN</cEAN><cEANTrib>SEM_GTIN</cEANTrib>'
+      // 0.0.344 — cEAN SEM_GTIN: tag vazio viola o pattern do schema (cStat
+      // 215); o leiaute exige o literal SEM_GTIN quando não há GTIN/EAN.
+      // 0.0.346 — cEANTrib NÃO vem aqui: no sequence do <prod> ele fica DEPOIS
+      // de vProd (e de vDesc/vFrete/vSeg/vOutro), antes de indTot — violação de
+      // ordem que a SEFAZ cobra como cStat 215 genérico.
+      xml += '<cEAN>SEM_GTIN</cEAN>'
       xml += '<xProd>' + xmlEsc(d.it.description || 'Produto ' + d.idx) + '</xProd>'
       xml += '<NCM>' + ncm + '</NCM>'
       xml += '<CFOP>' + xmlEsc(cfop) + '</CFOP>'
@@ -2477,6 +2754,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       xml += '<vUnCom>' + d.vUnit.toFixed(4) + '</vUnCom>'
       if (d.desc > 0) xml += '<vDesc>' + brlToXml(d.desc) + '</vDesc>'
       xml += '<vProd>' + brlToXml(d.vProd) + '</vProd>'
+      // 0.0.346 — cEANTrib na posição canônica do sequence (depois de vProd)
+      xml += '<cEANTrib>SEM_GTIN</cEANTrib>'
       xml += '<indTot>1</indTot>'
       xml += '</prod>'
       xml += '<imposto>'
@@ -2490,6 +2769,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       xml += '</det>'
     }
 
+    // 0.0.346 — total em variável: <pag> (obrigatório no leiaute 4.00) entra
+    // DEPOIS de </total> e ANTES de </infNFe> — o gerador antigo não emitia
+    // <pag> nenhum (cStat 215 garantido) e o lint da 0.0.346 aponta.
+    let totalXml = '<total><ICMSTot>'
+
     // totais
     let vICMSTot = 0
     if (crt !== '1') {
@@ -2498,17 +2782,23 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         if (cst === '00' && aliqIcms > 0) vICMSTot += (d.vProd * aliqIcms) / 100
       }
     }
-    xml += '<total><ICMSTot>'
-    xml += '<vBC>' + brlToXml(vICMSTot > 0 ? totalProdXML : 0) + '</vBC>'
-    xml += '<vICMS>' + brlToXml(vICMSTot) + '</vICMS>'
-    xml += '<vICMSDeson>0.00</vICMSDeson><vFCP>0.00</vFCP><vBCST>0.00</vBCST><vST>0.00</vST>'
-    xml += '<vProd>' + brlToXml(totalProdXML) + '</vProd>'
-    xml += '<vFrete>0.00</vFrete><vSeg>0.00</vSeg>'
-    xml += '<vDesc>' + brlToXml(totalDescXML) + '</vDesc>'
-    xml += '<vII>0.00</vII><vIPI>0.00</vIPI><vPIS>0.00</vPIS><vCOFINS>0.00</vCOFINS>'
-    xml += '<vOutro>0.00</vOutro>'
-    xml += '<vNF>' + brlToXml(totalNF) + '</vNF>'
-    xml += '</ICMSTot></total>'
+    totalXml += '<vBC>' + brlToXml(vICMSTot > 0 ? totalProdXML : 0) + '</vBC>'
+    totalXml += '<vICMS>' + brlToXml(vICMSTot) + '</vICMS>'
+    totalXml += '<vICMSDeson>0.00</vICMSDeson><vFCP>0.00</vFCP><vBCST>0.00</vBCST><vST>0.00</vST>'
+    totalXml += '<vProd>' + brlToXml(totalProdXML) + '</vProd>'
+    totalXml += '<vFrete>0.00</vFrete><vSeg>0.00</vSeg>'
+    totalXml += '<vDesc>' + brlToXml(totalDescXML) + '</vDesc>'
+    totalXml += '<vII>0.00</vII><vIPI>0.00</vIPI><vPIS>0.00</vPIS><vCOFINS>0.00</vCOFINS>'
+    totalXml += '<vOutro>0.00</vOutro>'
+    totalXml += '<vNF>' + brlToXml(totalNF) + '</vNF>'
+    totalXml += '</ICMSTot></total>'
+
+    xml += totalXml
+
+    // 0.0.346 — <pag> OBRIGATÓRIO no leiaute 4.00 (antes do </infNFe>):
+    // pagamento à vista, meio "99" (outros — sem formConfig no emissor ainda),
+    // vPag = vNF (o schema aceita diferença de troco, mas aqui é exato).
+    xml += '<pag><detPag><tPag>99</tPag><vPag>' + brlToXml(totalNF) + '</vPag></detPag></pag>'
 
     xml += '</infNFe>'
     xml += '</NFe>'
@@ -8455,6 +8745,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 
     // ---------- 3) monta o XML da NFe (modelo 55, leiaute 4.00) ----------
     let xmlOut
+    let lintRes = { ok: false, violations: ['lint não executado'] }
     try {
       console.log('[nfe-transmit] etapa xml — montando o XML da NFe (leiaute 4.00)')
       xmlOut = buildNfeXml(note, emitter, ambiente)
@@ -8464,6 +8755,41 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         ok: false,
         error: 'Falha ao montar o XML da NFe: ' + (errXml.message || errXml),
       })
+    }
+
+    // 0.0.346 — LINT do leiaute 4.00 ANTES da transmissão: valida ordem XSD,
+    // tags obrigatórias e atributos do envelope gerado. O resultado vai ao
+    // console e ao verdict do nfe_diag (junto do veredito da transmissão) e à
+    // resposta da rota (campo lint) para o modal NfeEmitDialog exibir. NUNCA
+    // bloqueia a transmissão — reporta e segue.
+    try {
+      lintRes = lintNfeLeiaute400(xmlOut.xml)
+      console.log(
+        '[nfe-transmit] LINT leiaute 4.00: ' +
+          (lintRes.ok
+            ? 'OK — zero violações'
+            : String(lintRes.violations.length) +
+              ' violação(ões) — PRIMEIRA: ' +
+              String(lintRes.violations[0] || '')),
+      )
+      if (!lintRes.ok) {
+        for (let vi = 0; vi < Math.min(lintRes.violations.length, 10); vi++) {
+          console.log(
+            '[nfe-transmit] LINT violação ' +
+              (vi + 1) +
+              ': ' +
+              String(lintRes.violations[vi] || ''),
+          )
+        }
+      }
+    } catch (errLint) {
+      lintRes = {
+        ok: false,
+        violations: [
+          'lint falhou: ' + String((errLint && (errLint.message || errLint)) || errLint),
+        ],
+      }
+      console.log('[nfe-transmit] LINT leiaute 4.00: falhou ao rodar — ' + lintRes.violations[0])
     }
 
     // Assina (XMLDSig enveloped, RSA-SHA1) — pure JS
@@ -8718,6 +9044,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           status: 'autorizada',
           protocolo: parsed.nProt,
           chave: xmlOut.chave,
+          lint: lintRes,
           note_id: note.id,
         })
       }
@@ -8768,7 +9095,15 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           'corpo=' + sefazRawFull.length + ' chars, detalhes=' + extraParts.length,
         )
         diagRec.set('detail', sefazRawFull.slice(0, 19000))
-        diagRec.set('verdict', motivoFull.slice(0, 19000))
+        const lintStr =
+          lintRes && lintRes.ok
+            ? 'Lint leiaute 4.00: OK — zero violações'
+            : 'Lint leiaute 4.00 — violações: ' +
+              ((lintRes && lintRes.violations) || []).join(' | ')
+        diagRec.set(
+          'verdict',
+          ('Lint leiaute 4.00: ' + lintStr + ' || ' + motivoFull).slice(0, 19000),
+        )
         $app.save(diagRec)
         console.log(
           '[nfe-transmit] captura da rejeição gravada em nfe_diag (corpo ' +
@@ -8795,6 +9130,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         motivo: motivoFull.slice(0, 4000),
         cStat: parsed.cStat,
         sefaz_raw: sefazRawFull.slice(0, 4000),
+        lint: lintRes,
         note_id: note.id,
       })
     } catch (errParseSave) {
@@ -8823,7 +9159,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 // pb_hooks): aparece no stream 'hooks' a cada load/deploy e prova que este
 // arquivo compilou na JSVM com a rota registrada (ausência de 'Invalid module').
 console.log(
-  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.344: captura integral da resposta da SEFAZ em rejeição (nfe_diag detail+verdict e sefaz_raw no retorno da rota), gerador leiaute 4.00 com cEAN/cEANTrib SEM_GTIN, infRespTec obrigatório e cMunFG/cMun resolvidos por IBGE; histórico 0.0.337: controles BISECT 8/9 com framing limpo, veredito da BISSEÇÃO na nfe_diag, DIAG por variante silenciado por padrão (debug=1 reativa)',
+  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.346: LINT do leiaute 4.00 antes da transmissão (ordem XSD, tags obrigatórias, atributos; primeira violação no console, no verdict do nfe_diag e no campo lint da resposta), gerador corrigido: cEANTrib depois de vProd (sequence do <prod>), <pag>/<detPag> obrigatório antes do </infNFe>; histórico 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
 )
 
 // Selftest do KDF PKCS#12 (RFC 7292 §B.2) em CARGA do módulo (top-level):

@@ -185,6 +185,8 @@ export type NfeEmitResult = {
   note_id?: string
   /** 0.0.344 — corpo bruto (trecho) da resposta da SEFAZ em rejeição. */
   sefaz_raw?: string
+  /** 0.0.346 — lint do leiaute 4.00 rodado no hook antes da transmissão. */
+  lint?: { ok: boolean; violations?: string[] }
 }
 
 /** Cria (ou reutiliza) a nota da venda e transmite à SEFAZ em homologação. */

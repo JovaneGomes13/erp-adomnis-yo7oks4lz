@@ -222,6 +222,21 @@ export default function NfeEmitDialog({
                 <div className="text-xs text-rose-900">
                   <strong>Motivo da SEFAZ:</strong>
                   <p className="mt-1 break-words rounded bg-rose-100/60 p-2 font-mono">{motivo}</p>
+                  {/* 0.0.346 — lint do leiaute 4.00 rodado no hook antes da
+                      transmissão: valida ordem XSD, tags obrigatórias e
+                      atributos do envelope; a primeira violação é nomeada. */}
+                  {result.lint && (
+                    <div className="mt-2">
+                      <strong>Lint leiaute 4.00:</strong>{' '}
+                      {result.lint.ok ? (
+                        <span className="font-medium text-emerald-700">OK — zero violações</span>
+                      ) : (
+                        <span className="font-medium text-rose-700">
+                          violação: {result.lint.violations?.[0] || 'ver nfe_diag'}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   {/* 0.0.344 — corpo bruto da resposta da SEFAZ (contém o campo
                       exato apontado pela validação de schema) */}
                   {result.sefaz_raw && (
