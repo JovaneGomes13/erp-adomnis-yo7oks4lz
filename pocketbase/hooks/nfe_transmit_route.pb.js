@@ -2198,7 +2198,13 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       const body = g[0]
       const out = []
       const re = /<(\/?)([A-Za-z][A-Za-z0-9]*)([^>]*)>/g
-      let depth = 0
+      // 0.0.347 — depth começa em -1: o PRIMEIRO token de abertura do corpo é a
+      // PRÓPRIA tag do grupo (ex.: <infNFe ...>) e ao consumi-lo depth chega a
+      // 0 — antes, ela mesma entrava na lista com depth 0 e TODAS as filhas
+      // reais (<ide>, <emit>, <det>, <total>) ficavam em depth 1: o lint
+      // acusava a falsa "tag obrigatória ausente: <ide>" em QUALQUER envelope,
+      // mesmo perfeito — e o envelope transmitido SEMPRE teve <ide>.
+      let depth = -1
       let m
       while ((m = re.exec(body)) !== null) {
         const closing = m[1] === '/'
@@ -2603,7 +2609,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     const yy = String(agora.getUTCFullYear()).slice(2)
     const mm = pad(agora.getUTCMonth() + 1, 2)
     const cNF = pad(Math.floor(Math.random() * 1e8), 8)
-    const chaveDigits = cUF + yy + mm + cnpjEmit + '55' + serie + String(numero) + tpAmb + cNF
+    // 0.0.347 — nNF com 9 DÍGITOS na chave de acesso: a chave tem largura FIXA
+    // (2+2+2+14+2+3+9+1+8 = 43 + DV). Sem o pad, numero 1 gerava chave de 37
+    // dígitos → Id ≠ "NFe"+44 → cStat 215 genuíno da SEFAZ.
+    const chaveDigits = cUF + yy + mm + cnpjEmit + '55' + serie + pad(numero, 9) + tpAmb + cNF
     const dv = nfeAccessKeyDV(chaveDigits)
     const chave = chaveDigits + dv
 
@@ -2626,7 +2635,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     xml += '<cNF>' + cNF + '</cNF>'
     xml += '<natOp>' + xmlEsc(note.get('natureza_operacao') || 'VENDA DE MERCADORIA') + '</natOp>'
     xml += '<mod>55</mod><serie>' + serie + '</serie>'
-    xml += '<nNF>' + numero + '</nNF>'
+    xml += '<nNF>' + pad(numero, 9) + '</nNF>'
     xml += '<dhEmi>' + dhEmi + '</dhEmi>'
     xml += '<tpNF>1</tpNF><idDest>1</idDest>'
     // 0.0.344 — cMunFG/cMun do emitente: resolve o código IBGE quando city_code
@@ -9159,7 +9168,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 // pb_hooks): aparece no stream 'hooks' a cada load/deploy e prova que este
 // arquivo compilou na JSVM com a rota registrada (ausência de 'Invalid module').
 console.log(
-  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.346: LINT do leiaute 4.00 antes da transmissão (ordem XSD, tags obrigatórias, atributos; primeira violação no console, no verdict do nfe_diag e no campo lint da resposta), gerador corrigido: cEANTrib depois de vProd (sequence do <prod>), <pag>/<detPag> obrigatório antes do </infNFe>; histórico 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
+  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.347: lint CORRIGIDO (childrenOf pulava apenas a própria tag do grupo — acabou a falsa "tag obrigatória ausente: <ide>"); chave de acesso com nNF em 9 dígitos (Id = NFe+44); 0.0.346: LINT do leiaute 4.00 antes da transmissão (ordem XSD, tags obrigatórias, atributos; primeira violação no console, no verdict do nfe_diag e no campo lint da resposta), gerador corrigido: cEANTrib depois de vProd (sequence do <prod>), <pag>/<detPag> obrigatório antes do </infNFe>; histórico 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
 )
 
 // Selftest do KDF PKCS#12 (RFC 7292 §B.2) em CARGA do módulo (top-level):
