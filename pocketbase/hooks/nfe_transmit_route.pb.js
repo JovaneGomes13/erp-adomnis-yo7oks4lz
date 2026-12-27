@@ -2127,6 +2127,56 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     return (Number(n) || 0).toFixed(2)
   }
 
+  // 0.0.343 — CORREÇÃO DO GRUPO ICMS (prova da bisseção BISECT 29-34: o det
+  // real dava HTTP 400 seco e sem det o envelope parseava). O gerador antigo
+  // emitia `<ICMS00>` em regime CRT=1 fechado com `</ICMS>` — grupo
+  // INEXISTENTE no leiaute 4.00 (ICMS00 exige CST 00) e com
+  // abertura/fechamento DIVERGENTES ⇒ XML mal formado = 400 seco da SEFAZ.
+  // Canônico (prod_leiauteNFe_v4.00.xsd / le-SEFAZ):
+  //   CRT=1, CSOSN 102/103/300/400 → <ICMSSN102><orig/><CSOSN/></ICMSSN102>;
+  //   CSOSN 900 → <ICMSSN900><orig/><CSOSN/></ICMSSN900>;
+  //   regime normal CST 00 → <ICMS00><orig/><CST/><modBC/><vBC/><pICMS/><vICMS/></ICMS00>;
+  //   CST 40/41/50 → <ICMS40><orig/><CST/></ICMS40>.
+  function icmsGrupoXml(crt, cst, csosn, origem, aliqIcms, vProd) {
+    const o = '<orig>' + xmlEsc(origem) + '</orig>'
+    if (String(crt) === '1') {
+      const cs = String(csosn || '102')
+      const grp = cs === '900' ? 'ICMSSN900' : 'ICMSSN102'
+      return '<' + grp + '>' + o + '<CSOSN>' + xmlEsc(cs) + '</CSOSN>' + '</' + grp + '>'
+    }
+    const csN = String(cst || '40')
+    const c = ['40', '41', '50'].indexOf(csN) >= 0 ? csN : '40'
+    if (String(cst || '') === '00') {
+      const aliq = Number(aliqIcms) || 0
+      return (
+        '<ICMS00>' +
+        o +
+        '<CST>00</CST><modBC>3</modBC><vBC>' +
+        brlToXml(vProd) +
+        '</vBC>' +
+        '<pICMS>' +
+        aliq.toFixed(2) +
+        '</pICMS>' +
+        '<vICMS>' +
+        brlToXml(((Number(vProd) || 0) * aliq) / 100) +
+        '</vICMS>' +
+        '</ICMS00>'
+      )
+    }
+    return '<ICMS40>' + o + '<CST>' + xmlEsc(c) + '</CST></ICMS40>'
+  }
+
+  // 0.0.343 — PIS/COFINS mínimos canônicos: o gerador antigo NÃO emitia
+  // PIS/COFINS algum (BISECT 32 nunca tinha o que extrair). Grupos NT
+  // (só o CST — "08: operação sem incidência da contribuição"), válidos
+  // para CRT 1 e 4 e coerentes com vPIS/vCOFINS zerados no ICMSTot.
+  function pisCofinsGrupoXml() {
+    return (
+      '<PIS><PISNT><CST>08</CST></PISNT></PIS>' +
+      '<COFINS><COFINSNT><CST>08</CST></COFINSNT></COFINS>'
+    )
+  }
+
   // Webservices NFe leiaute 4.00 — SVRS (Sefaz-RS virtual, que atende o CE
   // desde 03/2024 na homologação). URLs OFICIAIS do portal
   // https://dfe-portal.svrs.rs.gov.br/Nfe/Servicos — caminho /ws/<Serviço>/
@@ -2320,21 +2370,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       xml += '<indTot>1</indTot>'
       xml += '</prod>'
       xml += '<imposto>'
-      xml += '<ICMS' + (crt === '1' ? '00' : '') + '>'
-      xml += '<orig>' + xmlEsc(origem) + '</orig>'
-      if (crt === '1') {
-        // Simples Nacional — CSOSN
-        xml += '<CSOSN>' + xmlEsc(csosn) + '</CSOSN>'
-      } else {
-        // Regime normal — CST com ICMS00/40
-        xml += '<CST>' + xmlEsc(cst) + '</CST>'
-        if (cst === '00' && aliqIcms > 0) {
-          xml += '<modBC>3</modBC><vBC>' + brlToXml(d.vProd) + '</vBC>'
-          xml += '<pICMS>' + aliqIcms.toFixed(2) + '</pICMS>'
-          xml += '<vICMS>' + brlToXml((d.vProd * aliqIcms) / 100) + '</vICMS>'
-        }
-      }
-      xml += '</ICMS>'
+      // 0.0.343 — grupo ICMS canônico do leiaute 4.00 (antes: <ICMS00> sob
+      // CRT=1, grupo inexistente com fecho </ICMS> divergente = XML mal
+      // formado → 400 seco da SEFAZ na autorização)
+      xml += icmsGrupoXml(crt, cst, csosn, origem, aliqIcms, d.vProd)
+      // 0.0.343 — PIS/COFINS NT (CST 08) ausentes no gerador antigo
+      xml += pisCofinsGrupoXml()
       xml += '</imposto>'
       xml += '</det>'
     }
@@ -4934,7 +4975,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           rec.set('company', String(diagCompanyId || ''))
           rec.set(
             'test',
-            'BISECT 1-34' + (vencedora ? ' | vencedora=' + vencedora : ' | sem variante vencedora'),
+            'BISECT 1-34 (0.0.343 correção ICMS/PIS-COFINS)' +
+              (vencedora ? ' | vencedora=' + vencedora : ' | sem variante vencedora'),
           )
           rec.set(
             'status',
@@ -7051,9 +7093,13 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               envWrapDet(baseNfe.substring(0, posIns) + detStr + baseNfe.substring(posIns))
             const detInner = det0.substring(det0.indexOf('>') + 1, det0.lastIndexOf('</det>'))
             const prod0 = (det0.match(/<prod>[\s\S]*?<\/prod>/) || [])[0] || ''
-            const icms0 = (det0.match(/<ICMS>[\s\S]*?<\/ICMS>/) || [])[0] || ''
-            const pis0 = (det0.match(/<PIS>[\s\S]*?<\/PIS>/) || [])[0] || ''
-            const cofins0 = (det0.match(/<COFINS>[\s\S]*?<\/COFINS>/) || [])[0] || ''
+            // 0.0.343 — o grupo do ICMS é VARIÁVEL no leiaute 4.00 (ICMS00,
+            // ICMS40, ICMSSN102, ICMSSN900…): capturar QUALQUER deles, não só
+            // <ICMS> (o gerador antigo emitia <ICMS00> e o teste 31 nunca rodou)
+            const icms0 =
+              (det0.match(/<ICMSS?N?\d{2,3}>[\s\S]*?<\/ICMSS?N?\d{2,3}>/) || [])[0] || ''
+            let pis0 = (det0.match(/<PIS>[\s\S]*?<\/PIS>/) || [])[0] || ''
+            let cofins0 = (det0.match(/<COFINS>[\s\S]*?<\/COFINS>/) || [])[0] || ''
             const mDetTag = det0.match(/^<det\s+([^>]*)>/)
             const detAttrs0 = mDetTag ? String(mDetTag[1]) : ''
             // 29 — det com SÓ <prod> (imposto ausente)
@@ -7084,34 +7130,41 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
                 url,
               )
             }
-            // 31 — <prod> + <imposto><ICMS> (ICMS do item real)
-            if (!prod0 || !icms0) {
-              console.log('[nfe-transmit] BISECT 31: PULADO (sem <prod>/<ICMS> no det real)')
+            // 0.0.343 — 31: com o gerador corrigido o det real TEM o grupo
+            // canônico (ICMSSN102); mesmo sem extração, o teste 31 roda com o
+            // grupo do item gerado pela própria buildNfeXml desta transmissão
+            const icmsParaTeste = icms0 || icmsGrupoXml(crtB, cstB, csosnB, origemB, aliqB, 0)
+            if (!prod0 || !icmsParaTeste) {
+              console.log('[nfe-transmit] BISECT 31: PULADO (sem <prod>/grupo ICMS no det)')
             } else {
               const env31 = envCom(
-                '<det nItem="1">' + prod0 + '<imposto>' + icms0 + '</imposto></det>',
+                '<det nItem="1">' + prod0 + '<imposto>' + icmsParaTeste + '</imposto></det>',
               )
               bisectRun(
                 31,
-                'POST autorização COM cert — corte 24 + 1 det com <prod>+<imposto>+<ICMS> real (' +
+                'POST autorização COM cert — corte 24 + 1 det com <prod>+<imposto>+' +
+                  ((icms0.match(/^<([A-Za-z0-9]+)/) || [])[1] || 'ICMS') +
+                  ' real (' +
                   utf8ByteLengthOf(env31) +
                   'B)',
                 bisectCertArgs.concat(detHdrs, ['--data-raw', env31]),
                 url,
               )
             }
-            // 32 — <prod> + <imposto><PIS>+<COFINS> (sem ICMS)
-            if (!prod0 || (!pis0 && !cofins0)) {
-              console.log(
-                '[nfe-transmit] BISECT 32: PULADO (sem <prod>/<PIS>/<COFINS> no det real)',
-              )
+            // 0.0.343 — 32: sintetiza PIS/COFINS NT canônicos quando o det não
+            // os tem (gerador antigo) — o teste 32 SEMPRE executa agora
+            const pisCofinsParaTeste = pis0 || cofins0 ? pis0 + cofins0 : pisCofinsGrupoXml()
+            if (!prod0) {
+              console.log('[nfe-transmit] BISECT 32: PULADO (sem <prod> no det real)')
             } else {
               const env32 = envCom(
-                '<det nItem="1">' + prod0 + '<imposto>' + pis0 + cofins0 + '</imposto></det>',
+                '<det nItem="1">' + prod0 + '<imposto>' + pisCofinsParaTeste + '</imposto></det>',
               )
               bisectRun(
                 32,
-                'POST autorização COM cert — corte 24 + 1 det com <prod>+<imposto>+<PIS>/<COFINS> (sem ICMS; ' +
+                'POST autorização COM cert — corte 24 + 1 det com <prod>+<imposto>+<PIS>/<COFINS>' +
+                  (pis0 || cofins0 ? ' reais' : ' (sintetizados CST 08)') +
+                  ' (sem ICMS; ' +
                   utf8ByteLengthOf(env32) +
                   'B)',
                 bisectCertArgs.concat(detHdrs, ['--data-raw', env32]),
@@ -7155,7 +7208,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           const detCulpados = [
             'o <prod> do item é o CULPADO (com só prod no det o envelope parseou — o imposto ausente desfez o 400)',
             'a seção <imposto> é a CULPADA (prod + imposto VAZIO passou — o veneno está nos FILHOS de imposto)',
-            'o <ICMS> do item é o CULPADO (prod + imposto + ICMS real passou — o resto de imposto não é necessário para o 400)',
+            'o grupo <ICMS> do item é o CULPADO (prod + imposto + ICMS real passou — o resto de imposto não é necessário para o 400)',
             'o <PIS>/<COFINS> do item é o CULPADO (prod + imposto + PIS/COFINS passou — sem ICMS o 400 desaparece)',
             'os ATRIBUTOS do <det> são o CULPADO (det real com só nItem="1" desfez o 400 — atributo original malformado/reparar)',
             'CONTROLE INESPERADO: det REAL completo respondeu ≠400 — o 400 NÃO é reprodutível neste framing (comparar com o corte 23, também 1 det real)',
@@ -7193,6 +7246,13 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           }
           console.log('[nfe-transmit] ' + linhaDet + ' ⇒ ' + vereditoDet)
           bisectNotaTransporte += ' || ' + linhaDet + ' ⇒ ' + vereditoDet
+          // 0.0.343 — correção já aplicada ao gerador nesta rodada (prova
+          // estatística da bisseção: o gerador antigo emitia <ICMS00> sob
+          // CRT=1 fechado com </ICMS> divergente — grupo inexistente no
+          // leiaute 4.00 — e não emitia PIS/COFINS). Registrada no DESFECHO
+          // para a próxima emissão comparar o comportamento com o novo XML.
+          bisectNotaTransporte +=
+            ' || CORREÇÃO APLICADA (0.0.343): gerador agora emite grupo ICMS canônico do leiaute 4.00 (CRT=1 → <ICMSSN102>/<ICMSSN900> com <orig>+<CSOSN>; regime normal → <ICMS00>/<ICMS40> com CST correto, abertura=fecho) e <PIS><PISNT><CST>08</CST></PISNT></PIS>+<COFINS><COFINSNT><CST>08</CST></COFINSNT></COFINS> — próximos cortes 33/34 transmitem o det CORRIGIDO; se ainda der 400 o DESFECHO indicará o próximo sub-elemento'
         } catch (errDet29) {
           console.log(
             '[nfe-transmit] BISECT 29-34: montagem falhou (ignorado) — ' +
@@ -8157,6 +8217,14 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     }
     const emitter = emitterList[0]
     const ambiente = emitter.get('ambiente') || 'homologacao'
+    // 0.0.343 — parâmetros fiscais do emissor no escopo da rota: reutilizados
+    // pela bisseção interna do det (BISECT 31) para sintetizar o grupo ICMS
+    // canônico quando o det real não tem um extraível
+    const crtB = String(emitter.get('crt') || '1')
+    const cstB = String(emitter.get('cst_padrao') || (crtB === '1' ? '40' : '400'))
+    const csosnB = String(emitter.get('csosn_padrao') || '102')
+    const origemB = String(emitter.get('origem_padrao') || '0')
+    const aliqB = Number(emitter.get('aliquota_icms_padrao')) || 0
 
     // Busca certificado NFe (kind='nfe' prioritário, fallback para certificado da empresa)
     let certList = $app.findRecordsByFilter(
