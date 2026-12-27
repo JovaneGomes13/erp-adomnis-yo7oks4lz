@@ -2483,6 +2483,34 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           )
         }
       }
+      // --- 6c) <nNF> (ide): inteiro 1–999999999, sem zeros à esquerda — o tipo
+      // TNF do XSD 4.00 é o pattern "0|[1-9][0-9]{0,8}"; "000000001" (pad de 9
+      // do gerador, válido APENAS na chave de acesso) era cStat 225 nomeando
+      // ide/nNF (print da venda nº 1, verAplic SVRS2612221403). Mesmo estilo
+      // do item da <serie>.
+      const nnfM = serieTagM[0].match(/<nNF>([^<]*)<\/nNF>/)
+      if (!nnfM) {
+        violations.push('tag obrigatória ausente em <ide>: <nNF>')
+      } else {
+        const nv = String(nnfM[1] || '')
+        if (!/^\d+$/.test(nv)) {
+          violations.push(
+            'valor mal formado em <ide>: <nNF>="' +
+              nv +
+              '" não é inteiro numérico (TNF 4.00: 1-999999999, sem máscara/espaços)',
+          )
+        } else if (!/^(0|[1-9][0-9]{0,8})$/.test(nv)) {
+          violations.push(
+            'valor mal formado em <ide>: <nNF>="' +
+              nv +
+              '" com zeros à esquerda (TNF 4.00 exige 0|[1-9][0-9]{0,8})',
+          )
+        } else if (Number(nv) < 1 || Number(nv) > 999999999) {
+          violations.push(
+            'valor fora da faixa em <ide>: <nNF>="' + nv + '" fora de 1–999999999 (TNF 4.00)',
+          )
+        }
+      }
     }
 
     // --- 7) chave de acesso no Id
@@ -2607,7 +2635,35 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           serie,
       )
     }
-    let numero = Number(emitter.get('proximo_numero')) || 1
+    // 0.0.350 — nNF (cStat 225 em envNFe/NFe[1]/infNFe/ide/nNF): o gerador
+    // emitia pad(numero, 9) = "000000001" na TAG <nNF>, mas o tipo TNF do XSD
+    // do leiaute 4.00 é o pattern "0|[1-9][0-9]{0,8}" com faixa 1–999999999 —
+    // ZERO À ESQUERDA é rejeição 225 nomeando ide/nNF (print da venda nº 1,
+    // verAplic SVRS2612221403, logo após a correção da serie). Regra: a TAG
+    // leva o INTEIRO sem máscara (String(numero)); a CHAVE de acesso mantém os
+    // 9 dígitos FIXOS (largura 44) e usa cNF aleatório — a chave NÃO deriva do
+    // nNF. Sanitização: inteiro ≥1 e ≤999999999; fonte vazia/0/NaN → 1
+    // (não há numeração sequencial própria no hook: o emissor guarda
+    // proximo_numero, valor avulso por venda/orçamento — sem fonte o default
+    // é o primeiro número válido).
+    const numeroBruto = emitter.get('proximo_numero')
+    let numero = Number(numeroBruto)
+    if (!isFinite(numero) || isNaN(numero) || numero < 1 || numero > 999999999) {
+      console.log(
+        '[nfe-transmit] nNF da fonte fora da faixa/mal formado (' +
+          String(numeroBruto) +
+          ') — usando default 1',
+      )
+      numero = 1
+    }
+    numero = Math.floor(numero)
+    console.log(
+      '[nfe-transmit] nNF da fonte: bruto=' +
+        String(numeroBruto) +
+        ' → emitida <nNF>' +
+        String(numero) +
+        '</nNF> (inteiro 1-999999999, sem zeros à esquerda)',
+    )
 
     const cnpjEmit = onlyDigits(emitData.document)
     const ufEmitCode = ufToCode(emitData.uf || emitData.city_code || '')
@@ -2731,7 +2787,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     xml += '<cNF>' + cNF + '</cNF>'
     xml += '<natOp>' + xmlEsc(note.get('natureza_operacao') || 'VENDA DE MERCADORIA') + '</natOp>'
     xml += '<mod>55</mod><serie>' + serie + '</serie>'
-    xml += '<nNF>' + pad(numero, 9) + '</nNF>'
+    // 0.0.350 — TAG <nNF> com o INTEIRO sem máscara (a chave de acesso segue
+    // com pad(numero,9), largura fixa 44 — cStat 225 no ide/nNF com o pad)
+    xml += '<nNF>' + String(numero) + '</nNF>'
     xml += '<dhEmi>' + dhEmi + '</dhEmi>'
     xml += '<tpNF>1</tpNF><idDest>1</idDest>'
     // 0.0.344 — cMunFG/cMun do emitente: resolve o código IBGE quando city_code
@@ -2908,7 +2966,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     xml += '</infNFe>'
     xml += '</NFe>'
 
-    return { xml: xml, chave: chave, numero: numero, serie: serie }
+    return { xml: xml, chave: chave, numero: numero, numeroBruto: numeroBruto, serie: serie }
   }
 
   function jsonOf(v) {
@@ -9233,6 +9291,31 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         } catch (errIdEv) {
           idEvid = 'EVIDENCIA Id: leitura falhou — ' + String(errIdEv).slice(0, 80)
         }
+        // 0.0.350 — evidência bruta→emitida do nNF: o valor EXATO que saiu na
+        // tag <nNF> do XML gerado (não o configurado no emissor), com o bruto
+        // da fonte (proximo_numero do emissor) — prova que a tag saiu como
+        // inteiro válido, sem zeros à esquerda (a chave usa cNF, não o nNF).
+        let nnfEvid = ''
+        try {
+          const nnfTagM = String(xmlOut && xmlOut.xml ? xmlOut.xml : '').match(
+            /<nNF>([^<]*)<\/nNF>/,
+          )
+          const nnfVal = nnfTagM ? String(nnfTagM[1] || '') : ''
+          if (!nnfTagM) {
+            nnfEvid = 'EVIDENCIA nNF: tag <nNF> AUSENTE no XML gerado'
+          } else {
+            const nnfOk = /^(0|[1-9][0-9]{0,8})$/.test(nnfVal) && Number(nnfVal) >= 1
+            nnfEvid =
+              'EVIDENCIA nNF: bruto proximo_numero="' +
+              String((xmlOut && xmlOut.numeroBruto) || '') +
+              '" → emitida <nNF>' +
+              nnfVal +
+              '</nNF>' +
+              (nnfOk ? ' (OK, inteiro sem zeros à esquerda)' : ' (MAL FORMADO p/ TNF 4.00)')
+          }
+        } catch (errNnfEv) {
+          nnfEvid = 'EVIDENCIA nNF: leitura falhou — ' + String(errNnfEv).slice(0, 80)
+        }
         const diagRec = new Record(diagCol)
         diagRec.set('company', String(note.get('company') || companyId || ''))
         diagRec.set('test', 'REJEICAO-SEFAZ (0.0.344 captura integral do retorno)')
@@ -9253,6 +9336,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             idEvid +
             ' || ' +
             serieEvid +
+            ' || ' +
+            nnfEvid +
             ' || Lint leiaute 4.00: ' +
             lintStr +
             ' || ' +
@@ -9314,7 +9399,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 // pb_hooks): aparece no stream 'hooks' a cada load/deploy e prova que este
 // arquivo compilou na JSVM com a rota registrada (ausência de 'Invalid module').
 console.log(
-  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.349: ID do <infNFe> corrigido (cStat 215 genérico + lint "Id não é NFe+44 dígitos": a 0.0.348 tirou o zero à esquerda da TAG <serie> mas a chave de acesso seguia o mesmo valor → chave de 43 dígitos → chave volta a pad(serie,3), tag <serie> continua sem máscara) + guarda de 44 dígitos antes de transmitir + EVIDENCIA Id (bruto→emitido) no verdict do nfe_diag; 0.0.348: SÉRIE na tag sem zeros à esquerda + lint do <serie>; 0.0.347: lint CORRIGIDO (childrenOf); 0.0.346: LINT do leiaute 4.00 antes da transmissão; 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
+  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.350: nNF na TAG <nNF> como INTEIRO sem zeros à esquerda (pad(numero,9)="000000001" era cStat 225 em ide/nNF — TNF 4.00 exige 0|[1-9][0-9]{0,8}, faixa 1-999999999; a CHAVE mantém 9 dígitos fixos e usa cNF aleatório, não o nNF) + lint do <nNF> + EVIDENCIA nNF (bruto→emitido) no verdict do nfe_diag; 0.0.349: ID do <infNFe> corrigido (cStat 215 genérico + lint "Id não é NFe+44 dígitos": a 0.0.348 tirou o zero à esquerda da TAG <serie> mas a chave de acesso seguia o mesmo valor → chave de 43 dígitos → chave volta a pad(serie,3), tag <serie> continua sem máscara) + guarda de 44 dígitos antes de transmitir + EVIDENCIA Id (bruto→emitido) no verdict do nfe_diag; 0.0.348: SÉRIE na tag sem zeros à esquerda + lint do <serie>; 0.0.347: lint CORRIGIDO (childrenOf); 0.0.346: LINT do leiaute 4.00 antes da transmissão; 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
 )
 
 // Selftest do KDF PKCS#12 (RFC 7292 §B.2) em CARGA do módulo (top-level):
