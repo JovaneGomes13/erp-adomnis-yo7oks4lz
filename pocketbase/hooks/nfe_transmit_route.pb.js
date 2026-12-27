@@ -2204,6 +2204,62 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     }
   }
 
+  // 0.0.344 — código IBGE do município a partir do NOME da cidade: o rascunho
+  // grava city_code='' (createDraftNoteForSale/refreshEmitDataFromCompany) e o
+  // schema do leiaute 4.00 exige 7 dígitos em cMunFG/cMun — <cMunFG></cMunFG>
+  // vazio é rejeição 215 "Falha no schema XML" garantida. Consulta BrasilAPI
+  // IBGE (GET público, sem auth); cache por execução; falha → '' (a captura
+  // integral da rejeição, 0.0.344, apontará o campo culpado).
+  const ibgeCityCache = {}
+  const ibgeDeacc = (s) =>
+    String(s || '')
+      .replace(/[ÀÁÂÃÄÅàáâãäå]/g, 'a')
+      .replace(/[ÉÈÊËéèêë]/g, 'e')
+      .replace(/[ÍÌÎÏíìîï]/g, 'i')
+      .replace(/[ÓÒÔÕÖóòôõö]/g, 'o')
+      .replace(/[ÚÙÛÜúùûü]/g, 'u')
+      .replace(/[Çç]/g, 'c')
+      .toUpperCase()
+      .trim()
+  function ibgeMunicipioCodeOf(uf, cityName) {
+    const ufKey = ibgeDeacc(uf)
+    const nameKey = ibgeDeacc(cityName)
+    if (!ufKey || !nameKey) return ''
+    const cacheKey = ufKey + ':' + nameKey
+    if (ibgeCityCache[cacheKey] !== undefined) return ibgeCityCache[cacheKey]
+    let code = ''
+    try {
+      const r = $http.send({
+        url: 'https://brasilapi.com.br/api/ibge/municipios/v1/' + ufKey + '?dados=basicos',
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        timeout: 20,
+      })
+      const list =
+        jsonOf(
+          typeof r.body === 'string' ? r.body : String(r.body && r.body.toString ? r.body : ''),
+        ) || []
+      for (let i = 0; i < list.length; i++) {
+        if (ibgeDeacc(list[i].nome) === nameKey) {
+          code = String(list[i].codigo_ibge || '').slice(0, 7)
+          break
+        }
+      }
+    } catch (errIbge) {
+      console.log(
+        '[nfe-transmit] IBGE lookup falhou (' +
+          ufKey +
+          '/' +
+          nameKey +
+          '): ' +
+          String((errIbge && (errIbge.message || errIbge)) || errIbge).slice(0, 120),
+      )
+    }
+    if (code) console.log('[nfe-transmit] IBGE lookup OK: ' + nameKey + '/' + ufKey + ' = ' + code)
+    ibgeCityCache[cacheKey] = code
+    return code
+  }
+
   // ---------- montagem do XML da NFe (leiaute 4.00) ----------
   function buildNfeXml(note, emitter, ambiente) {
     const emitData = jsonOf(note.get('emit_data')) || {}
@@ -2299,7 +2355,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     xml += '<nNF>' + numero + '</nNF>'
     xml += '<dhEmi>' + dhEmi + '</dhEmi>'
     xml += '<tpNF>1</tpNF><idDest>1</idDest>'
-    xml += '<cMunFG>' + xmlEsc(emitData.city_code || '') + '</cMunFG>'
+    // 0.0.344 — cMunFG/cMun do emitente: resolve o código IBGE quando city_code
+    // está vazio (rascunho grava ''); vazio viola o pattern do schema (215).
+    const cMunEmit =
+      ibgeMunicipioCodeOf(emitData.uf, emitData.city) || String(emitData.city_code || '')
+    xml += '<cMunFG>' + xmlEsc(cMunEmit) + '</cMunFG>'
     xml += '<tpImp>1</tpImp><tpEmis>1</tpEmis><tpAmb>' + tpAmb + '</tpAmb>'
     xml += '<finNFe>1</finNFe><indFinal>1</indFinal><indPres>1</indPres>'
     xml += '<procEmi>0</procEmi><verProc>Adomnis-1.0</verProc>'
@@ -2314,7 +2374,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     xml += '<nro>' + xmlEsc(emitData.number || 'S/N') + '</nro>'
     if (emitData.complement) xml += '<xCpl>' + xmlEsc(emitData.complement) + '</xCpl>'
     xml += '<xBairro>' + xmlEsc(emitData.district || '') + '</xBairro>'
-    xml += '<cMun>' + xmlEsc(emitData.city_code || '') + '</cMun>'
+    xml += '<cMun>' + xmlEsc(cMunEmit) + '</cMun>'
     xml += '<xMun>' + xmlEsc(emitData.city || '') + '</xMun>'
     xml += '<UF>' + xmlEsc(emitData.uf || '') + '</UF>'
     xml += '<CEP>' + onlyDigits(emitData.cep) + '</CEP>'
@@ -2323,6 +2383,52 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     xml += '</enderEmit>'
     xml += '<IE>' + onlyDigits(emitter.get('ie') || '') + '</IE>'
     xml += '<CRT>' + crt + '</CRT>'
+    // 0.0.344 — infRespTec OBRIGATÓRIO no leiaute 4.00 (elemento ausente =
+    // cStat 215). Dados do responsável técnico: usa o contato da própria
+    // empresa (CNPJ emitente como CNPJ do respTec, nome/email/fone da
+    // company); faltando e-mail, valor válido de contato. Só entra quando os
+    // dados mínimos (CNPJ 14 + e-mail válido) existem.
+    try {
+      const respCompId = String(note.get('company') || '')
+      const respComp = respCompId ? $app.findRecordById('companies', respCompId) : null
+      const respCnpj = onlyDigits((respComp && respComp.get('cnpj')) || cnpjEmit) || cnpjEmit
+      const respNome =
+        String((respComp && respComp.get('name')) || emitData.name || '').trim() ||
+        'RESPONSAVEL TECNICO'
+      const respEmail = String((respComp && respComp.get('email')) || emitData.email || '').trim()
+      const respFone =
+        onlyDigits((respComp && respComp.get('phone')) || emitData.phone || '') || '0000000000'
+      if (respCnpj.length === 14 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(respEmail)) {
+        xml +=
+          '<infRespTec>' +
+          '<CNPJ>' +
+          respCnpj +
+          '</CNPJ>' +
+          '<xContato>' +
+          xmlEsc(respNome) +
+          '</xContato>' +
+          '<email>' +
+          xmlEsc(respEmail) +
+          '</email>' +
+          '<fone>' +
+          respFone +
+          '</fone>' +
+          '</infRespTec>'
+      } else {
+        console.log(
+          '[nfe-transmit] infRespTec OMITIDO (dados mínimos ausentes: cnpj=' +
+            respCnpj.length +
+            ' dígitos, email=' +
+            (respEmail ? 'presente' : 'vazio') +
+            ')',
+        )
+      }
+    } catch (errRespTec) {
+      console.log(
+        '[nfe-transmit] infRespTec falhou na montagem (omitido): ' +
+          String((errRespTec && (errRespTec.message || errRespTec)) || errRespTec).slice(0, 160),
+      )
+    }
     xml += '</emit>'
 
     // dest
@@ -2337,7 +2443,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       xml += '<xLgr>' + xmlEsc(destData.street || '') + '</xLgr>'
       xml += '<nro>' + xmlEsc(destData.number || 'S/N') + '</nro>'
       xml += '<xBairro>' + xmlEsc(destData.district || '') + '</xBairro>'
-      xml += '<cMun>' + xmlEsc(destData.city_code || '') + '</cMun>'
+      const cMunDest =
+        ibgeMunicipioCodeOf(destData.uf, destData.city) || String(destData.city_code || '')
+      xml += '<cMun>' + xmlEsc(cMunDest) + '</cMun>'
       xml += '<xMun>' + xmlEsc(destData.city || '') + '</xMun>'
       xml += '<UF>' + xmlEsc(destData.uf || '') + '</UF>'
       xml += '<CEP>' + onlyDigits(destData.cep) + '</CEP>'
@@ -2358,7 +2466,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       xml += '<det nItem="' + d.idx + '">'
       xml += '<prod>'
       xml += '<cProd>' + d.idx + '</cProd>'
-      xml += '<cEAN />'
+      // 0.0.344 — cEAN/cEANTrib SEM_GTIN: tag vazio viola o pattern do schema
+      // (cStat 215); o leiaute exige o literal SEM_GTIN quando não há GTIN/EAN
+      xml += '<cEAN>SEM_GTIN</cEAN><cEANTrib>SEM_GTIN</cEANTrib>'
       xml += '<xProd>' + xmlEsc(d.it.description || 'Produto ' + d.idx) + '</xProd>'
       xml += '<NCM>' + ncm + '</NCM>'
       xml += '<CFOP>' + xmlEsc(cfop) + '</CFOP>'
@@ -8617,17 +8727,74 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         (parsed.cStat
           ? 'Rejeição ' + parsed.cStat
           : 'Resposta inesperada da SEFAZ (ambiente homologação sem credenciamento?).')
+      // 0.0.344 — CAPTURA DA RESPOSTA COMPLETA DA SEFAZ EM REJEIÇÃO: o corpo
+      // SOAP inteiro é varrido — todos os <xMotivo> (a SEFAZ lista um por
+      // violação) e QUALQUER trecho que cite o elemento/campo culpado
+      // ("Element", "expected", "cvc-complex-type", "campo", "Rejei") —
+      // gravado na nfe_diag (detail + verdict, imune a truncamento de log) e
+      // devolvido na resposta (motivo completo + sefaz_raw) para o modal
+      // NfeEmitDialog mostrar o campo culpado, não só o cabeçalho curto.
+      let motivoFull = motivo
+      let sefazRawFull = String(soapResp || '')
+      try {
+        const extraParts = []
+        const xmAll = soapResp.match(/<xMotivo>[\s\S]*?<\/xMotivo>/g) || []
+        for (let xi = 0; xi < xmAll.length; xi++) {
+          const xm = xmAll[xi].replace(/<\/?xMotivo>/g, '').trim()
+          if (xm && extraParts.indexOf(xm) < 0) extraParts.push(xm)
+        }
+        const linhasBrutas = sefazRawFull.split(/[\r\n]+/)
+        for (let li = 0; li < linhasBrutas.length; li++) {
+          const ln = linhasBrutas[li].trim()
+          if (
+            ln &&
+            /Element|expected|cvc-|schema|campo|Campo|Rejei|valor informado|NFe\d/.test(ln)
+          ) {
+            const limpo = ln.replace(/<\?xml[^>]*\?>/, '').trim()
+            if (limpo && extraParts.indexOf(limpo) < 0) extraParts.push(limpo.slice(0, 500))
+          }
+        }
+        if (extraParts.length > 0) {
+          motivoFull =
+            (motivo || 'Rejeição da SEFAZ') + ' — DETALHE COMPLETO: ' + extraParts.join(' | ')
+        }
+        const diagCol = $app.findCollectionByNameOrId('nfe_diag')
+        const diagRec = new Record(diagCol)
+        diagRec.set('company', String(note.get('company') || companyId || ''))
+        diagRec.set('test', 'REJEICAO-SEFAZ (0.0.344 captura integral do retorno)')
+        diagRec.set('status', 'HTTP 200 cStat=' + String(parsed.cStat || '?'))
+        diagRec.set(
+          'exit',
+          'corpo=' + sefazRawFull.length + ' chars, detalhes=' + extraParts.length,
+        )
+        diagRec.set('detail', sefazRawFull.slice(0, 19000))
+        diagRec.set('verdict', motivoFull.slice(0, 19000))
+        $app.save(diagRec)
+        console.log(
+          '[nfe-transmit] captura da rejeição gravada em nfe_diag (corpo ' +
+            sefazRawFull.length +
+            ' chars, ' +
+            extraParts.length +
+            ' detalhes extraídos)',
+        )
+      } catch (errCap) {
+        console.log(
+          '[nfe-transmit] captura da rejeição falhou (seguindo): ' +
+            String((errCap && (errCap.message || errCap)) || errCap).slice(0, 200),
+        )
+      }
       const isRejeitada = parsed.cStat && parsed.cStat !== '105'
       note.set('status', isRejeitada ? 'rejeitada' : 'erro')
-      note.set('motivo_rejeicao', motivo)
+      note.set('motivo_rejeicao', motivoFull.slice(0, 1000))
       note.set('codigo_rejeicao', parsed.cStat || '')
       note.set('recibo_numero', parsed.nRec || '')
       $app.save(note)
       return e.json(200, {
         ok: false,
         status: note.get('status'),
-        motivo: motivo,
+        motivo: motivoFull.slice(0, 4000),
         cStat: parsed.cStat,
+        sefaz_raw: sefazRawFull.slice(0, 4000),
         note_id: note.id,
       })
     } catch (errParseSave) {
@@ -8656,7 +8823,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 // pb_hooks): aparece no stream 'hooks' a cada load/deploy e prova que este
 // arquivo compilou na JSVM com a rota registrada (ausência de 'Invalid module').
 console.log(
-  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.337: controles BISECT 8/9 com framing limpo (Content-Length em bytes UTF-8, sem Expect: 100-continue, sem chunked), veredito da BISSEÇÃO gravado na coleção nfe_diag, DESFECHO cita os controles explicitamente e DIAG por variante silenciado por padrão (debug=1 reativa)',
+  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.344: captura integral da resposta da SEFAZ em rejeição (nfe_diag detail+verdict e sefaz_raw no retorno da rota), gerador leiaute 4.00 com cEAN/cEANTrib SEM_GTIN, infRespTec obrigatório e cMunFG/cMun resolvidos por IBGE; histórico 0.0.337: controles BISECT 8/9 com framing limpo, veredito da BISSEÇÃO na nfe_diag, DIAG por variante silenciado por padrão (debug=1 reativa)',
 )
 
 // Selftest do KDF PKCS#12 (RFC 7292 §B.2) em CARGA do módulo (top-level):

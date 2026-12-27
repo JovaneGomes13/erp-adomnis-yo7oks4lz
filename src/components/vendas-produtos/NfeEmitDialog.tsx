@@ -222,6 +222,16 @@ export default function NfeEmitDialog({
                 <div className="text-xs text-rose-900">
                   <strong>Motivo da SEFAZ:</strong>
                   <p className="mt-1 break-words rounded bg-rose-100/60 p-2 font-mono">{motivo}</p>
+                  {/* 0.0.344 — corpo bruto da resposta da SEFAZ (contém o campo
+                      exato apontado pela validação de schema) */}
+                  {result.sefaz_raw && (
+                    <div className="mt-2">
+                      <strong>Resposta completa da SEFAZ:</strong>
+                      <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded bg-rose-100/60 p-2 font-mono text-[10px] leading-snug">
+                        {result.sefaz_raw}
+                      </pre>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

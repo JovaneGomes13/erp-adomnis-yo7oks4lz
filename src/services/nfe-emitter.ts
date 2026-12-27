@@ -183,6 +183,8 @@ export type NfeEmitResult = {
   ambiente?: string
   message?: string
   note_id?: string
+  /** 0.0.344 — corpo bruto (trecho) da resposta da SEFAZ em rejeição. */
+  sefaz_raw?: string
 }
 
 /** Cria (ou reutiliza) a nota da venda e transmite à SEFAZ em homologação. */
