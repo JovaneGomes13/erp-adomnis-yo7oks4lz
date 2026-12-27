@@ -2672,9 +2672,45 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     // 0.0.347 — nNF com 9 DÍGITOS na chave de acesso: a chave tem largura FIXA
     // (2+2+2+14+2+3+9+1+8 = 43 + DV). Sem o pad, numero 1 gerava chave de 37
     // dígitos → Id ≠ "NFe"+44 → cStat 215 genuíno da SEFAZ.
-    const chaveDigits = cUF + yy + mm + cnpjEmit + '55' + serie + pad(numero, 9) + tpAmb + cNF
+    // 0.0.349 — SÉRIE com 3 DÍGITOS FIXOS na chave de acesso: a 0.0.348 corrigiu
+    // a TAG <serie> (sem zero à esquerda), mas a chave seguia o mesmo valor →
+    // chave de 43 dígitos → Id="NFe"+43 → lint acusa e a SEFAZ devolve cStat 215
+    // genérico "Falha no schema XML" (print 2026-12-27 17:54, verAplic
+    // SVRS2612221403). A chave usa pad(serie,3); a tag usa o inteiro sem máscara.
+    const serieChave = pad(serieNum, 3)
+    const chaveDigits = cUF + yy + mm + cnpjEmit + '55' + serieChave + pad(numero, 9) + tpAmb + cNF
     const dv = nfeAccessKeyDV(chaveDigits)
     const chave = chaveDigits + dv
+    if (chave.length !== 44 || !/^\d{44}$/.test(chave)) {
+      throw new Error(
+        'Chave de acesso montada com ' +
+          chave.length +
+          ' dígitos (esperados 44) — abortando antes de transmitir: ' +
+          chave,
+      )
+    }
+    console.log(
+      '[nfe-transmit] chave de acesso: ' +
+        chave.length +
+        ' dígitos (cUF=' +
+        cUF +
+        ' AAMM=' +
+        yy +
+        mm +
+        ' CNPJ=14 mod=55 serie=' +
+        serieChave +
+        ' nNF=' +
+        pad(numero, 9) +
+        ' tpEmis=' +
+        tpAmb +
+        ' cNF=' +
+        cNF +
+        ' DV=' +
+        dv +
+        ') → <infNFe Id="NFe' +
+        chave +
+        '">',
+    )
 
     // ---------- infNFe ----------
     const crt = String(emitter.get('crt') || '1')
@@ -9169,6 +9205,34 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         } catch (errSerieEv) {
           serieEvid = 'EVIDENCIA serie: leitura falhou — ' + String(errSerieEv).slice(0, 80)
         }
+        // 0.0.349 — evidência bruta→emitida do Id do <infNFe>: o atributo Id
+        // EXATO que saiu no XML transmitido (não o da variável chave), com o
+        // comprimento conferido — prova que o Id saiu "NFe"+44 dígitos.
+        let idEvid = ''
+        try {
+          const idM = String(xmlOut && xmlOut.xml ? xmlOut.xml : '').match(/<infNFe Id="([^"]*)"/)
+          const idVal = idM ? String(idM[1] || '') : ''
+          const idLen = idVal.startsWith('NFe') ? idVal.length - 3 : idVal.length
+          if (!idM) {
+            idEvid = 'EVIDENCIA Id: atributo Id AUSENTE em <infNFe> no XML gerado'
+          } else if (idVal.startsWith('NFe') && /^\d+$/.test(idVal.slice(3)) && idLen === 44) {
+            idEvid =
+              'EVIDENCIA Id: bruto chave="' +
+              idVal.slice(3) +
+              '" → emitido Id="' +
+              idVal +
+              '" (3+44 dígitos, OK)'
+          } else {
+            idEvid =
+              'EVIDENCIA Id: emitido Id="' +
+              idVal +
+              '" — MAL FORMADO (' +
+              idLen +
+              ' dígitos após "NFe")'
+          }
+        } catch (errIdEv) {
+          idEvid = 'EVIDENCIA Id: leitura falhou — ' + String(errIdEv).slice(0, 80)
+        }
         const diagRec = new Record(diagCol)
         diagRec.set('company', String(note.get('company') || companyId || ''))
         diagRec.set('test', 'REJEICAO-SEFAZ (0.0.344 captura integral do retorno)')
@@ -9185,7 +9249,15 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               ((lintRes && lintRes.violations) || []).join(' | ')
         diagRec.set(
           'verdict',
-          (serieEvid + ' || Lint leiaute 4.00: ' + lintStr + ' || ' + motivoFull).slice(0, 19000),
+          (
+            idEvid +
+            ' || ' +
+            serieEvid +
+            ' || Lint leiaute 4.00: ' +
+            lintStr +
+            ' || ' +
+            motivoFull
+          ).slice(0, 19000),
         )
         $app.save(diagRec)
         console.log(
@@ -9242,7 +9314,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 // pb_hooks): aparece no stream 'hooks' a cada load/deploy e prova que este
 // arquivo compilou na JSVM com a rota registrada (ausência de 'Invalid module').
 console.log(
-  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.348: SÉRIE corrigida (cStat 225 em ide/serie: gerador emitia "001" com zero à esquerda, TSerie 4.00 exige 0|[1-9][0-9]{0,2} — agora inteiro 0-889 sem zeros à esquerda, default 1; chave de acesso mantém série em 3 dígitos FIXOS) + lint do <serie> (obrigatório, inteiro, 0-889, sem zeros à esquerda) + EVIDENCIA serie no verdict do nfe_diag; 0.0.347: lint CORRIGIDO (childrenOf); 0.0.346: LINT do leiaute 4.00 antes da transmissão; 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
+  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.349: ID do <infNFe> corrigido (cStat 215 genérico + lint "Id não é NFe+44 dígitos": a 0.0.348 tirou o zero à esquerda da TAG <serie> mas a chave de acesso seguia o mesmo valor → chave de 43 dígitos → chave volta a pad(serie,3), tag <serie> continua sem máscara) + guarda de 44 dígitos antes de transmitir + EVIDENCIA Id (bruto→emitido) no verdict do nfe_diag; 0.0.348: SÉRIE na tag sem zeros à esquerda + lint do <serie>; 0.0.347: lint CORRIGIDO (childrenOf); 0.0.346: LINT do leiaute 4.00 antes da transmissão; 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
 )
 
 // Selftest do KDF PKCS#12 (RFC 7292 §B.2) em CARGA do módulo (top-level):
