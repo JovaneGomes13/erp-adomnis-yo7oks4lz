@@ -2450,6 +2450,41 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       )
     }
 
+    // --- 6b) <serie> (ide): inteiro 0–889, sem zeros à esquerda — o tipo TSerie
+    // do XSD 4.00 é o pattern "0|[1-9][0-9]{0,2}"; "001" (pad antigo do
+    // gerador) era cStat 225 nomeando ide/serie. "Lint OK" passa a significar
+    // série válida.
+    const serieTagM = s.match(/<ide>[\s\S]*?<\/ide>/)
+    if (!serieTagM) {
+      violations.push('tag obrigatória ausente: <ide> (grupo de identificação da NFe)')
+    } else {
+      const serieM = serieTagM[0].match(/<serie>([^<]*)<\/serie>/)
+      if (!serieM) {
+        violations.push('tag obrigatória ausente em <ide>: <serie>')
+      } else {
+        const sv = String(serieM[1] || '')
+        if (!/^\d+$/.test(sv)) {
+          violations.push(
+            'valor mal formado em <ide>: <serie>="' +
+              sv +
+              '" não é inteiro numérico (TSerie 4.00: 0-889, sem máscara/espaços)',
+          )
+        } else if (!/^(0|[1-9][0-9]{0,2})$/.test(sv)) {
+          violations.push(
+            'valor mal formado em <ide>: <serie>="' +
+              sv +
+              '" com zeros à esquerda (TSerie 4.00 exige 0|[1-9][0-9]{0,2})',
+          )
+        } else if (Number(sv) > 889) {
+          violations.push(
+            'valor fora da faixa em <ide>: <serie>="' +
+              sv +
+              '" > 889 (séries ≥ 890 exigem AVC e são recusadas)',
+          )
+        }
+      }
+    }
+
     // --- 7) chave de acesso no Id
     const idM = s.match(/Id="NFe(\d{44})"/)
     if (!idM) violations.push('atributo mal formado em <infNFe>: Id não é "NFe" + 44 dígitos')
@@ -2546,7 +2581,32 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     const destData = jsonOf(note.get('dest_data')) || {}
     const items = jsonOf(note.get('items_data')) || []
 
-    const serie = pad(Number(emitter.get('serie')) || 1, 3)
+    // 0.0.348 — SÉRIE (cStat 225 em envNFe/NFe[1]/infNFe/ide/serie): o gerador
+    // antigo emitia pad(serie,3) = "001", mas o tipo TSerie do XSD do leiaute
+    // 4.00 é o pattern "0|[1-9][0-9]{0,2}" — ZERO À ESQUERDA é rejeição 225
+    // nomeando ide/serie (print da venda nº 1, verAplic SVRS26122221403).
+    // Regra: inteiro 0–889 (≥890 exige AVC), SEM máscara/espaços/zeros à
+    // esquerda na tag; a chave de acesso mantém os 3 dígitos FIXOS (largura
+    // da chave é 44). Default "1" quando o emissor não tem série configurada.
+    const serieBruta = String(emitter.get('serie') || '').trim()
+    let serieNum = parseInt(serieBruta, 10)
+    if (!isFinite(serieNum) || isNaN(serieNum) || serieNum < 0 || serieNum > 889) serieNum = 1
+    const serie = String(serieNum)
+    console.log(
+      '[nfe-transmit] serie do emissor: bruta="' +
+        serieBruta +
+        '" → emitida <serie>' +
+        serie +
+        '</serie> (inteiro 0-889, sem zeros à esquerda)',
+    )
+    if (serieBruta && serie !== serieBruta) {
+      console.log(
+        '[nfe-transmit] serie ajustada (valor configurado fora da faixa 0-889 ou com máscara): ' +
+          serieBruta +
+          ' → ' +
+          serie,
+      )
+    }
     let numero = Number(emitter.get('proximo_numero')) || 1
 
     const cnpjEmit = onlyDigits(emitData.document)
@@ -9095,6 +9155,20 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             (motivo || 'Rejeição da SEFAZ') + ' — DETALHE COMPLETO: ' + extraParts.join(' | ')
         }
         const diagCol = $app.findCollectionByNameOrId('nfe_diag')
+        // 0.0.348 — evidência da SÉRIE transmitida: valor EXATO que saiu na tag
+        // <serie> do XML gerado (não o configurado no emissor), junto das
+        // demais evidências do veredito.
+        let serieEvid = ''
+        try {
+          const serM = String(xmlOut && xmlOut.xml ? xmlOut.xml : '').match(
+            /<serie>([^<]*)<\/serie>/,
+          )
+          serieEvid = serM
+            ? 'EVIDENCIA serie: tag <serie> transmitida = "' + String(serM[1] || '') + '"'
+            : 'EVIDENCIA serie: tag <serie> AUSENTE no XML gerado'
+        } catch (errSerieEv) {
+          serieEvid = 'EVIDENCIA serie: leitura falhou — ' + String(errSerieEv).slice(0, 80)
+        }
         const diagRec = new Record(diagCol)
         diagRec.set('company', String(note.get('company') || companyId || ''))
         diagRec.set('test', 'REJEICAO-SEFAZ (0.0.344 captura integral do retorno)')
@@ -9111,7 +9185,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               ((lintRes && lintRes.violations) || []).join(' | ')
         diagRec.set(
           'verdict',
-          ('Lint leiaute 4.00: ' + lintStr + ' || ' + motivoFull).slice(0, 19000),
+          (serieEvid + ' || Lint leiaute 4.00: ' + lintStr + ' || ' + motivoFull).slice(0, 19000),
         )
         $app.save(diagRec)
         console.log(
@@ -9168,7 +9242,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 // pb_hooks): aparece no stream 'hooks' a cada load/deploy e prova que este
 // arquivo compilou na JSVM com a rota registrada (ausência de 'Invalid module').
 console.log(
-  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.347: lint CORRIGIDO (childrenOf pulava apenas a própria tag do grupo — acabou a falsa "tag obrigatória ausente: <ide>"); chave de acesso com nNF em 9 dígitos (Id = NFe+44); 0.0.346: LINT do leiaute 4.00 antes da transmissão (ordem XSD, tags obrigatórias, atributos; primeira violação no console, no verdict do nfe_diag e no campo lint da resposta), gerador corrigido: cEANTrib depois de vProd (sequence do <prod>), <pag>/<detPag> obrigatório antes do </infNFe>; histórico 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
+  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.348: SÉRIE corrigida (cStat 225 em ide/serie: gerador emitia "001" com zero à esquerda, TSerie 4.00 exige 0|[1-9][0-9]{0,2} — agora inteiro 0-889 sem zeros à esquerda, default 1; chave de acesso mantém série em 3 dígitos FIXOS) + lint do <serie> (obrigatório, inteiro, 0-889, sem zeros à esquerda) + EVIDENCIA serie no verdict do nfe_diag; 0.0.347: lint CORRIGIDO (childrenOf); 0.0.346: LINT do leiaute 4.00 antes da transmissão; 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
 )
 
 // Selftest do KDF PKCS#12 (RFC 7292 §B.2) em CARGA do módulo (top-level):
