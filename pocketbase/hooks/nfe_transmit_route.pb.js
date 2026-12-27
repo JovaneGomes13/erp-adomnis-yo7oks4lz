@@ -4356,8 +4356,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // estourava ReferenceError (tragado pelo try/catch local) e a linha de
       // DESFECHO se perdia exatamente quando mais importava.
       const variantRuns = []
-      // 0.0.333 — BISSEÇÃO DE TRANSPORTE: resultado dos 5 testes compactos
-      // (rodados DENTRO do try, ANTES da transmissão real) + a linha de
+      // 0.0.333 — BISSEÇÃO DE TRANSPORTE: resultado dos 13 testes compactos
+      // (rodados DENTRO do try, ANTES da transmissão real; 0.0.338 ampliou
+      // para os discriminantes 10-13 COM cert) + a linha de
       // DESFECHO (primeiro resultado ≠400 e o que isso isola). Declarados no
       // escopo da FUNÇÃO para o catch também enxergar, e para a nota subir na
       // mensagem de erro que chega ao modal (resp.bisectNota).
@@ -4898,11 +4899,42 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               rec = null
             }
           }
-          if (!rec) rec = new Record(col)
+          if (!rec) {
+            // 0.0.338 — item 1 da rodada: o detail do registro ANTERIOR da
+            // mesma company é logado INTEGRAL (em chunks), pois o stream de
+            // logs e a leitura externa truncam o campo — fica em registro.
+            try {
+              const prevRecs = $app.findRecordsByFilter(
+                'nfe_diag',
+                "company='" + String(diagCompanyId || '') + "'",
+                '-created',
+                1,
+                0,
+              )
+              if (prevRecs && prevRecs.length > 0) {
+                logChunked(
+                  'nfe_diag ANTERIOR (' +
+                    String(prevRecs[0].getString('status', '') || '?') +
+                    ') — detail integral',
+                  String(prevRecs[0].getString('detail', '') || '(vazio)'),
+                  0,
+                  200,
+                )
+              }
+            } catch (errPrevDiag) {
+              console.log(
+                '[nfe-transmit] nfe_diag: leitura do registro anterior falhou (ignorado): ' +
+                  String(
+                    (errPrevDiag && (errPrevDiag.message || errPrevDiag)) || errPrevDiag,
+                  ).slice(0, 160),
+              )
+            }
+            rec = new Record(col)
+          }
           rec.set('company', String(diagCompanyId || ''))
           rec.set(
             'test',
-            'BISECT 1-9' + (vencedora ? ' | vencedora=' + vencedora : ' | sem variante vencedora'),
+            'BISECT 1-13' + (vencedora ? ' | vencedora=' + vencedora : ' | sem variante vencedora'),
           )
           rec.set(
             'status',
@@ -5599,6 +5631,14 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         //      headers e o HTTP.sys devolve 400 quando o corpo chega antes)
         //   7: POST mínimo SEM cert + Transfer-Encoding: chunked (cobre o
         //      limite/chunked do HTTP.sys contra o Content-Length)
+        // 0.0.336 — controles (sem cert, sempre rodam):
+        //   8: POST neutro postman-echo (egress da nuvem)
+        //   9: POST status SVRS de PRODUÇÃO (bloqueio de datacenter?)
+        // 0.0.338 — discriminantes COM cert (framing P12 idêntico):
+        //   10: POST status homolog + envelope consStatServ completo
+        //   11: POST autorização + envelope mínimo (serviço errado)
+        //   12: POST autorização + envelope real SEM assinatura
+        //   13: POST autorização + envelope real via --data-binary @arquivo
         // ================================================================
         const bisectUrl = (statusProbe && statusProbe.url) || url
         // 0.0.336 — BISECT 9: URL do serviço de status da SVRS de PRODUÇÃO
@@ -5695,9 +5735,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           return run
         }
         console.log(
-          '[nfe-transmit] BISSEÇÃO DE TRANSPORTE: 9 testes antes da transmissão real (alvo mínimo: NfeStatusServico4, cUF=' +
+          '[nfe-transmit] BISSEÇÃO DE TRANSPORTE: 13 testes antes da transmissão real (alvo mínimo: NfeStatusServico4, cUF=' +
             bisectCuf +
-            '; controles: postman-echo + SVRS produção)',
+            '; controles: postman-echo + SVRS produção; discriminantes 10-13 COM cert)',
         )
         bisectRun(1, 'GET .asmx sem corpo/sem cert', [])
         const bisectHdrs = [
@@ -5813,6 +5853,125 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           bisectHdrs.concat(['--data-raw', bisectEnv]),
           nfeProdStatusUrlOf(bisectUrl),
         )
+        // ================================================================
+        // 0.0.338 — BISECT 10–13 (discriminantes COM certificado): TODOS
+        // usam o MESMO mTLS da variante principal P12 (bisectCertArgs, que
+        // é exatamente ['--cert', <pfx>:<senha>, '--cert-type', 'P12'])
+        // e o MESMO framing limpo dos testes 3-5 (Content-Type SOAP 1.2
+        // com action=, "Expect:" neutro — nunca 100-continue —, Accept
+        // soap+xml, Content-Length em BYTES calculado pelo próprio curl a
+        // partir do --data-raw/--data-binary; nunca chunked). O alvo é
+        // EXPLÍCITO em cada teste: 10 = endpoint de STATUS (homolog);
+        // 11/12/13 = endpoint de AUTORIZAÇÃO (`url`). Nenhum loga a senha.
+        //   10: POST com cert ao endpoint de STATUS com o envelope
+        //       consStatServ completo (o mesmo do teste 3 — confirma o
+        //       resultado do mTLS+framing no endpoint de status);
+        //   11: POST com cert ao endpoint de AUTORIZAÇÃO com envelope
+        //       MINÚSCULO (consStatServ, serviço errado de propósito) —
+        //       separa "endpoint de autorização recusa framing" de
+        //       "conteúdo da nota";
+        //   12: POST com cert ao endpoint de AUTORIZAÇÃO com o envelope
+        //       REAL (~6KB) SEM a assinatura XML (blocos <Signature>
+        //       removidos) — discrimina se o 400 depende do conteúdo
+        //       assinado (tamanho/assinatura);
+        //   13: MESMO corpo real assinado via --data-binary @arquivo —
+        //       elimina qualquer transformação do corpo no caminho do
+        //       --data-raw (aspas/$/crases do XML grande). Regra desta
+        //       VM: hook-grava→subprocesso-lê já falhou com exit 26 —
+        //       se o teste der exit 26, a conclusão "VM não permite o
+        //       @arquivo" fica registrada (inconclusivo), sem afetar o
+        //       fluxo. Arquivo removido logo após o teste.
+        // ================================================================
+        const bisectPostCert = [
+          '-H',
+          'Content-Type: application/soap+xml; charset=utf-8; action="' + bisectAction + '"',
+          '-H',
+          'Expect:',
+          '-H',
+          'Accept: application/soap+xml',
+        ]
+        if (bisectCertArgs.length) {
+          const bisectPostCertEnv = bisectPostCert.concat(['--data-raw', bisectEnv])
+          bisectRun(
+            10,
+            'POST status homolog COM cert (envelope consStatServ completo, framing P12)',
+            bisectCertArgs.concat(bisectPostCertEnv),
+          )
+          bisectRun(
+            11,
+            'POST autorização COM cert envelope MÍNIMO (serviço errado de propósito)',
+            bisectCertArgs.concat(bisectPostCertEnv),
+            url,
+          )
+          // 12/13 postam no endpoint de AUTORIZAÇÃO: Content-Type/action da
+          // AUTORIZAÇÃO (soapActionSemAspas — igual ao TESTE 5, referência
+          // real), não o action de status dos testes 10/11.
+          const bisectPostAuthHdrs = [
+            '-H',
+            'Content-Type: application/soap+xml; charset=utf-8; action="' +
+              soapActionSemAspas +
+              '"',
+            '-H',
+            'Expect:',
+            '-H',
+            'Accept: application/soap+xml',
+          ]
+          const soapBodySemSig = String(soapBody).replace(/<Signature[\s\S]*?<\/Signature>/g, '')
+          bisectRun(
+            12,
+            'POST autorização COM cert envelope real SEM assinatura (' +
+              utf8ByteLengthOf(soapBodySemSig) +
+              'B)',
+            bisectCertArgs.concat(bisectPostAuthHdrs, ['--data-raw', soapBodySemSig]),
+            url,
+          )
+          let f13 = ''
+          try {
+            f13 = traceDir + '/nfe-bisect13-' + new Date().getTime() + '.xml'
+            $os.writeFile(f13, soapBody)
+            const stat13 = statDiagOf(f13)
+            if (stat13.indexOf('AUSENTE') >= 0 || stat13 === '0 bytes') {
+              // Sem POST aqui: um GET registraria "HTTP 403" (≠400) e o
+              // DESFECHO concluiria falsamente que o @arquivo PASSA. Registro
+              // sintético como falha de transporte (exit 26 já provado na VM).
+              bisectRuns.push({
+                n: 13,
+                desc:
+                  'POST autorização COM cert via @arquivo (REPROVADO na gravação: ' + stat13 + ')',
+                httpCode: 0,
+                exitCode: '26',
+                execErr: true,
+                cStat: '',
+                motivo: '',
+              })
+              console.log(
+                '[nfe-transmit] BISECT 13: REPROVADO na gravação do @arquivo (' +
+                  stat13 +
+                  ') — registrado como falha de transporte, sem POST',
+              )
+            } else {
+              bisectRun(
+                13,
+                'POST autorização COM cert via --data-binary @arquivo (' +
+                  utf8ByteLengthOf(soapBody) +
+                  'B)',
+                bisectCertArgs.concat(bisectPostAuthHdrs, ['--data-binary', '@' + f13]),
+                url,
+              )
+            }
+          } catch (errF13) {
+            console.log(
+              '[nfe-transmit] BISECT 13: falha ao preparar o @arquivo — ' +
+                String((errF13 && (errF13.message || errF13)) || errF13).slice(0, 160),
+            )
+          } finally {
+            try {
+              if (f13) $os.remove(f13)
+            } catch (errF13Rm) {}
+          }
+        } else {
+          console.log('[nfe-transmit] BISECT 10-13: PULADOS (sem .pfx/senha nem PEM para o mTLS)')
+        }
         // DESFECHO da bisseção: em qual teste apareceu o PRIMEIRO resultado
         // ≠400 e o que isso isola (rede/TLS/cert/conteúdo). Uma linha, chunked
         // em 150 chars.
@@ -5926,6 +6085,69 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               ' mas TODO POST devolveu 400 (mesmo mínimo, sem certificado) ⇒ o IIS rejeita o POST na camada HTTP antes do SOAP — não é o conteúdo nem o certificado' +
               (falhasPost ? ' | ' + falhasPost + ' POST(s) também falharam no transporte' : '')
           }
+        }
+        // 0.0.338 — veredito dedicado aos discriminantes 10-13 (COM cert,
+        // framing P12 idêntico), anexado à nota que sobe ao modal e à
+        // nfe_diag. Nunca lança (usa runOf já definido acima).
+        try {
+          const d10 = runOf(10)
+          const d11 = runOf(11)
+          const d12 = runOf(12)
+          const d13 = runOf(13)
+          const stDe = (rr) =>
+            !rr
+              ? 'não executou'
+              : rr.execErr
+                ? 'exit ' + String(rr.exitCode || '?')
+                : 'HTTP ' + String(rr.httpCode)
+          const passouDe = (rr) => !!rr && !rr.execErr && rr.httpCode !== 400
+          let veredito1013 = ''
+          if (passouDe(d10)) {
+            veredito1013 =
+              '10≠400 ⇒ mTLS OK — problema isola no pedido de AUTORIZAÇÃO (conteúdo/framing do corpo grande)'
+          }
+          if (passouDe(d11)) {
+            veredito1013 +=
+              (veredito1013 ? '; ' : '') +
+              '11≠400 ⇒ endpoint de AUTORIZAÇÃO aceita o framing com cert (endpoint OK)'
+          }
+          if (passouDe(d12)) {
+            veredito1013 +=
+              (veredito1013 ? '; ' : '') +
+              '12≠400 ⇒ o 400 depende do CONTEÚDO assinado (tamanho/assinatura do envelope real)'
+          }
+          if (passouDe(d13)) {
+            veredito1013 +=
+              (veredito1013 ? '; ' : '') +
+              '13≠400 ⇒ o MESMO corpo via @arquivo PASSA — corrompimento do corpo no --data-raw provado'
+          }
+          if (d13 && d13.execErr && !passouDe(d13)) {
+            veredito1013 +=
+              (veredito1013 ? '; ' : '') +
+              '13 sem HTTP (exit ' +
+              String(d13.exitCode || '?') +
+              ') ⇒ VM não permite hook-grava→curl-lê (exit 26 já provado) — teste inconclusivo'
+          }
+          if (!veredito1013) {
+            veredito1013 =
+              '10-13 todos =400/indisponíveis com cert ⇒ o 400 não é tamanho nem transporte do arquivo — conteúdo/estrutura do SOAP assinado'
+          }
+          bisectNotaTransporte +=
+            ' || BISECT 10-13: 10=' +
+            stDe(d10) +
+            ' / 11=' +
+            stDe(d11) +
+            ' / 12=' +
+            stDe(d12) +
+            ' / 13=' +
+            stDe(d13) +
+            ' ⇒ ' +
+            veredito1013
+        } catch (err1013) {
+          console.log(
+            '[nfe-transmit] DESFECHO 10-13: montagem falhou (ignorado) — ' +
+              String((err1013 && (err1013.message || err1013)) || err1013).slice(0, 160),
+          )
         }
         logChunked('DESFECHO BISECT', bisectNotaTransporte, 0, 150)
         writeNfeDiagRecord('')
