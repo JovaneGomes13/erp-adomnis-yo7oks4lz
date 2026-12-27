@@ -2511,6 +2511,60 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           )
         }
       }
+      // --- 6d) <cMunFG> (ide) e <cMun> (enderEmit/enderDest): TCodMunIBGE =
+      // inteiro de EXATAMENTE 7 dígitos, 2 primeiros = código da UF do emitente
+      // (<cUF>). Tag vazia/6 dígitos era cStat 225 nomeando ide/cMunFG (print
+      // 2026-12-27 20:13). Mesmo estilo do item da <serie>/<nNF>.
+      const cmunfgM = serieTagM[0].match(/<cMunFG>([^<]*)<\/cMunFG>/)
+      if (!cmunfgM) {
+        violations.push('tag obrigatória ausente em <ide>: <cMunFG>')
+      } else {
+        const cmv = String(cmunfgM[1] || '')
+        if (!/^\d{7}$/.test(cmv)) {
+          violations.push(
+            'valor mal formado em <ide>: <cMunFG>="' +
+              cmv +
+              '" não é código IBGE de 7 dígitos (TCodMunIBGE do leiaute 4.00)',
+          )
+        } else {
+          const cufM = serieTagM[0].match(/<cUF>(\d{1,2})<\/cUF>/)
+          const cuf2 = cufM ? (cufM[1].length === 1 ? '0' + cufM[1] : cufM[1]) : ''
+          if (cuf2 && cmv.slice(0, 2) !== cuf2) {
+            violations.push(
+              'valor inconsistente em <ide>: <cMunFG>="' +
+                cmv +
+                '" começa com ' +
+                cmv.slice(0, 2) +
+                ' mas o <cUF> do emitente é ' +
+                cuf2,
+            )
+          }
+        }
+      }
+      const enders = [
+        { tag: 'enderEmit', papel: 'emitente' },
+        { tag: 'enderDest', papel: 'destinatário' },
+      ]
+      for (let eni = 0; eni < enders.length; eni++) {
+        const enderM = s.match(
+          new RegExp('<' + enders[eni].tag + '>[\\s\\S]*?</' + enders[eni].tag + '>'),
+        )
+        if (!enderM) continue
+        const cmunM = enderM[0].match(/<cMun>([^<]*)<\/cMun>/)
+        if (!cmunM) {
+          violations.push('tag obrigatória ausente em <' + enders[eni].tag + '>: <cMun>')
+        } else if (!/^\d{7}$/.test(String(cmunM[1] || ''))) {
+          violations.push(
+            'valor mal formado em <' +
+              enders[eni].tag +
+              '> (' +
+              enders[eni].papel +
+              '): <cMun>="' +
+              String(cmunM[1] || '') +
+              '" não é código IBGE de 7 dígitos (TCodMunIBGE do leiaute 4.00)',
+          )
+        }
+      }
     }
 
     // --- 7) chave de acesso no Id
@@ -2601,6 +2655,33 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     if (code) console.log('[nfe-transmit] IBGE lookup OK: ' + nameKey + '/' + ufKey + ' = ' + code)
     ibgeCityCache[cacheKey] = code
     return code
+  }
+
+  // 0.0.351 — resolução DEFINITIVA do código do município (TCodMunIBGE: inteiro
+  // de EXATAMENTE 7 dígitos, 2 primeiros = código da UF). Fontes, em ordem:
+  // city_code válido do registro → tabela IBGE (UF+nome, 0.0.344). Sem fonte
+  // válida → LANÇA (aborta a emissão antes de transmitir) com mensagem clara;
+  // o catch do buildNfeXml registra o motivo no nfe_diag. Nunca emitir vazio:
+  // <cMunFG></cMunFG> vazio era cStat 225 (print 2026-12-27 20:13, emit_data
+  // real com city=""/city_code="").
+  function resolveMunCode(uf, city, cityCode, papel) {
+    const digits = onlyDigits(cityCode)
+    if (/^\d{7}$/.test(digits)) return digits
+    const code = ibgeMunicipioCodeOf(uf, city)
+    if (/^\d{7}$/.test(code)) return code
+    throw new Error(
+      'Município do ' +
+        String(papel || 'emitente') +
+        ' não encontrado na tabela IBGE (cidade="' +
+        String(city || '') +
+        '"/UF="' +
+        String(uf || '') +
+        '", city_code bruto="' +
+        String(cityCode || '') +
+        '") — emissão ABORTADA antes de transmitir (cMunFG/cMun exigem o código IBGE de 7 dígitos). Preencha a cidade e a UF do ' +
+        String(papel || 'emitente') +
+        ' no cadastro e tente novamente.',
+    )
   }
 
   // ---------- montagem do XML da NFe (leiaute 4.00) ----------
@@ -2792,10 +2873,40 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     xml += '<nNF>' + String(numero) + '</nNF>'
     xml += '<dhEmi>' + dhEmi + '</dhEmi>'
     xml += '<tpNF>1</tpNF><idDest>1</idDest>'
-    // 0.0.344 — cMunFG/cMun do emitente: resolve o código IBGE quando city_code
-    // está vazio (rascunho grava ''); vazio viola o pattern do schema (215).
-    const cMunEmit =
-      ibgeMunicipioCodeOf(emitData.uf, emitData.city) || String(emitData.city_code || '')
+    // 0.0.351 — cMunFG (cStat 225 em envNFe/NFe[1]/infNFe/ide/cMunFG, print
+    // 2026-12-27 20:13, verAplic SVRS2612221403): a 0.0.344 resolvia pela tabela
+    // IBGE mas FALHAVA EM SILÊNCIO — com cidade vazia no emit_data (caso real:
+    // empresa sem cidade cadastrada, city=""/city_code="") a tag saía VAZIA
+    // (<cMunFG></cMunFG>) e o lint não cobria. Regra defensiva nova:
+    // cMunFG/cMun = código IBGE de EXATAMENTE 7 dígitos (TCodMunIBGE); fonte =
+    // city_code válido → tabela IBGE (UF+nome); NÃO resolveu → ABORTA ANTES de
+    // transmitir com mensagem clara (o catch grava o motivo no nfe_diag).
+    let cMunBruto = String(emitData.city_code || '').trim()
+    let cMunCity = String(emitData.city || '').trim()
+    let cMunUf = String(emitData.uf || '').trim()
+    if (!cMunCity) {
+      // 0.0.351 — último recurso do emitente: cidade/UF no cadastro da company
+      try {
+        const compMunId = String(note.get('company') || '')
+        const compMun = compMunId ? $app.findRecordById('companies', compMunId) : null
+        if (compMun) {
+          cMunCity = String(compMun.get('city') || '').trim()
+          if (!cMunUf) cMunUf = String(compMun.get('state') || '').trim()
+        }
+      } catch (errMunComp) {}
+    }
+    const cMunEmit = resolveMunCode(cMunUf, cMunCity, cMunBruto, 'emitente')
+    console.log(
+      '[nfe-transmit] cMunFG do emitente: bruto city_code="' +
+        cMunBruto +
+        '" cidade="' +
+        cMunCity +
+        '"/' +
+        (cMunUf || '(sem UF)') +
+        ' → emitida <cMunFG>' +
+        cMunEmit +
+        '</cMunFG> (IBGE 7 dígitos)',
+    )
     xml += '<cMunFG>' + xmlEsc(cMunEmit) + '</cMunFG>'
     xml += '<tpImp>1</tpImp><tpEmis>1</tpEmis><tpAmb>' + tpAmb + '</tpAmb>'
     xml += '<finNFe>1</finNFe><indFinal>1</indFinal><indPres>1</indPres>'
@@ -2880,8 +2991,14 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       xml += '<xLgr>' + xmlEsc(destData.street || '') + '</xLgr>'
       xml += '<nro>' + xmlEsc(destData.number || 'S/N') + '</nro>'
       xml += '<xBairro>' + xmlEsc(destData.district || '') + '</xBairro>'
-      const cMunDest =
-        ibgeMunicipioCodeOf(destData.uf, destData.city) || String(destData.city_code || '')
+      // 0.0.351 — cMun do destinatário: mesma regra defensiva do cMunFG (7
+      // dígitos IBGE; não resolveu → aborta antes de transmitir)
+      const cMunDest = resolveMunCode(
+        String(destData.uf || '').trim(),
+        String(destData.city || '').trim(),
+        String(destData.city_code || '').trim(),
+        'destinatário',
+      )
       xml += '<cMun>' + xmlEsc(cMunDest) + '</cMun>'
       xml += '<xMun>' + xmlEsc(destData.city || '') + '</xMun>'
       xml += '<UF>' + xmlEsc(destData.uf || '') + '</UF>'
@@ -2966,7 +3083,15 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     xml += '</infNFe>'
     xml += '</NFe>'
 
-    return { xml: xml, chave: chave, numero: numero, numeroBruto: numeroBruto, serie: serie }
+    return {
+      xml: xml,
+      chave: chave,
+      numero: numero,
+      numeroBruto: numeroBruto,
+      serie: serie,
+      cMunBruto: cMunBruto,
+      cMunCity: cMunCity,
+    }
   }
 
   function jsonOf(v) {
@@ -8914,6 +9039,25 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       xmlOut = buildNfeXml(note, emitter, ambiente)
     } catch (errXml) {
       console.log('[nfe-transmit] ERRO na etapa xml (buildNfeXml): ' + (errXml.message || errXml))
+      // 0.0.351 — aborte do gerador (ex.: município não resolvido na tabela
+      // IBGE) também vai para o nfe_diag com o motivo completo — evidência do
+      // porquê a emissão não partiu (nenhum XML inválido sai desta rota).
+      try {
+        const diagColAb = $app.findCollectionByNameOrId('nfe_diag')
+        const diagAb = new Record(diagColAb)
+        diagAb.set('company', String(note.get('company') || companyId || ''))
+        diagAb.set('test', 'ABORT-GERADOR (0.0.351 — aborta ANTES de transmitir)')
+        diagAb.set('status', 'abortado no buildNfeXml')
+        diagAb.set('exit', 'nenhuma transmissão à SEFAZ')
+        diagAb.set('detail', String(errXml.message || errXml).slice(0, 19000))
+        diagAb.set('verdict', String(errXml.message || errXml).slice(0, 19000))
+        $app.save(diagAb)
+      } catch (errDiagAb) {
+        console.log(
+          '[nfe-transmit] nfe_diag (aborte do gerador) falhou (seguindo): ' +
+            String((errDiagAb && (errDiagAb.message || errDiagAb)) || errDiagAb).slice(0, 160),
+        )
+      }
       return e.json(400, {
         ok: false,
         error: 'Falha ao montar o XML da NFe: ' + (errXml.message || errXml),
@@ -9316,6 +9460,33 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         } catch (errNnfEv) {
           nnfEvid = 'EVIDENCIA nNF: leitura falhou — ' + String(errNnfEv).slice(0, 80)
         }
+        // 0.0.351 — evidência bruta→emitida do cMunFG: o valor EXATO que saiu
+        // na tag <cMunFG> do XML gerado, com o bruto da fonte (city_code +
+        // cidade do cadastro) — prova que a tag saiu com o código IBGE de 7
+        // dígitos (TCodMunIBGE).
+        let cmunEvid = ''
+        try {
+          const cmTagM = String(xmlOut && xmlOut.xml ? xmlOut.xml : '').match(
+            /<cMunFG>([^<]*)<\/cMunFG>/,
+          )
+          const cmVal = cmTagM ? String(cmTagM[1] || '') : ''
+          if (!cmTagM) {
+            cmunEvid = 'EVIDENCIA cMunFG: tag <cMunFG> AUSENTE no XML gerado'
+          } else {
+            const cmOk = /^\d{7}$/.test(cmVal)
+            cmunEvid =
+              'EVIDENCIA cMunFG: bruto city_code="' +
+              String((xmlOut && xmlOut.cMunBruto) || '') +
+              '" cidade="' +
+              String((xmlOut && xmlOut.cMunCity) || '') +
+              '" → emitida <cMunFG>' +
+              cmVal +
+              '</cMunFG>' +
+              (cmOk ? ' (OK, IBGE 7 dígitos)' : ' (MAL FORMADO, ≠ 7 dígitos)')
+          }
+        } catch (errCmunEv) {
+          cmunEvid = 'EVIDENCIA cMunFG: leitura falhou — ' + String(errCmunEv).slice(0, 80)
+        }
         const diagRec = new Record(diagCol)
         diagRec.set('company', String(note.get('company') || companyId || ''))
         diagRec.set('test', 'REJEICAO-SEFAZ (0.0.344 captura integral do retorno)')
@@ -9338,6 +9509,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             serieEvid +
             ' || ' +
             nnfEvid +
+            ' || ' +
+            cmunEvid +
             ' || Lint leiaute 4.00: ' +
             lintStr +
             ' || ' +
@@ -9399,7 +9572,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 // pb_hooks): aparece no stream 'hooks' a cada load/deploy e prova que este
 // arquivo compilou na JSVM com a rota registrada (ausência de 'Invalid module').
 console.log(
-  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.350: nNF na TAG <nNF> como INTEIRO sem zeros à esquerda (pad(numero,9)="000000001" era cStat 225 em ide/nNF — TNF 4.00 exige 0|[1-9][0-9]{0,8}, faixa 1-999999999; a CHAVE mantém 9 dígitos fixos e usa cNF aleatório, não o nNF) + lint do <nNF> + EVIDENCIA nNF (bruto→emitido) no verdict do nfe_diag; 0.0.349: ID do <infNFe> corrigido (cStat 215 genérico + lint "Id não é NFe+44 dígitos": a 0.0.348 tirou o zero à esquerda da TAG <serie> mas a chave de acesso seguia o mesmo valor → chave de 43 dígitos → chave volta a pad(serie,3), tag <serie> continua sem máscara) + guarda de 44 dígitos antes de transmitir + EVIDENCIA Id (bruto→emitido) no verdict do nfe_diag; 0.0.348: SÉRIE na tag sem zeros à esquerda + lint do <serie>; 0.0.347: lint CORRIGIDO (childrenOf); 0.0.346: LINT do leiaute 4.00 antes da transmissão; 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
+  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.351: cMunFG/cMun SEMPRE com o código IBGE de EXATAMENTE 7 dígitos (TCodMunIBGE: city_code válido → tabela IBGE por UF+nome; NÃO resolveu → emissão ABORTA antes de transmitir com "município X/UF Y não encontrado na tabela IBGE" — caso real: emit_data com city="" gravava <cMunFG></cMunFG> vazio → cStat 225 em ide/cMunFG) + lint do <cMunFG>/<cMun> (7 dígitos, 2 primeiros = cUF) + EVIDENCIA cMunFG (bruto→emitida) no verdict do nfe_diag; 0.0.350: nNF na TAG <nNF> como INTEIRO sem zeros à esquerda (pad(numero,9)="000000001" era cStat 225 em ide/nNF — TNF 4.00 exige 0|[1-9][0-9]{0,8}, faixa 1-999999999; a CHAVE mantém 9 dígitos fixos e usa cNF aleatório, não o nNF) + lint do <nNF> + EVIDENCIA nNF (bruto→emitido) no verdict do nfe_diag; 0.0.349: ID do <infNFe> corrigido (cStat 215 genérico + lint "Id não é NFe+44 dígitos": a 0.0.348 tirou o zero à esquerda da TAG <serie> mas a chave de acesso seguia o mesmo valor → chave de 43 dígitos → chave volta a pad(serie,3), tag <serie> continua sem máscara) + guarda de 44 dígitos antes de transmitir + EVIDENCIA Id (bruto→emitido) no verdict do nfe_diag; 0.0.348: SÉRIE na tag sem zeros à esquerda + lint do <serie>; 0.0.347: lint CORRIGIDO (childrenOf); 0.0.346: LINT do leiaute 4.00 antes da transmissão; 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
 )
 
 // Selftest do KDF PKCS#12 (RFC 7292 §B.2) em CARGA do módulo (top-level):
