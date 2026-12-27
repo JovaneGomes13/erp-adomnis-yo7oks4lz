@@ -4934,7 +4934,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           rec.set('company', String(diagCompanyId || ''))
           rec.set(
             'test',
-            'BISECT 1-13' + (vencedora ? ' | vencedora=' + vencedora : ' | sem variante vencedora'),
+            'BISECT 1-19' + (vencedora ? ' | vencedora=' + vencedora : ' | sem variante vencedora'),
           )
           rec.set(
             'status',
@@ -5735,9 +5735,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           return run
         }
         console.log(
-          '[nfe-transmit] BISSEÇÃO DE TRANSPORTE: 13 testes antes da transmissão real (alvo mínimo: NfeStatusServico4, cUF=' +
+          '[nfe-transmit] BISSEÇÃO DE TRANSPORTE: 19 testes + 2 mecanismos alternativos antes da transmissão real (alvo mínimo: NfeStatusServico4, cUF=' +
             bisectCuf +
-            '; controles: postman-echo + SVRS produção; discriminantes 10-13 COM cert)',
+            '; controles: postman-echo + SVRS produção; discriminantes 10-13 COM cert; escada de tamanho 14-19; stdin/arquivo 20-21)',
         )
         bisectRun(1, 'GET .asmx sem corpo/sem cert', [])
         const bisectHdrs = [
@@ -6147,6 +6147,358 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           console.log(
             '[nfe-transmit] DESFECHO 10-13: montagem falhou (ignorado) — ' +
               String((err1013 && (err1013.message || err1013)) || err1013).slice(0, 160),
+          )
+        }
+        // ================================================================
+        // 0.0.339 — BISECT 14–19: ESCADA DE TAMANHO (prova do LIMIAR).
+        // Provas 0.0.338: POST pequeno COM cert → HTTP 500 (10/11 —
+        // atravessa o mTLS, chega ao handler); envelope real ~6KB →
+        // 400 seco (12); corpo via @arquivo → exit 26 (13). Hipótese:
+        // LIMIAR DE TAMANHO DO CORPO (corpo pequeno passa, grande é
+        // recusado) — provável corrupção/truncamento do argumento do
+        // --data-raw em corpos grandes. A escada posta, no endpoint de
+        // AUTORIZAÇÃO, com o MESMO mTLS P12 e o MESMO framing limpo dos
+        // testes 10/11 (Content-Type SOAP 1.2, "Expect:" neutro, CL em
+        // bytes pelo próprio curl, nunca chunked), envelopes IDÊNTICOS
+        // que só diferem no preenchimento com comentário XML <!--...-->
+        // antes de </soap12:Body> (envelope sempre bem-formado):
+        // ~1KB, ~2KB, ~4KB, ~6KB, ~8KB e ~16KB — o degrau de ~6KB
+        // replica o tamanho do envelope real. Content-Type/action da
+        // AUTORIZAÇÃO (igual ao teste 12, referência real).
+        // ================================================================
+        try {
+          const ladderNsWsdl = nfeWsdlNamespaceOf(url)
+          const ladderNsNfe = 'http://www.portalfiscal.inf.br/nfe'
+          const ladderBase =
+            '<?xml version="1.0" encoding="UTF-8"?>' +
+            '<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ' +
+            'xmlns:xsd="http://www.w3.org/2001/XMLSchema" ' +
+            'xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">' +
+            '<soap12:Header><nfeCabecMsg xmlns="' +
+            ladderNsWsdl +
+            '"><cUF>' +
+            bisectCuf +
+            '</cUF><versaoDados>4.00</versaoDados></nfeCabecMsg></soap12:Header>' +
+            '<soap12:Body><nfeDadosMsg xmlns="' +
+            ladderNsWsdl +
+            '"><nfeAutorizacaoLote xmlns="' +
+            ladderNsNfe +
+            '" versao="4.00"><idLote>1</idLote><indSinc>0</indSinc>' +
+            '<NFe xmlns="' +
+            ladderNsNfe +
+            '"><infNFe Id="NFe' +
+            '00000000000000000000000000000000000000000000' +
+            '" versao="4.00"><ide><cUF>' +
+            bisectCuf +
+            '</cUF></ide></infNFe></NFe></nfeAutorizacaoLote></nfeDadosMsg></soap12:Body></soap12:Envelope>'
+          const ladderEnvOf = (targetBytes) => {
+            const overhead = utf8ByteLengthOf('<!--FIM-->')
+            let pad = targetBytes - (utf8ByteLengthOf(ladderBase) + overhead)
+            if (pad < 0) pad = 0
+            return ladderBase + '<!--' + '0'.repeat(pad) + '-->'
+          }
+          const ladderHdrs = [
+            '-H',
+            'Content-Type: application/soap+xml; charset=utf-8; action="' +
+              soapActionSemAspas +
+              '"',
+            '-H',
+            'Expect:',
+            '-H',
+            'Accept: application/soap+xml',
+          ]
+          const ladderTargets = [
+            [14, 1024, '1K'],
+            [15, 2048, '2K'],
+            [16, 4096, '4K'],
+            [17, 6144, '6K'],
+            [18, 8192, '8K'],
+            [19, 16384, '16K'],
+          ]
+          if (bisectCertArgs.length) {
+            console.log(
+              '[nfe-transmit] BISECT 14-19 — ESCADA DE TAMANHO no endpoint de AUTORIZAÇÃO (mTLS P12 + framing limpo dos testes 10/11; envelope base ' +
+                utf8ByteLengthOf(ladderBase) +
+                'B preenchido com comentário XML até o alvo; 6K replica o envelope real)',
+            )
+            for (let lt = 0; lt < ladderTargets.length; lt++) {
+              const envL = ladderEnvOf(ladderTargets[lt][1])
+              bisectRun(
+                ladderTargets[lt][0],
+                'POST autorização COM cert escada ~' +
+                  ladderTargets[lt][2] +
+                  'B (' +
+                  utf8ByteLengthOf(envL) +
+                  'B reais)',
+                bisectCertArgs.concat(ladderHdrs, ['--data-raw', envL]),
+                url,
+              )
+            }
+          } else {
+            console.log('[nfe-transmit] BISECT 14-19: PULADOS (sem .pfx/senha nem PEM para o mTLS)')
+          }
+          // --- DESFECHO 14-19: nomeia o LIMIAR exato onde 500 vira 400 ---
+          const lStDe = (rr) =>
+            !rr
+              ? 'não executou'
+              : rr.execErr
+                ? 'exit ' + String(rr.exitCode || '?')
+                : 'HTTP ' + String(rr.httpCode || 0)
+          let linhaLadder = 'BISECT 14-19: '
+          const codigos = []
+          for (let lc = 0; lc < ladderTargets.length; lc++) {
+            const rrL = runOf(ladderTargets[lc][0])
+            codigos.push(rrL && !rrL.execErr && rrL.httpCode > 0 ? rrL.httpCode : -1)
+            linhaLadder += ladderTargets[lc][2] + '=' + lStDe(rrL)
+            if (lc < ladderTargets.length - 1) linhaLadder += ' / '
+          }
+          let vereditoLadder = ''
+          if (!bisectCertArgs.length) {
+            vereditoLadder = 'escada não executou (sem certificado para o mTLS)'
+          } else {
+            // 1) algum degrau TRANSMITIU (HTTP ∉ {400, 500})?
+            let viavelL = -1
+            for (let lv = 0; lv < codigos.length; lv++) {
+              if (codigos[lv] > 0 && codigos[lv] !== 400 && codigos[lv] !== 500) {
+                viavelL = lv
+                break
+              }
+            }
+            if (viavelL >= 0) {
+              vereditoLadder =
+                'DEGRAU ' +
+                ladderTargets[viavelL][2] +
+                ' respondeu HTTP ' +
+                codigos[viavelL] +
+                ' (≠400/500) ⇒ corpo desse tamanho TRANSMITE — limitar o corpo a ~' +
+                ladderTargets[viavelL][2] +
+                'B contorna a recusa'
+            } else {
+              // 2) transição de comportamento entre degraus consecutivos
+              let baseIdx = -1
+              for (let lb = 0; lb < codigos.length; lb++) {
+                if (codigos[lb] > 0) {
+                  baseIdx = lb
+                  break
+                }
+              }
+              let trans = null
+              if (baseIdx >= 0) {
+                for (let lt2 = baseIdx + 1; lt2 < codigos.length; lt2++) {
+                  if (codigos[lt2] > 0 && codigos[lt2] !== codigos[baseIdx]) {
+                    trans = { de: baseIdx, para: lt2 }
+                    break
+                  }
+                }
+              }
+              if (trans) {
+                vereditoLadder =
+                  'LIMIAR PROVADO: o handler responde HTTP ' +
+                  codigos[trans.de] +
+                  ' até ' +
+                  ladderTargets[trans.de][2] +
+                  ' e passa a responder HTTP ' +
+                  codigos[trans.para] +
+                  ' a partir de ' +
+                  ladderTargets[trans.para][2] +
+                  (codigos[trans.para] === 400
+                    ? ' — limiar de tamanho do corpo entre ' +
+                      ladderTargets[trans.de][2] +
+                      ' e ' +
+                      ladderTargets[trans.para][2] +
+                      ' (o 400 seco nasce do TAMANHO do corpo, não do conteúdo)'
+                    : ' — mudança de comportamento do handler nesse intervalo de tamanho')
+              } else if (baseIdx >= 0) {
+                vereditoLadder =
+                  'sem transição até 16K — todos os degraus responderam HTTP ' +
+                  codigos[baseIdx] +
+                  (codigos[baseIdx] === 500
+                    ? ' (o 500 NÃO vira 400 entre 1K e 16K: o limiar suspeito não se confirma dentro da escada)'
+                    : codigos[baseIdx] === 400
+                      ? ' (já o menor degrau responde 400 seco — limiar abaixo de ~1KB ou dependente do conteúdo do envelope da escada)'
+                      : '')
+              } else {
+                vereditoLadder = 'nenhum degrau retornou HTTP utilizável (falhas de transporte)'
+              }
+            }
+          }
+          bisectNotaTransporte += ' || ' + linhaLadder + ' ⇒ ' + vereditoLadder
+          // ================================================================
+          // 0.0.339 — BISECT 20/21: MECANISMOS ALTERNATIVOS de passagem do
+          // corpo REAL (~6KB, sem <Signature>, igual ao teste 12 = 400) ao
+          // curl — o --data-raw inline é o suspeito da corrupção/truncamento
+          // em corpos grandes:
+          //   20: via stdin (--data-binary @-) — o $os.cmd do hook NÃO expõe
+          //       stdin (só args + combinedOutput); o teste usa sh -c com
+          //       "printf '%s' '<corpo>' | curl --data-binary @-". Pulado se
+          //       a senha do .pfx tiver aspa simples/backslash (escaping).
+          //   21: arquivo temporário em /tmp (gravado pelo hook, chmod 644,
+          //       diagnóstico wc -c via sh, depois --data-binary @/tmp/...)
+          //       — diagnostica o exit 26 da 0.0.338 (permissão/caminho).
+          // Se um dos dois responder ≠400, ele vira o transporte principal
+          // do pedido real (nomeado no DESFECHO abaixo).
+          // ================================================================
+          const soapBodySemSigAlt = String(soapBody).replace(/<Signature[\s\S]*?<\/Signature>/g, '')
+          if (bisectCertArgs.length) {
+            const shQuoteOf = (s) => String(s).split("'").join("'\\''")
+            const shCertPart = p12CertArg
+              ? "--cert '" + shQuoteOf(p12CertArg) + "' --cert-type P12"
+              : "--cert '" + shQuoteOf(relCert || '') + "' --key '" + shQuoteOf(relKey || '') + "'"
+            // 20 — stdin via sh (o exec nativo do hook não tem stdin)
+            if (p12CertArg && /['\\]/.test(pfxPassStr)) {
+              console.log(
+                '[nfe-transmit] BISECT 20: PULADO (senha do .pfx contém aspa simples/backslash — escaping do sh não é seguro)',
+              )
+            } else {
+              try {
+                const shCmd =
+                  "printf '%s' '" +
+                  shQuoteOf(soapBodySemSigAlt) +
+                  "' | curl -sS -k -D - --max-time 30 " +
+                  shCertPart +
+                  " -H 'Content-Type: " +
+                  shQuoteOf(
+                    'application/soap+xml; charset=utf-8; action="' + soapActionSemAspas + '"',
+                  ) +
+                  "' -H 'Expect:' -H 'Accept: application/soap+xml' " +
+                  "-w '\\n__CURL_HTTP__%{http_code}' '" +
+                  shQuoteOf(url) +
+                  "'"
+                console.log(
+                  '[nfe-transmit] BISECT 20 — preparado: sh -c | curl --data-binary @- (stdin; exec nativo do hook não expõe stdin — só args + combinedOutput), corpo ' +
+                    utf8ByteLengthOf(soapBodySemSigAlt) +
+                    'B, cert mascarado no log',
+                )
+                let raw20 = null
+                let exec20 = null
+                try {
+                  raw20 = $os.cmd('sh', '-c', shCmd).combinedOutput()
+                } catch (errSh20) {
+                  exec20 = errSh20
+                }
+                const out20 = cmdOutToString(raw20)
+                const mC20 = out20.match(/__CURL_HTTP__(\d+)\s*$/)
+                const http20 = mC20 ? Number(mC20[1]) : 0
+                const mEx20 = exec20
+                  ? String((exec20 && (exec20.message || exec20)) || exec20).match(
+                      /exit status (\d+)/,
+                    )
+                  : null
+                console.log(
+                  '[nfe-transmit] BISECT 20: POST autorização COM cert corpo ~6KB via stdin (sh | curl --data-binary @-) → HTTP ' +
+                    http20 +
+                    ' / exit ' +
+                    (exec20 ? (mEx20 ? mEx20[1] : '?') : '0'),
+                )
+                const body20 = mC20 ? out20.slice(0, mC20.index) : out20
+                bisectRuns.push({
+                  n: 20,
+                  desc: 'POST autorização COM cert corpo ~6KB via stdin (sh | curl --data-binary @-)',
+                  httpCode: http20,
+                  exitCode: exec20 ? (mEx20 ? mEx20[1] : '?') : '0',
+                  execErr: !!exec20,
+                  cStat: (body20.match(/<cStat>\s*(\d{3})\s*<\/cStat>/) || [])[1] || '',
+                  motivo: (body20.match(/<xMotivo>([\s\S]*?)<\/xMotivo>/) || [])[1] || '',
+                })
+              } catch (err20) {
+                console.log(
+                  '[nfe-transmit] BISECT 20: falhou sem afetar o fluxo — ' +
+                    String((err20 && (err20.message || err20)) || err20).slice(0, 160),
+                )
+              }
+            }
+            // 21 — arquivo temporário em /tmp
+            let f21 = ''
+            try {
+              f21 = '/tmp/nfe-bisect21-' + new Date().getTime() + '.xml'
+              $os.writeFile(f21, soapBodySemSigAlt)
+              try {
+                $os.cmd('chmod', '644', f21).combinedOutput()
+              } catch (errCh21) {}
+              const esperado21 = utf8ByteLengthOf(soapBodySemSigAlt)
+              let wcRes = ''
+              try {
+                wcRes = cmdOutToString(
+                  $os.cmd('sh', '-c', 'wc -c < ' + f21).combinedOutput(),
+                ).trim()
+              } catch (errWc21) {
+                wcRes =
+                  'FALHOU(' +
+                  String((errWc21 && (errWc21.message || errWc21)) || errWc21).slice(0, 80) +
+                  ')'
+              }
+              console.log(
+                '[nfe-transmit] BISECT 21 — diagnóstico /tmp: wc -c via sh = "' +
+                  wcRes +
+                  '" (esperado ' +
+                  esperado21 +
+                  ' bytes)' +
+                  (String(wcRes).indexOf(String(esperado21)) === 0
+                    ? ' ⇒ subprocesso LÊ o arquivo gravado pelo hook (exit 26 não é permissão de caminho)'
+                    : ' ⇒ subprocesso NÃO lê /tmp gravado pelo hook (permissão/caminho diagnosticados)'),
+              )
+              bisectRun(
+                21,
+                'POST autorização COM cert corpo ~6KB via --data-binary @/tmp (' +
+                  esperado21 +
+                  'B)',
+                bisectCertArgs.concat(ladderHdrs, ['--data-binary', '@' + f21]),
+                url,
+              )
+            } catch (errF21) {
+              console.log(
+                '[nfe-transmit] BISECT 21: falha ao preparar o @arquivo /tmp — ' +
+                  String((errF21 && (errF21.message || errF21)) || errF21).slice(0, 160),
+              )
+            } finally {
+              try {
+                if (f21) $os.remove(f21)
+              } catch (errF21Rm) {}
+            }
+          } else {
+            console.log('[nfe-transmit] BISECT 20/21: PULADOS (sem .pfx/senha nem PEM para o mTLS)')
+          }
+          // --- DESFECHO das alternativas (20/21) ---
+          const a20 = runOf(20)
+          const a21 = runOf(21)
+          const viavelAltDe = (rr) =>
+            !!rr && !rr.execErr && rr.httpCode > 0 && rr.httpCode !== 400 && rr.httpCode !== 500
+          let vereditoAlt = ''
+          if (!bisectCertArgs.length) {
+            vereditoAlt = 'ALTERNATIVAS 6KB: não executadas (sem certificado para o mTLS)'
+          } else {
+            const partesAlt =
+              'stdin(sh|curl @-)=' +
+              lStDe(a20) +
+              (a20 && a20.cStat ? ' cStat=' + a20.cStat : '') +
+              ' / tmp-arquivo(/tmp @arquivo)=' +
+              lStDe(a21) +
+              (a21 && a21.cStat ? ' cStat=' + a21.cStat : '')
+            let nomeAlt = ''
+            if (viavelAltDe(a20)) nomeAlt = 'stdin (sh -c | curl --data-binary @-)'
+            else if (viavelAltDe(a21))
+              nomeAlt = 'arquivo temporário em /tmp (--data-binary @/tmp/...)'
+            if (nomeAlt) {
+              vereditoAlt =
+                'ALTERNATIVAS 6KB: ' +
+                partesAlt +
+                ' ⇒ MECANISMO VIÁVEL PROVADO: ' +
+                nomeAlt +
+                ' fez o corpo de ~6KB responder HTTP ' +
+                (viavelAltDe(a20) ? String(a20.httpCode) : String(a21.httpCode)) +
+                ' (≠400) — deve virar o transporte principal do pedido real'
+            } else {
+              vereditoAlt =
+                'ALTERNATIVAS 6KB: ' +
+                partesAlt +
+                ' ⇒ NENHUM mecanismo alternativo fez o corpo de ~6KB responder ≠400 — o transporte principal continua --data-raw inline'
+            }
+          }
+          bisectNotaTransporte += ' || ' + vereditoAlt
+        } catch (errLadder) {
+          console.log(
+            '[nfe-transmit] BISECT 14-21: montagem falhou (ignorado) — ' +
+              String((errLadder && (errLadder.message || errLadder)) || errLadder).slice(0, 160),
           )
         }
         logChunked('DESFECHO BISECT', bisectNotaTransporte, 0, 150)
