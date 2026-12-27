@@ -5085,7 +5085,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           rec.set('company', String(diagCompanyId || ''))
           rec.set(
             'test',
-            'BISECT 1-34 (0.0.343 correção ICMS/PIS-COFINS)' +
+            'BISECT 1-34 (0.0.344 SEM_GTIN/infRespTec/IBGE + captura da rejeição)' +
               (vencedora ? ' | vencedora=' + vencedora : ' | sem variante vencedora'),
           )
           rec.set(
