@@ -4934,7 +4934,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           rec.set('company', String(diagCompanyId || ''))
           rec.set(
             'test',
-            'BISECT 1-28' + (vencedora ? ' | vencedora=' + vencedora : ' | sem variante vencedora'),
+            'BISECT 1-34' + (vencedora ? ' | vencedora=' + vencedora : ' | sem variante vencedora'),
           )
           rec.set(
             'status',
@@ -5737,7 +5737,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         console.log(
           '[nfe-transmit] BISSEÇÃO DE TRANSPORTE: 19 testes + 2 mecanismos alternativos antes da transmissão real (alvo mínimo: NfeStatusServico4, cUF=' +
             bisectCuf +
-            '; controles: postman-echo + SVRS produção; discriminantes 10-13 COM cert; escada de tamanho 14-19; stdin/arquivo 20-21; bisseção estrutural 23-28)',
+            '; controles: postman-echo + SVRS produção; discriminantes 10-13 COM cert; escada de tamanho 14-19; stdin/arquivo 20-21; bisseção estrutural 23-28; bisseção interna do <det> 29-34)',
         )
         bisectRun(1, 'GET .asmx sem corpo/sem cert', [])
         const bisectHdrs = [
@@ -6968,6 +6968,235 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           console.log(
             '[nfe-transmit] BISECT 23-28: montagem falhou (ignorado) — ' +
               String((errStruct && (errStruct.message || errStruct)) || errStruct).slice(0, 160),
+          )
+        }
+        // ================================================================
+        // 0.0.342 — BISECT 29–34: BISSEÇÃO INTERNA do <det>.
+        // Prova 0.0.341: QUALQUER <det> presente → HTTP 400 (cortes 23/27/28),
+        // SEM dets → HTTP 200 cStat=215 (cortes 24/25/26) ⇒ a seção culpada
+        // é o <det>. Esta rodada reconstrói o <det> por DENTRO: base de TODOS
+        // os testes = o envelope do CORTE 24 (real sem dets, que respondeu
+        // HTTP 200) com UM <det> reinserido na posição do primeiro det real.
+        // Mesmo mTLS P12, framing limpo (igual structHdrs), endpoint de
+        // AUTORIZAÇÃO, homologação:
+        //   29: det com SÓ <prod> (sem imposto) — prod passa ⇒ culpado no imposto;
+        //   30: det com <prod> + <imposto> VAZIO — isola a seção imposto;
+        //   31: det com <prod> + <imposto><ICMS> (ICMS do item real) — isola o ICMS;
+        //   32: det com <prod> + <imposto><PIS>+<COFINS> (sem ICMS) — isola PIS/COFINS;
+        //   33: det REAL completo com ATRIBUTOS trocados (nItem="1" único);
+        //   34: det REAL completo (controle interno — deve dar 400,
+        //       confirmando reprodutibilidade no mesmo framing).
+        // DESFECHO: nomeia o PRIMEIRO corte cuja resposta virou ≠400 dizendo
+        // qual sub-elemento do det é o culpado (prod / imposto / ICMS /
+        // PIS-COFINS / atributos), ou "nenhuma mudança ⇒ o det inteiro é
+        // venenoso como bloco". Nunca loga a senha do .pfx; nunca lança.
+        // ================================================================
+        try {
+          const detHdrs = [
+            '-H',
+            'Content-Type: application/soap+xml; charset=utf-8; action="' +
+              soapActionSemAspas +
+              '"',
+            '-H',
+            'Expect:',
+            '-H',
+            'Accept: application/soap+xml',
+          ]
+          const detStOf = (rr) =>
+            !rr
+              ? 'não executou'
+              : rr.execErr
+                ? 'exit ' + String(rr.exitCode || '?')
+                : 'HTTP ' + String(rr.httpCode || 0)
+          const detOkDe = (rr) => !!rr && !rr.execErr && rr.httpCode > 0 && rr.httpCode !== 400
+          const envDet = String(soapBody || '')
+          const nfeDet = (() => {
+            const stN = envDet.indexOf('<NFe')
+            const enN = envDet.lastIndexOf('</NFe>')
+            return stN >= 0 && enN > stN ? envDet.substring(stN, enN + 6) : ''
+          })()
+          const detSpansOf = (nfeStr) => {
+            const spans = []
+            const reD = /<det [^>]*>[\s\S]*?<\/det>/g
+            let mD
+            while ((mD = reD.exec(nfeStr)) !== null) {
+              spans.push({ ini: mD.index, fim: mD.index + mD[0].length })
+              if (spans.length > 990) break
+            }
+            return spans
+          }
+          const nfeSemDetsDet = (nfeStr) => {
+            const spans = detSpansOf(nfeStr)
+            if (!spans.length) return ''
+            let out = ''
+            let pos = 0
+            for (let sd = 0; sd < spans.length; sd++) {
+              out += nfeStr.substring(pos, spans[sd].ini)
+              pos = spans[sd].fim
+            }
+            return out + nfeStr.substring(pos)
+          }
+          const envWrapDet = (nfeStr) =>
+            envDet.substring(0, envDet.indexOf('<NFe')) +
+            nfeStr +
+            envDet.substring(envDet.lastIndexOf('</NFe>') + 6)
+          const span0Arr = detSpansOf(nfeDet)
+          const det0 = span0Arr.length ? nfeDet.substring(span0Arr[0].ini, span0Arr[0].fim) : ''
+          if (!det0) {
+            console.log('[nfe-transmit] BISECT 29-34: PULADOS (envelope real sem <det> extraível)')
+          } else {
+            const baseNfe = nfeSemDetsDet(nfeDet) // = corpo do corte 24 (HTTP 200 cStat=215)
+            const posIns = span0Arr[0].ini
+            const envCom = (detStr) =>
+              envWrapDet(baseNfe.substring(0, posIns) + detStr + baseNfe.substring(posIns))
+            const detInner = det0.substring(det0.indexOf('>') + 1, det0.lastIndexOf('</det>'))
+            const prod0 = (det0.match(/<prod>[\s\S]*?<\/prod>/) || [])[0] || ''
+            const icms0 = (det0.match(/<ICMS>[\s\S]*?<\/ICMS>/) || [])[0] || ''
+            const pis0 = (det0.match(/<PIS>[\s\S]*?<\/PIS>/) || [])[0] || ''
+            const cofins0 = (det0.match(/<COFINS>[\s\S]*?<\/COFINS>/) || [])[0] || ''
+            const mDetTag = det0.match(/^<det\s+([^>]*)>/)
+            const detAttrs0 = mDetTag ? String(mDetTag[1]) : ''
+            // 29 — det com SÓ <prod> (imposto ausente)
+            if (!prod0) {
+              console.log('[nfe-transmit] BISECT 29: PULADO (primeiro det sem <prod> extraível)')
+            } else {
+              const env29 = envCom('<det nItem="1">' + prod0 + '</det>')
+              bisectRun(
+                29,
+                'POST autorização COM cert — corte 24 + 1 det SÓ com <prod> (sem imposto; ' +
+                  utf8ByteLengthOf(env29) +
+                  'B)',
+                bisectCertArgs.concat(detHdrs, ['--data-raw', env29]),
+                url,
+              )
+            }
+            // 30 — <prod> + <imposto> VAZIO
+            if (!prod0) {
+              console.log('[nfe-transmit] BISECT 30: PULADO (sem <prod> no det real)')
+            } else {
+              const env30 = envCom('<det nItem="1">' + prod0 + '<imposto></imposto></det>')
+              bisectRun(
+                30,
+                'POST autorização COM cert — corte 24 + 1 det com <prod>+<imposto> vazio (' +
+                  utf8ByteLengthOf(env30) +
+                  'B)',
+                bisectCertArgs.concat(detHdrs, ['--data-raw', env30]),
+                url,
+              )
+            }
+            // 31 — <prod> + <imposto><ICMS> (ICMS do item real)
+            if (!prod0 || !icms0) {
+              console.log('[nfe-transmit] BISECT 31: PULADO (sem <prod>/<ICMS> no det real)')
+            } else {
+              const env31 = envCom(
+                '<det nItem="1">' + prod0 + '<imposto>' + icms0 + '</imposto></det>',
+              )
+              bisectRun(
+                31,
+                'POST autorização COM cert — corte 24 + 1 det com <prod>+<imposto>+<ICMS> real (' +
+                  utf8ByteLengthOf(env31) +
+                  'B)',
+                bisectCertArgs.concat(detHdrs, ['--data-raw', env31]),
+                url,
+              )
+            }
+            // 32 — <prod> + <imposto><PIS>+<COFINS> (sem ICMS)
+            if (!prod0 || (!pis0 && !cofins0)) {
+              console.log(
+                '[nfe-transmit] BISECT 32: PULADO (sem <prod>/<PIS>/<COFINS> no det real)',
+              )
+            } else {
+              const env32 = envCom(
+                '<det nItem="1">' + prod0 + '<imposto>' + pis0 + cofins0 + '</imposto></det>',
+              )
+              bisectRun(
+                32,
+                'POST autorização COM cert — corte 24 + 1 det com <prod>+<imposto>+<PIS>/<COFINS> (sem ICMS; ' +
+                  utf8ByteLengthOf(env32) +
+                  'B)',
+                bisectCertArgs.concat(detHdrs, ['--data-raw', env32]),
+                url,
+              )
+            }
+            // 33 — det REAL completo, atributos trocados (nItem="1" único)
+            const env33 = envCom('<det nItem="1">' + detInner + '</det>')
+            bisectRun(
+              33,
+              'POST autorização COM cert — corte 24 + det REAL completo com atributos trocados (nItem="1"; originais: ' +
+                (detAttrs0 || '(sem)') +
+                '; ' +
+                utf8ByteLengthOf(env33) +
+                'B)',
+              bisectCertArgs.concat(detHdrs, ['--data-raw', env33]),
+              url,
+            )
+            // 34 — det REAL completo (controle interno — deve dar 400)
+            const env34 = envCom(det0)
+            bisectRun(
+              34,
+              'POST autorização COM cert — corte 24 + det REAL completo (CONTROLE — deve dar 400; ' +
+                utf8ByteLengthOf(env34) +
+                'B)',
+              bisectCertArgs.concat(detHdrs, ['--data-raw', env34]),
+              url,
+            )
+          }
+          // --- DESFECHO 29-34: PRIMEIRO corte com resposta ≠400 e o
+          //     sub-elemento culpado dentro do <det> ---
+          const detRuns = [runOf(29), runOf(30), runOf(31), runOf(32), runOf(33), runOf(34)]
+          const detLabels = [
+            '29 (só prod)',
+            '30 (prod+imposto vazio)',
+            '31 (prod+imposto+ICMS)',
+            '32 (prod+imposto+PIS/COFINS)',
+            '33 (det real, nItem=1)',
+            '34 (det real completo)',
+          ]
+          const detCulpados = [
+            'o <prod> do item é o CULPADO (com só prod no det o envelope parseou — o imposto ausente desfez o 400)',
+            'a seção <imposto> é a CULPADA (prod + imposto VAZIO passou — o veneno está nos FILHOS de imposto)',
+            'o <ICMS> do item é o CULPADO (prod + imposto + ICMS real passou — o resto de imposto não é necessário para o 400)',
+            'o <PIS>/<COFINS> do item é o CULPADO (prod + imposto + PIS/COFINS passou — sem ICMS o 400 desaparece)',
+            'os ATRIBUTOS do <det> são o CULPADO (det real com só nItem="1" desfez o 400 — atributo original malformado/reparar)',
+            'CONTROLE INESPERADO: det REAL completo respondeu ≠400 — o 400 NÃO é reprodutível neste framing (comparar com o corte 23, também 1 det real)',
+          ]
+          let linhaDet = 'BISECT 29-34: '
+          for (let di = 0; di < detRuns.length; di++) {
+            linhaDet +=
+              detLabels[di] +
+              '=' +
+              detStOf(detRuns[di]) +
+              (detRuns[di] && detRuns[di].cStat ? ' cStat=' + detRuns[di].cStat : '')
+            if (di < detRuns.length - 1) linhaDet += ' / '
+          }
+          let vereditoDet = ''
+          let primeiroDet = null
+          for (let pd = 0; pd < detRuns.length; pd++) {
+            if (detOkDe(detRuns[pd])) {
+              primeiroDet = { idx: pd, rr: detRuns[pd] }
+              break
+            }
+          }
+          if (!bisectCertArgs.length) {
+            vereditoDet = 'bisseção interna do det não executou (sem certificado para o mTLS)'
+          } else if (primeiroDet) {
+            vereditoDet =
+              'CORTE ' +
+              detLabels[primeiroDet.idx] +
+              ' respondeu ' +
+              detStOf(primeiroDet.rr) +
+              ' (≠400) ⇒ ' +
+              detCulpados[primeiroDet.idx]
+          } else {
+            vereditoDet =
+              'nenhuma mudança (todos =400/indisponíveis) ⇒ o <det> inteiro é VENENOSO como BLOCO (nenhum sub-elemento isolou o ≠400 — investigar a montagem/encoding do det como um todo, comparando byte a byte com o det de uma nota de referência)'
+          }
+          console.log('[nfe-transmit] ' + linhaDet + ' ⇒ ' + vereditoDet)
+          bisectNotaTransporte += ' || ' + linhaDet + ' ⇒ ' + vereditoDet
+        } catch (errDet29) {
+          console.log(
+            '[nfe-transmit] BISECT 29-34: montagem falhou (ignorado) — ' +
+              String((errDet29 && (errDet29.message || errDet29)) || errDet29).slice(0, 160),
           )
         }
         logChunked('DESFECHO BISECT', bisectNotaTransporte, 0, 150)
