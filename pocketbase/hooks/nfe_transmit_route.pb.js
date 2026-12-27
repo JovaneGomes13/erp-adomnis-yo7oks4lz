@@ -4934,7 +4934,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           rec.set('company', String(diagCompanyId || ''))
           rec.set(
             'test',
-            'BISECT 1-19' + (vencedora ? ' | vencedora=' + vencedora : ' | sem variante vencedora'),
+            'BISECT 1-28' + (vencedora ? ' | vencedora=' + vencedora : ' | sem variante vencedora'),
           )
           rec.set(
             'status',
@@ -5737,7 +5737,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         console.log(
           '[nfe-transmit] BISSEÇÃO DE TRANSPORTE: 19 testes + 2 mecanismos alternativos antes da transmissão real (alvo mínimo: NfeStatusServico4, cUF=' +
             bisectCuf +
-            '; controles: postman-echo + SVRS produção; discriminantes 10-13 COM cert; escada de tamanho 14-19; stdin/arquivo 20-21)',
+            '; controles: postman-echo + SVRS produção; discriminantes 10-13 COM cert; escada de tamanho 14-19; stdin/arquivo 20-21; bisseção estrutural 23-28)',
         )
         bisectRun(1, 'GET .asmx sem corpo/sem cert', [])
         const bisectHdrs = [
@@ -6691,6 +6691,283 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           console.log(
             '[nfe-transmit] BISECT 14-21: montagem falhou (ignorado) — ' +
               String((errLadder && (errLadder.message || errLadder)) || errLadder).slice(0, 160),
+          )
+        }
+        // ================================================================
+        // 0.0.341 — BISECT 23–28: BISSEÇÃO ESTRUTURAL do envelope REAL.
+        // Provas 0.0.340: envelope real ~6KB → HTTP 400; escada canônica
+        // (14-19, inclusive ~6K) → HTTP 200; envelope real em ASCII (22)
+        // → HTTP 400 ⇒ problema ESTRUTURAL do XML do envelope real (não
+        // é conteúdo, não é tamanho, não é assinatura — 12=400). Esta
+        // rodada CORTA SEÇÕES do envelope real e posta no endpoint de
+        // AUTORIZAÇÃO com o MESMO mTLS P12 e framing limpo (structHdrs,
+        // igual ao ladderHdrs da escada):
+        //   23: envelope real com APENAS 1 <det> (remove os demais);
+        //   24: envelope real SEM nenhum <det> (schema-inválido, mas deve
+        //       parsear — virar 500/200 ⇒ o veneno está DENTRO dos dets);
+        //   25: envelope real só com ide+emit (corta dest, totais,
+        //       transporte, cobr, pag, infAdic);
+        //   26: envelope reduzido a enviNFe(idLote+indSinc) dentro do
+        //       wrapper SOAP comprovado (nfeCabecMsg com cUF/versaoDados,
+        //       nfeDadosMsg com xmlns do serviço);
+        //   27: envelope real em LINHA ÚNICA (sem quebras de linha/tabs/
+        //       indentação entre as tags);
+        //   28: envelope real com ATRIBUTOS reparados (& cru → &amp;,
+        //       aspas dupla → &quot;, BOM removido) — se nada houver para
+        //       reparar, serve de CONTROLE do 400 no mesmo framing.
+        // DESFECHO: nomeia a PRIMEIRA seção cujo corte transformou o 400
+        // em ≠400, ou registra que nenhum corte mudou (→ recusa no
+        // wrapper/montagem comum — comparar byte a byte o wrapper do
+        // envelope real com o da escada que respondeu HTTP 200).
+        // Nunca loga a senha do .pfx; nunca lança (try/catch próprio).
+        // ================================================================
+        try {
+          const structHdrs = [
+            '-H',
+            'Content-Type: application/soap+xml; charset=utf-8; action="' +
+              soapActionSemAspas +
+              '"',
+            '-H',
+            'Expect:',
+            '-H',
+            'Accept: application/soap+xml',
+          ]
+          const structStOf = (rr) =>
+            !rr
+              ? 'não executou'
+              : rr.execErr
+                ? 'exit ' + String(rr.exitCode || '?')
+                : 'HTTP ' + String(rr.httpCode || 0)
+          const structOkDe = (rr) => !!rr && !rr.execErr && rr.httpCode > 0 && rr.httpCode !== 400
+          const realEnv = String(soapBody || '')
+          const realNfe = (() => {
+            const stN = realEnv.indexOf('<NFe')
+            const enN = realEnv.lastIndexOf('</NFe>')
+            return stN >= 0 && enN > stN ? realEnv.substring(stN, enN + 6) : ''
+          })()
+          const detSpansAllOf = (nfeStr) => {
+            const spans = []
+            const reD = /<det [^>]*>[\s\S]*?<\/det>/g
+            let mD
+            while ((mD = reD.exec(nfeStr)) !== null) {
+              spans.push({ ini: mD.index, fim: mD.index + mD[0].length })
+              if (spans.length > 990) break
+            }
+            return spans
+          }
+          const nfeSemDetsOf = (nfeStr) => {
+            const spans = detSpansAllOf(nfeStr)
+            if (!spans.length) return ''
+            let out = ''
+            let pos = 0
+            for (let sd = 0; sd < spans.length; sd++) {
+              out += nfeStr.substring(pos, spans[sd].ini)
+              pos = spans[sd].fim
+            }
+            return out + nfeStr.substring(pos)
+          }
+          const envNfeOf = (nfeStr) =>
+            realEnv.substring(0, realEnv.indexOf('<NFe')) +
+            nfeStr +
+            realEnv.substring(realEnv.lastIndexOf('</NFe>') + 6)
+          const detsOk = realNfe.indexOf('<det ') >= 0
+          if (!detsOk) {
+            console.log('[nfe-transmit] BISECT 23/24: PULADOS (envelope real sem <det> extraível)')
+          } else {
+            const spansAll = detSpansAllOf(realNfe)
+            // 23 — envelope real com apenas o PRIMEIRO <det>
+            const nfe23 =
+              realNfe.substring(0, spansAll[0].ini) +
+              realNfe.substring(spansAll[0].ini, spansAll[0].fim) +
+              realNfe.substring(spansAll[spansAll.length - 1].fim)
+            const env23 = envNfeOf(nfe23)
+            bisectRun(
+              23,
+              'POST autorização COM cert — envelope real só com 1 <det> (' +
+                spansAll.length +
+                ' dets originais; ' +
+                utf8ByteLengthOf(env23) +
+                'B)',
+              bisectCertArgs.concat(structHdrs, ['--data-raw', env23]),
+              url,
+            )
+            // 24 — envelope real SEM nenhum <det>
+            const env24 = envNfeOf(nfeSemDetsOf(realNfe))
+            bisectRun(
+              24,
+              'POST autorização COM cert — envelope real SEM nenhum <det> (schema-inválido, deve parsear; ' +
+                utf8ByteLengthOf(env24) +
+                'B)',
+              bisectCertArgs.concat(structHdrs, ['--data-raw', env24]),
+              url,
+            )
+          }
+          // 25 — envelope real só com ide+emit (base: real sem dets; o
+          // corte remove dest/total/transp/cobr/pag/infAdic/Signature)
+          const base25 = realNfe ? nfeSemDetsOf(realNfe) : ''
+          const iEmit = base25.indexOf('</emit>')
+          const iInf = base25.lastIndexOf('</infNFe>')
+          if (!realNfe || iEmit < 0 || iInf < 0 || iEmit >= iInf) {
+            console.log(
+              '[nfe-transmit] BISECT 25: PULADO (envelope real sem <NFe>/</emit>/</infNFe> extraíveis)',
+            )
+          } else {
+            const nfe25 = base25.substring(0, iEmit + 7) + base25.substring(iInf)
+            const env25 = envNfeOf(nfe25)
+            bisectRun(
+              25,
+              'POST autorização COM cert — envelope real só com ide+emit (dest/total/transp/cobr/pag/infAdic cortados; ' +
+                utf8ByteLengthOf(env25) +
+                'B)',
+              bisectCertArgs.concat(structHdrs, ['--data-raw', env25]),
+              url,
+            )
+          }
+          // 26 — enviNFe MÍNIMO no wrapper SOAP comprovado (o mesmo da
+          // escada 14-19 que respondeu HTTP 200, agora SEM o <NFe>)
+          const wsdlNs26 = nfeWsdlNamespaceOf(url)
+          const env26 =
+            '<?xml version="1.0" encoding="UTF-8"?>' +
+            '<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ' +
+            'xmlns:xsd="http://www.w3.org/2001/XMLSchema" ' +
+            'xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">' +
+            '<soap12:Header><nfeCabecMsg xmlns="' +
+            wsdlNs26 +
+            '"><cUF>' +
+            bisectCuf +
+            '</cUF><versaoDados>4.00</versaoDados></nfeCabecMsg></soap12:Header>' +
+            '<soap12:Body><nfeDadosMsg xmlns="' +
+            wsdlNs26 +
+            '"><enviNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">' +
+            '<idLote>1</idLote><indSinc>0</indSinc></enviNFe>' +
+            '</nfeDadosMsg></soap12:Body></soap12:Envelope>'
+          if (bisectCertArgs.length) {
+            bisectRun(
+              26,
+              'POST autorização COM cert — enviNFe MÍNIMO (idLote+indSinc) no wrapper SOAP comprovado (' +
+                utf8ByteLengthOf(env26) +
+                'B)',
+              bisectCertArgs.concat(structHdrs, ['--data-raw', env26]),
+              url,
+            )
+          }
+          // 27 — envelope real em LINHA ÚNICA
+          const env27 = realEnv
+            .replace(/\r/g, '')
+            .replace(/\n/g, '')
+            .replace(/\t/g, '')
+            .replace(/>\s+</g, '><')
+          if (bisectCertArgs.length) {
+            bisectRun(
+              27,
+              'POST autorização COM cert — envelope real em LINHA ÚNICA (sem quebras/tabs/indentação; ' +
+                utf8ByteLengthOf(env27) +
+                'B)',
+              bisectCertArgs.concat(structHdrs, ['--data-raw', env27]),
+              url,
+            )
+          }
+          // 28 — ATRIBUTOS reparados (& cru, aspas dupla crua, BOM)
+          let s28 = realEnv
+          let boms28 = 0
+          while (s28.charCodeAt(0) === 0xfeff) {
+            s28 = s28.substring(1)
+            boms28++
+          }
+          const reA28 = /\s([a-zA-Z_:][-\w.:]*)="([^"]*)"/g
+          let out28 = ''
+          let pos28 = 0
+          let fixes28 = 0
+          const exemplos28 = []
+          let mA28
+          while ((mA28 = reA28.exec(s28)) !== null) {
+            const valA = mA28[2]
+            let nvA = valA
+            if (/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9A-Fa-f]+);)/.test(nvA)) {
+              nvA = nvA.replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9A-Fa-f]+);)/g, '&amp;')
+              if (exemplos28.length < 4) exemplos28.push(mA28[1] + '=&cru')
+            }
+            if (nvA.indexOf('"') >= 0) {
+              nvA = nvA.split('"').join('&quot;')
+              if (exemplos28.length < 4) exemplos28.push(mA28[1] + '="crua')
+            }
+            if (nvA !== valA) {
+              out28 += s28.substring(pos28, mA28.index) + ' ' + mA28[1] + '="' + nvA + '"'
+              pos28 = mA28.index + mA28[0].length
+              fixes28++
+            }
+          }
+          out28 += s28.substring(pos28)
+          if (bisectCertArgs.length) {
+            bisectRun(
+              28,
+              'POST autorização COM cert — envelope real com ATRIBUTOS reparados (' +
+                (fixes28 > 0
+                  ? fixes28 + ' reparo(s): ' + exemplos28.join(', ')
+                  : 'nenhum atributo problemático — controle do 400 no mesmo framing') +
+                (boms28 ? '; BOM removido: ' + boms28 : '') +
+                '; ' +
+                utf8ByteLengthOf(out28) +
+                'B)',
+              bisectCertArgs.concat(structHdrs, ['--data-raw', out28]),
+              url,
+            )
+          }
+          // --- DESFECHO 23-28: PRIMEIRA seção cujo corte virou ≠400 ---
+          const structRuns = [runOf(23), runOf(24), runOf(25), runOf(26), runOf(27), runOf(28)]
+          const structLabels = [
+            '23 (só 1 det)',
+            '24 (sem dets)',
+            '25 (ide+emit)',
+            '26 (enviNFe mínimo)',
+            '27 (linha única)',
+            '28 (atributos reparados)',
+          ]
+          let linhaStruct = 'BISECT 23-28: '
+          for (let si = 0; si < structRuns.length; si++) {
+            linhaStruct +=
+              structLabels[si] +
+              '=' +
+              structStOf(structRuns[si]) +
+              (structRuns[si] && structRuns[si].cStat ? ' cStat=' + structRuns[si].cStat : '')
+            if (si < structRuns.length - 1) linhaStruct += ' / '
+          }
+          let vereditoStruct = ''
+          let primeiroCorte = null
+          for (let pc = 0; pc < structRuns.length; pc++) {
+            if (structOkDe(structRuns[pc])) {
+              primeiroCorte = { idx: pc, rr: structRuns[pc] }
+              break
+            }
+          }
+          if (!bisectCertArgs.length) {
+            vereditoStruct = 'bisseção estrutural não executou (sem certificado para o mTLS)'
+          } else if (primeiroCorte) {
+            const culpadoDe = [
+              'a seção CULPADA está DENTRO de algum <det> (com 1 det o envelope parseou — reduzir os itens isola o det venenoso)',
+              'os <det> são a seção CULPADA (sem nenhum det o 400 desaparece — problema no conteúdo/estrutura de algum item)',
+              'TUDO depois de </emit> é a seção CULPADA (dest/total/transp/cobr/pag/infAdic — cortá-los desfez o 400)',
+              'o CONTEÚDO da NFe inteira é o culpado (mesmo wrapper, enviNFe vazio → ≠400: o veneno está dentro do <NFe> real)',
+              'as QUEBRAS DE LINHA/indentação do envelope real são a causa (ASP.NET/HTTP.sys rejeita o XML com whitespace de formatação)',
+              'os ATRIBUTOS do envelope real são a causa (caractere cru em atributo — o reparo transformou o 400)',
+            ][primeiroCorte.idx]
+            vereditoStruct =
+              'CORTE ' +
+              structLabels[primeiroCorte.idx] +
+              ' respondeu ' +
+              structStOf(primeiroCorte.rr) +
+              ' (≠400) ⇒ ' +
+              culpadoDe
+          } else {
+            vereditoStruct =
+              'nenhum corte transformou o 400 (todos =400/indisponíveis) ⇒ a recusa está no WRAPPER/montagem comum do envelope real (Soap Header/nfeDadosMsg/CDATA?) — comparar byte a byte o wrapper do envelope real com o da escada que respondeu HTTP 200 (BISECT 14-19)'
+          }
+          console.log('[nfe-transmit] ' + linhaStruct + ' ⇒ ' + vereditoStruct)
+          bisectNotaTransporte += ' || ' + linhaStruct + ' ⇒ ' + vereditoStruct
+        } catch (errStruct) {
+          console.log(
+            '[nfe-transmit] BISECT 23-28: montagem falhou (ignorado) — ' +
+              String((errStruct && (errStruct.message || errStruct)) || errStruct).slice(0, 160),
           )
         }
         logChunked('DESFECHO BISECT', bisectNotaTransporte, 0, 150)
