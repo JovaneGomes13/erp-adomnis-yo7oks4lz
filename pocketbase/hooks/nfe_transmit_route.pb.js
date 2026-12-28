@@ -3127,6 +3127,14 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     xml += '</emit>'
 
     // dest
+    // 0.0.355 — cMunDestBruto/cMunDest declarados NO ESCOPO DA FUNÇÃO: a
+    // 0.0.354 os declarava com let/const DENTRO do bloco if abaixo, mas o
+    // return no fim da função referencia ambos → ReferenceError
+    // "cMunDestBruto is not defined" em TODA montagem de XML (a emissão
+    // nem transmitia). Fora do if (dest sem CNPJ/CPF), ficam '' e a
+    // EVIDENCIA cMun dest mostra bruto vazio.
+    let cMunDestBruto = ''
+    let cMunDest = ''
     if (cnpjDest.length === 14 || cnpjDest.length === 11) {
       xml += '<dest>'
       xml +=
@@ -3144,7 +3152,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // resposta=0' → aborte em FORTALEZA/CE). Cascata completa:
       // city_code do cadastro → ibge_code do cadastro do cliente (hint) →
       // tabela IBGE por UF+nome (2 fontes de rede) → aborta com msg clara.
-      let cMunDestBruto = String(destData.city_code || '').trim()
+      cMunDestBruto = String(destData.city_code || '').trim()
       if (!/^\d{7}$/.test(onlyDigits(cMunDestBruto)) && destIbgeHint) {
         cMunDestBruto = destIbgeHint
         console.log(
@@ -3153,7 +3161,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             ')',
         )
       }
-      const cMunDest = resolveMunCode(
+      cMunDest = resolveMunCode(
         String(destData.uf || '').trim(),
         String(destData.city || '').trim(),
         cMunDestBruto,
