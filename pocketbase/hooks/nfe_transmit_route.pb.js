@@ -30,6 +30,80 @@
 
     // ---------- EMITENTE ----------/**
 =======
+/**
+=======
+  /* fim do trecho inativo 0.0.361-reparo */
+  // geral em todos os campos ... antes de enviar"): em vez de abortar no
+  // PRIMEIRO campo faltante (ciclo "preenche → testa → descobre o próximo"),
+  // esta função coleta TODAS as pendências do envelope de uma só vez —
+  // emitente, destinatário, itens e totais — e devolve a lista completa.
+  // Cada pendência é { campo, onde, mensagem } (onde = onde completar:
+  // "Minha Empresa", "Cadastro do cliente", "Dados da venda" ou "Emissor NFe").
+  // Não lança e não transmite: só LÊ. Roda DEPOIS de refreshEmitDataFromCompany
+  // (emit_data já repopulado da company) e ANTES de qualquer transmissão.
+  function nfeRevisaoPreTransmissao(note, emitter, destIbgeHint) {
+    const pendencias = []
+    const aviso = function (campo, onde, mensagem) {
+      pendencias.push({
+        campo: String(campo || ''),
+        onde: String(onde || ''),
+        mensagem: String(mensagem || ''),
+      })
+    }
+    const emitData = jsonOf(note.get('emit_data')) || {}
+    // 0.0.361 — retrato antigo (gravado antes de customers.ibge_code existir)
+    // pode ter city_code vazio mesmo com o cadastro completo: recarrega o
+    // destinatário do customer ANTES de avaliar (idempotente, nunca lança).
+    let destData = jsonOf(note.get('dest_data')) || {}
+    try {
+      recarregarDestDataDeCustomer(note)
+      destData = jsonOf(note.get('dest_data')) || {}
+    } catch (errDestRev) {}
+    let items = jsonOf(note.get('items_data')) || []
+    if (!Array.isArray(items)) items = []
+
+    // ---------- EMITENTE ----------/**
+ * ROTA /backend/v1/nfe/transmit — transmissão real da NFe (modelo 55, leiaute
+=======
+/**
+ * ROTA /backend/v1/nfe/transmit — transmissão real da NFe (modelo 55, leiaute
+=======
+  /* fim do trecho inativo 0.0.361-reparo */
+  // geral em todos os campos ... antes de enviar"): em vez de abortar no
+  // PRIMEIRO campo faltante (ciclo "preenche → testa → descobre o próximo"),
+  // esta função coleta TODAS as pendências do envelope de uma só vez —
+  // emitente, destinatário, itens e totais — e devolve a lista completa.
+  // Cada pendência é { campo, onde, mensagem } (onde = onde completar:
+  // "Minha Empresa", "Cadastro do cliente", "Dados da venda" ou "Emissor NFe").
+  // Não lança e não transmite: só LÊ. Roda DEPOIS de refreshEmitDataFromCompany
+  // (emit_data já repopulado da company) e ANTES de qualquer transmissão.
+  function nfeRevisaoPreTransmissao(note, emitter, destIbgeHint) {
+    const pendencias = []
+    const aviso = function (campo, onde, mensagem) {
+      pendencias.push({
+        campo: String(campo || ''),
+        onde: String(onde || ''),
+        mensagem: String(mensagem || ''),
+      })
+    }
+    const emitData = jsonOf(note.get('emit_data')) || {}
+    // 0.0.361 — retrato antigo (gravado antes de customers.ibge_code existir)
+    // pode ter city_code vazio mesmo com o cadastro completo: recarrega o
+    // destinatário do customer ANTES de avaliar (idempotente, nunca lança).
+    let destData = jsonOf(note.get('dest_data')) || {}
+    try {
+      recarregarDestDataDeCustomer(note)
+      destData = jsonOf(note.get('dest_data')) || {}
+    } catch (errDestRev) {}
+    let items = jsonOf(note.get('items_data')) || []
+    if (!Array.isArray(items)) items = []
+
+    // ---------- EMITENTE ----------/**
+=======
+/**
+=======
+/**
+=======
   /* fim do trecho inativo 0.0.361-reparo */
   // geral em todos os campos ... antes de enviar"): em vez de abortar no
   // PRIMEIRO campo faltante (ciclo "preenche → testa → descobre o próximo"),
