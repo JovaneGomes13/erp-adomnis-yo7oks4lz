@@ -10,6 +10,12 @@ export type CompanyInfo = {
   phone?: string
   endereco?: string
   im?: string
+  /** Município do emitente (NFe leiaute 4.00 — cMunFG/cMun). */
+  city?: string
+  /** UF do emitente (sigla, ex.: "CE") — usada com city no lookup IBGE. */
+  state?: string
+  /** Código IBGE do município (7 dígitos) quando resolvido no formulário. */
+  ibge_code?: string
   /** MODO MEI: 'completa' (padrão/legado) | 'mei' — controla o menu enxuto. */
   profile?: 'completa' | 'mei'
   /** Início do trial de 30 dias (só empresas profile='mei'). */

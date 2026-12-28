@@ -48,10 +48,15 @@ export default function NfeEmitDialog({
   const [certPassword, setCertPassword] = useState('')
   const [emitting, setEmitting] = useState(false)
   const [result, setResult] = useState<NfeEmitResult | null>(null)
+  // 0.0.352 — motivo de erro/aborto ANTES de transmitir (a rota responde HTTP
+  // 400 + { error } e transmitirNfe lança). Guardado aqui para aparecer DENTRO
+  // do modal (bloco vermelho), não apenas no toast/nfe_diag.
+  const [erroTransmissao, setErroTransmissao] = useState<string | null>(null)
 
   const reset = () => {
     setCertPassword('')
     setResult(null)
+    setErroTransmissao(null)
   }
 
   const close = () => {
@@ -63,6 +68,7 @@ export default function NfeEmitDialog({
   const transmitir = async () => {
     if (!saleId || emitting) return
     setEmitting(true)
+    setErroTransmissao(null)
     try {
       const res = await transmitirNfe(saleId, certPassword || undefined)
       // A rota devolve ok:false com o motivo real em `motivo` (HTTP 200) —
@@ -86,9 +92,11 @@ export default function NfeEmitDialog({
         onAuthorized?.()
       }
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      setErroTransmissao(msg)
       toast({
         title: 'Erro de comunicação / transmissão',
-        description: err instanceof Error ? err.message : String(err),
+        description: msg,
         variant: 'destructive',
       })
     } finally {
@@ -159,6 +167,24 @@ export default function NfeEmitDialog({
                 A senha é usada apenas nesta transmissão e não fica armazenada em texto puro.
               </p>
             </div>
+
+            {/* 0.0.352 — aborte ANTES de transmitir (ex.: município do emitente
+                ausente na tabela IBGE) ou falha da rota: o MOTIVO aparece AQUI,
+                dentro do modal, diferenciando "não processou" de "processou e
+                abortou" — antes só ia para o toast/nfe_diag. */}
+            {erroTransmissao && (
+              <div
+                role="alert"
+                className="rounded-lg border border-rose-200 bg-rose-50/50 p-3 space-y-1"
+              >
+                <div className="flex items-center gap-2 font-semibold text-rose-800">
+                  <XCircle className="h-4 w-4 text-rose-600" /> Não foi possível transmitir
+                </div>
+                <p className="break-words rounded bg-rose-100/60 p-2 font-mono text-xs text-rose-900">
+                  {erroTransmissao}
+                </p>
+              </div>
+            )}
 
             <DialogFooter className="pt-2">
               <Button variant="outline" onClick={close} disabled={emitting}>

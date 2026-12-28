@@ -15,6 +15,9 @@ const toInfo = (r: any): CompanyInfo => ({
   phone: r.phone || undefined,
   endereco: r.endereco || undefined,
   im: r.im || undefined,
+  city: r.city || undefined,
+  state: r.state || undefined,
+  ibge_code: r.ibge_code || undefined,
 })
 
 /**
@@ -64,6 +67,12 @@ export const updateMyCompany = async (id: string, data: Partial<CompanyInfo>) =>
   if (data.phone !== undefined) payload.phone = data.phone
   if (data.endereco !== undefined) payload.endereco = data.endereco
   if (data.im !== undefined) payload.im = data.im
+  // MUNICÍPIO DO EMITENTE (NFe cMunFG/cMun): city/state/ibge_code gravados na
+  // empresa — o hook nfe_transmit_route.pb.js lê companies.city/state como
+  // último recurso (0.0.351) e o ibge_code antecipa o código resolvido.
+  if (data.city !== undefined) payload.city = data.city
+  if (data.state !== undefined) payload.state = data.state
+  if (data.ibge_code !== undefined) payload.ibge_code = data.ibge_code
   const r = await pb.collection('companies').update(id, payload)
   return toInfo(r)
 }
