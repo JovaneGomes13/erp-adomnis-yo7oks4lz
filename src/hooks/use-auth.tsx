@@ -16,6 +16,12 @@ export type CompanyInfo = {
   state?: string
   /** Código IBGE do município (7 dígitos) quando resolvido no formulário. */
   ibge_code?: string
+  /** Bairro do emitente (NFe enderEmit/xBairro) — companies.neighborhood. */
+  neighborhood?: string
+  /** Número do endereço do emitente (NFe enderEmit/nro) — companies.address_number. */
+  address_number?: string
+  /** CEP do emitente (8 dígitos; máscara 00000-000 só na UI) — companies.zip. */
+  zip?: string
   /** MODO MEI: 'completa' (padrão/legado) | 'mei' — controla o menu enxuto. */
   profile?: 'completa' | 'mei'
   /** Início do trial de 30 dias (só empresas profile='mei'). */

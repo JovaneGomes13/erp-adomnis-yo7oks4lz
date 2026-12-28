@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-28T12:08:06.411Z",
+  "generatedAt": "2026-12-28T12:55:17.222Z",
   "collections": [
     {
       "name": "users",
@@ -1650,6 +1650,24 @@
         },
         {
           "name": "ibge_code",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "neighborhood",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "address_number",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "zip",
           "type": "text",
           "required": false,
           "system": false

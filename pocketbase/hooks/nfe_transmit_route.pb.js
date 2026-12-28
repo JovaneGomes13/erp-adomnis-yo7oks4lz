@@ -3253,19 +3253,57 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       )
     }
 
+    // 0.0.359 — nro/CEP do emitente: leitura DEFENSIVA da company ANTES de
+    // emitir (emit_data antigo pode ter vazio/'S/N' porque as colunas antigas
+    // street/number/zip_code nunca existiram). address_number/zip só existem
+    // desde a migration 0088: get() num registro sem elas devolve vazio e
+    // seguimos. CEP mascarado (00000-000) é aceito (onlyDigits).
+    let nroEmitBruto = String(emitData.number || '').trim()
+    let cepEmitBruto = String(emitData.cep || '')
+    if (!nroEmitBruto || nroEmitBruto === 'S/N' || onlyDigits(cepEmitBruto).length !== 8) {
+      try {
+        const compEndId = String(note.get('company') || '')
+        const compEnd = compEndId ? $app.findRecordById('companies', compEndId) : null
+        if (compEnd) {
+          if (!nroEmitBruto || nroEmitBruto === 'S/N') {
+            const an = String(compEnd.get('address_number') || '').trim()
+            if (an) {
+              nroEmitBruto = an
+              console.log(
+                '[nfe-transmit] nro emit: fallback companies.address_number ("' + an + '")',
+              )
+            }
+          }
+          if (onlyDigits(cepEmitBruto).length !== 8) {
+            const z = onlyDigits(String(compEnd.get('zip') || ''))
+            if (z.length === 8) {
+              cepEmitBruto = z
+              console.log('[nfe-transmit] CEP emit: fallback companies.zip ("' + z + '")')
+            }
+          }
+        }
+      } catch (errEndComp) {
+        console.log(
+          '[nfe-transmit] fallback nro/CEP da company falhou (seguindo): ' +
+            String((errEndComp && (errEndComp.message || errEndComp)) || errEndComp).slice(0, 120),
+        )
+      }
+    }
+    const nroEmitido = nroEmitBruto || 'S/N'
+    const cepEmitido = onlyDigits(cepEmitBruto)
     // emit
     xml += '<emit>'
     xml += '<CNPJ>' + cnpjEmit + '</CNPJ>'
     xml += '<xNome>' + xmlEsc(emitData.name) + '</xNome>'
     xml += '<enderEmit>'
     xml += '<xLgr>' + xmlEsc(emitData.street || '') + '</xLgr>'
-    xml += '<nro>' + xmlEsc(emitData.number || 'S/N') + '</nro>'
+    xml += '<nro>' + xmlEsc(nroEmitido) + '</nro>'
     if (emitData.complement) xml += '<xCpl>' + xmlEsc(emitData.complement) + '</xCpl>'
     xml += '<xBairro>' + xmlEsc(xBairroEmitido) + '</xBairro>'
     xml += '<cMun>' + xmlEsc(cMunEmit) + '</cMun>'
     xml += '<xMun>' + xmlEsc(emitData.city || '') + '</xMun>'
     xml += '<UF>' + xmlEsc(emitData.uf || '') + '</UF>'
-    xml += '<CEP>' + onlyDigits(emitData.cep) + '</CEP>'
+    xml += '<CEP>' + cepEmitido + '</CEP>'
     xml += '<cPais>1058</cPais><xPais>Brasil</xPais>'
     if (emitData.phone) xml += '<fone>' + onlyDigits(emitData.phone) + '</fone>'
     xml += '</enderEmit>'
@@ -3479,6 +3517,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // 0.0.357 — evidência do xBairro do emitente (bruto do cadastro → emitida)
       xBairroBruto: xBairroBruto,
       xBairroEmitido: xBairroEmitido,
+      // 0.0.359 — evidência do nro/CEP do emitente (bruto → emitida)
+      nroEmitBruto: nroEmitBruto,
+      nroEmitido: nroEmitido,
+      cepEmitBruto: cepEmitBruto,
+      cepEmitido: cepEmitido,
     }
   }
 
@@ -3570,6 +3613,29 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   }
 
   // ---------- rascunho automático da nota (idempotente por sale_id) ----------
+  // 0.0.359 — ENDEREÇO DO EMITENTE a partir da company. As colunas
+  // street/number/complement/zip_code NUNCA existiram na collection companies —
+  // os comp.get(...) nelas sempre devolviam vazio (bairro/CEP "não preenchidos"
+  // mesmo com cadastro OK). A migration 0088 criou neighborhood/address_number/
+  // zip; esta leitura é DEFENSIVA (String(x||'')): funciona com registros
+  // antigos (campos vazios) e com o endereço legado. Ordem: campo estruturado
+  // novo → split do endereço legado "rua, nº, bairro".
+  function emitenteEnderecoDeCompany(comp) {
+    const g = (name) => String((comp && comp.get(name)) || '')
+    const partsLegado = g('endereco')
+      .split(',')
+      .map(function (s) {
+        return s.trim()
+      })
+    const st = g('street') || partsLegado[0] || ''
+    let nu = g('number') || g('address_number')
+    if (!nu && partsLegado.length > 1) nu = partsLegado[1] || ''
+    let di = g('neighborhood')
+    if (!di && partsLegado.length > 2) di = partsLegado.slice(2).join(', ')
+    const cep = onlyDigits(g('zip')) || onlyDigits(g('zip_code'))
+    return { street: st, number: nu, district: di, cep: cep, complement: g('complement') }
+  }
+
   function createDraftNoteForSale(saleId, user, companyId) {
     try {
       const sale = $app.findRecordById('sales', saleId)
@@ -3701,38 +3767,29 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       try {
         const comp = $app.findRecordById('companies', saleCompany)
         if (comp) {
-          // endereço: campo estruturado quando existir; senão parseia o texto legado
-          const compStreet = String(comp.get('street') || '')
-          const compNumber = String(comp.get('number') || '')
-          const compDistrict = String(comp.get('neighborhood') || '')
+          // 0.0.359 — endereço via emitenteEnderecoDeCompany: colunas REAIS da
+          // companies (neighborhood/address_number/zip, migration 0088) + split
+          // do endereço legado; as colunas street/number/complement/zip_code
+          // nunca existiram e sempre devolviam vazio.
+          const endEmit = emitenteEnderecoDeCompany(comp)
           const compCity = String(comp.get('city') || '')
           const compUf = String(comp.get('state') || '')
-          const compCep = String(comp.get('zip_code') || '')
-          let st = compStreet
-          let nu = compNumber
-          let di = compDistrict
+          let st = endEmit.street
+          let nu = endEmit.number
+          let di = endEmit.district
           let ci = compCity
           let uf = compUf
-          if (!st) {
-            const compEnd = String(comp.get('endereco') || '')
-            const endParts = compEnd.split(',').map(function (s) {
-              return s.trim()
-            })
-            st = endParts[0] || ''
-            if (endParts.length > 1 && !nu) nu = endParts[1]
-            if (endParts.length > 2 && !di) di = endParts.slice(2).join(', ')
-          }
           if (!uf) uf = 'CE'
           emitData.name = String(comp.get('name') || '')
           emitData.document = onlyDigits(String(comp.get('cnpj') || ''))
           emitData.street = st
           emitData.number = nu || 'S/N'
-          emitData.complement = String(comp.get('complement') || '')
+          emitData.complement = endEmit.complement
           emitData.district = di
           emitData.city = ci
           emitData.uf = uf
           emitData.city_code = ''
-          emitData.cep = onlyDigits(compCep)
+          emitData.cep = endEmit.cep
           emitData.phone = String(comp.get('phone') || '')
         }
       } catch (errComp) {}
@@ -3826,33 +3883,43 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         'Emitente: logradouro não preenchido — complete o endereço em Minha Empresa.',
       )
     }
-    if (!String(emitData.number || '').trim()) {
+    // 0.0.359 — nro/bairro/CEP do emitente: MESMA cascata da guarda 0.0.357
+    // (district → company.neighborhood → split legado) e, novo, fallback
+    // DEFENSIVO em companies.address_number/zip (migration 0088 — podem não
+    // existir em registros antigos; get() devolve vazio e seguimos). O CEP
+    // mascarado (00000-000) é aceito: onlyDigits antes de contar os 8.
+    let revBairro = String(emitData.district || '')
+    let revNumero = String(emitData.number || '').trim()
+    let revCep = onlyDigits(String(emitData.cep || ''))
+    if (!revBairro.trim() || !revNumero || revCep.length !== 8) {
+      try {
+        const compBId = String(note.get('company') || '')
+        const compB = compBId ? $app.findRecordById('companies', compBId) : null
+        if (compB) {
+          if (!revBairro.trim()) {
+            const nb = String(compB.get('neighborhood') || '').trim()
+            if (nb) {
+              revBairro = nb
+            } else {
+              const partsB = String(compB.get('endereco') || '')
+                .split(',')
+                .map(function (s) {
+                  return s.trim()
+                })
+              if (partsB.length > 2 && partsB[2]) revBairro = partsB.slice(2).join(', ')
+            }
+          }
+          if (!revNumero) revNumero = String(compB.get('address_number') || '').trim()
+          if (revCep.length !== 8) revCep = onlyDigits(String(compB.get('zip') || ''))
+        }
+      } catch (errRevB) {}
+    }
+    if (!revNumero) {
       aviso(
         'emitente.nro',
         'Minha Empresa',
         'Emitente: número do endereço não preenchido — complete o endereço em Minha Empresa.',
       )
-    }
-    // bairro: MESMA cascata da guarda 0.0.357 (district → company.neighborhood → split legado)
-    let revBairro = String(emitData.district || '')
-    if (!revBairro.trim()) {
-      try {
-        const compBId = String(note.get('company') || '')
-        const compB = compBId ? $app.findRecordById('companies', compBId) : null
-        if (compB) {
-          const nb = String(compB.get('neighborhood') || '').trim()
-          if (nb) {
-            revBairro = nb
-          } else {
-            const partsB = String(compB.get('endereco') || '')
-              .split(',')
-              .map(function (s) {
-                return s.trim()
-              })
-            if (partsB.length > 2 && partsB[2]) revBairro = partsB.slice(2).join(', ')
-          }
-        }
-      } catch (errRevB) {}
     }
     if (!revBairro.trim()) {
       aviso(
@@ -3868,7 +3935,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         'Emitente: cidade e/ou UF não preenchidas — complete o município em Minha Empresa (necessário para o código IBGE).',
       )
     }
-    if (onlyDigits(String(emitData.cep || '')).length !== 8) {
+    if (revCep.length !== 8) {
       aviso(
         'emitente.cep',
         'Minha Empresa',
@@ -4072,40 +4139,27 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     try {
       const comp = $app.findRecordById('companies', noteCompany)
       if (!comp) return
-      // endereço: campo estruturado quando existir; senão parseia o texto legado
-      const compStreet = String(comp.get('street') || '')
-      const compNumber = String(comp.get('number') || '')
-      const compDistrict = String(comp.get('neighborhood') || '')
-      const compCity = String(comp.get('city') || '')
-      const compUf = String(comp.get('state') || '')
-      const compCep = String(comp.get('zip_code') || '')
-      let st = compStreet
-      let nu = compNumber
-      let di = compDistrict
-      let ci = compCity
-      let uf = compUf
-      if (!st) {
-        const compEnd = String(comp.get('endereco') || '')
-        const endParts = compEnd.split(',').map(function (s) {
-          return s.trim()
-        })
-        st = endParts[0] || ''
-        if (endParts.length > 1 && !nu) nu = endParts[1]
-        if (endParts.length > 2 && !di) di = endParts.slice(2).join(', ')
-      }
+      // 0.0.359 — endereço via emitenteEnderecoDeCompany: colunas REAIS da
+      // companies (neighborhood/address_number/zip, migration 0088), leitura
+      // defensiva (registros antigos podem não ter as colunas) + split do
+      // endereço legado; as antigas street/number/complement/zip_code nunca
+      // existiram na collection e sempre devolviam vazio.
+      const endEmit = emitenteEnderecoDeCompany(comp)
+      const ci = String(comp.get('city') || '')
+      let uf = String(comp.get('state') || '')
       if (!uf) uf = 'CE'
       // objeto JS puro novo (literal), nunca a estrutura refletida do record
       const novoEmit = {}
       novoEmit.name = String(comp.get('name') || '')
       novoEmit.document = onlyDigits(String(comp.get('cnpj') || ''))
-      novoEmit.street = st
-      novoEmit.number = nu || 'S/N'
-      novoEmit.complement = String(comp.get('complement') || '')
-      novoEmit.district = di
+      novoEmit.street = endEmit.street
+      novoEmit.number = endEmit.number || 'S/N'
+      novoEmit.complement = endEmit.complement
+      novoEmit.district = endEmit.district
       novoEmit.city = ci
       novoEmit.uf = uf
       novoEmit.city_code = ''
-      novoEmit.cep = onlyDigits(compCep)
+      novoEmit.cep = endEmit.cep
       novoEmit.phone = String(comp.get('phone') || '')
       note.set('emit_data', novoEmit)
       $app.save(note)
@@ -9694,6 +9748,49 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     // o emitente é recarregado da empresa da nota.
     refreshEmitDataFromCompany(note)
 
+    // 0.0.359 — bairro/número/CEP do EMITENTE recarregados da company DEPOIS do
+    // refresh (emit_data antigo pode ter vazio/'S/N' porque as colunas antigas
+    // street/number/zip_code nunca existiram na companies). Defensivo: nunca
+    // quebra o fluxo — só completa o que estiver faltando.
+    try {
+      const compRefreshId = String(note.get('company') || '')
+      const compRefresh = compRefreshId ? $app.findRecordById('companies', compRefreshId) : null
+      if (compRefresh) {
+        const endRefresh = emitenteEnderecoDeCompany(compRefresh)
+        const emitRefresh = jsonOf(note.get('emit_data'))
+        if (emitRefresh && typeof emitRefresh === 'object') {
+          let mudou = false
+          if (!String(emitRefresh.district || '').trim() && endRefresh.district) {
+            emitRefresh.district = endRefresh.district
+            mudou = true
+          }
+          if (
+            (!String(emitRefresh.number || '').trim() || String(emitRefresh.number) === 'S/N') &&
+            endRefresh.number
+          ) {
+            emitRefresh.number = endRefresh.number
+            mudou = true
+          }
+          if (onlyDigits(String(emitRefresh.cep || '')).length !== 8 && endRefresh.cep) {
+            emitRefresh.cep = endRefresh.cep
+            mudou = true
+          }
+          if (mudou) {
+            note.set('emit_data', emitRefresh)
+            $app.save(note)
+            console.log('[nfe-transmit] emit_data: bairro/nro/CEP completados da company (0.0.359)')
+          }
+        }
+      }
+    } catch (errEndRefresh) {
+      console.log(
+        '[nfe-transmit] completar emit_data da company falhou (seguindo): ' +
+          String(
+            (errEndRefresh && (errEndRefresh.message || errEndRefresh)) || errEndRefresh,
+          ).slice(0, 120),
+      )
+    }
+
     // 0.0.354 — hint do DESTINATÁRIO: ibge_code do cadastro do cliente (quando
     // existir), mesma ideia do companies.ibge_code do emitente (0.0.353) —
     // resolve o cMun SEM REDE. Lido ANTES do buildNfeXml; consumido no bloco
@@ -10423,6 +10520,39 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         } catch (errXbEv) {
           xbairroEvid = 'EVIDENCIA xBairro: leitura falhou — ' + String(errXbEv).slice(0, 80)
         }
+        // 0.0.359 — EVIDENCIA nro/CEP do emitente (bruto → emitida): prova que
+        // <nro> e <CEP> do enderEmit saíram preenchidos das colunas novas
+        // (companies.address_number/zip, migration 0088).
+        let nrocepEvid = ''
+        try {
+          const xmlStrEv = String(xmlOut && xmlOut.xml ? xmlOut.xml : '')
+          const nroTagM = xmlStrEv.match(/<nro>([^<]*)<\/nro>/)
+          const cepTagM = xmlStrEv.match(/<CEP>([^<]*)<\/CEP>/)
+          const nroVal = nroTagM ? String(nroTagM[1] || '') : ''
+          const cepVal = cepTagM ? String(cepTagM[1] || '') : ''
+          if (!nroTagM || !cepTagM) {
+            nrocepEvid =
+              'EVIDENCIA nro/CEP: tag ' +
+              (!nroTagM ? '<nro>' : '') +
+              (!nroTagM && !cepTagM ? ' e ' : '') +
+              (!cepTagM ? '<CEP>' : '') +
+              ' AUSENTE no XML gerado'
+          } else {
+            nrocepEvid =
+              'EVIDENCIA nro/CEP: bruto nro="' +
+              String((xmlOut && xmlOut.nroEmitBruto) || '') +
+              '", cep="' +
+              String((xmlOut && xmlOut.cepEmitBruto) || '') +
+              '" → emitida <nro>' +
+              nroVal +
+              '</nro> e <CEP>' +
+              cepVal +
+              '</CEP>' +
+              (/^\d{8}$/.test(cepVal) ? ' (CEP OK, 8 dígitos)' : ' (CEP MAL FORMADO)')
+          }
+        } catch (errNcEv) {
+          nrocepEvid = 'EVIDENCIA nro/CEP: leitura falhou — ' + String(errNcEv).slice(0, 80)
+        }
         const diagRec = new Record(diagCol)
         diagRec.set('company', String(note.get('company') || companyId || ''))
         diagRec.set('test', 'REJEICAO-SEFAZ (0.0.344 captura integral do retorno)')
@@ -10453,6 +10583,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             tpambEvid +
             ' || ' +
             xbairroEvid +
+            ' || ' +
+            nrocepEvid +
             ' || Lint leiaute 4.00: ' +
             lintStr +
             ' || ' +
@@ -10514,7 +10646,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 // pb_hooks): aparece no stream 'hooks' a cada load/deploy e prova que este
 // arquivo compilou na JSVM com a rota registrada (ausência de 'Invalid module').
 console.log(
-  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.357: xBairro do emitente (cStat 225 em emit/enderEmit/xBairro, print 2026-12-28 08:39): sanitizado (trim + caracteres de controle/NBSP/zero-width → espaço + colapso de espaços; TTexto 4.00 = 1-60 chars) com fonte emit_data.district → fallback company.neighborhood → split do endereço legado + guarda ABORTA antes de transmitir quando VAZIO ("Bairro do emitente não preenchido — complete o endereço em Minha Empresa") + lint 6g valida <xBairro> de enderEmit/enderDest (obrigatório, 1-60 chars, sem controle) + EVIDENCIA xBairro (bruto→emitida) no verdict do nfe_diag; 0.0.356: CAUSA RAIZ da 225 em ide/tpAmb CORRIGIDA — o XSD exige a sequence ide = ... tpEmis, cDV, tpAmb ... e o gerador NUNCA emitia <cDV> (DV existia só no Id da chave); com o cDV faltando o validador achava <tpAmb> onde esperava <cDV> e nomeava ide/tpAmb mesmo com o valor válido — agora <cDV>' +
+  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.359: ENDEREÇO DO EMITENTE com fontes REAIS — as colunas street/number/complement/zip_code NUNCA existiram na companies (por isso bairro/CEP ficavam "não preenchidos" mesmo com cadastro OK); migration 0088 criou neighborhood/address_number/zip, o formulário Minha Empresa agora tem Bairro/Número/CEP (máscara 00000-000, ViaCEP no blur) e o hook lê DEFENSIVAMENTE as novas colunas (emitenteEnderecoDeCompany: street→endereco-split, number→address_number, neighborhood→endereco-split, zip→zip_code; nro/CEP também com fallback na buildNfeXml para emit_data antigo; CEP mascarado aceito via onlyDigits) + revisão 0.0.358 usa a mesma cascata (bairro e CEP com fallback companies.zip) + EVIDENCIA nro/CEP (bruto→emitida) no verdict do nfe_diag; 0.0.357: xBairro do emitente (cStat 225 em emit/enderEmit/xBairro, print 2026-12-28 08:39): sanitizado (trim + caracteres de controle/NBSP/zero-width → espaço + colapso de espaços; TTexto 4.00 = 1-60 chars) com fonte emit_data.district → fallback company.neighborhood → split do endereço legado + guarda ABORTA antes de transmitir quando VAZIO ("Bairro do emitente não preenchido — complete o endereço em Minha Empresa") + lint 6g valida <xBairro> de enderEmit/enderDest (obrigatório, 1-60 chars, sem controle) + EVIDENCIA xBairro (bruto→emitida) no verdict do nfe_diag; 0.0.356: CAUSA RAIZ da 225 em ide/tpAmb CORRIGIDA — o XSD exige a sequence ide = ... tpEmis, cDV, tpAmb ... e o gerador NUNCA emitia <cDV> (DV existia só no Id da chave); com o cDV faltando o validador achava <tpAmb> onde esperava <cDV> e nomeava ide/tpAmb mesmo com o valor válido — agora <cDV>' +
     ' entra com o dígito da chave (nfeAccessKeyDV) + tpAmb SANITIZADO (bruto do emissor → inteiro 1|2, default 2, log bruto→emitido) + guarda ABORTA antes de transmitir se não resolver 1|2 + lint 6e/6f valida <tpAmb> (só 1|2) e <cDV> (1 dígito, obrigatório na sequence) + EVIDENCIA tpAmb/cDV (bruto→emitida) no verdict do nfe_diag; 0.0.354: DESTINATÁRIO na MESMA cascata do emitente (city_code do dest_data → hint customers.ibge_code (se a coluna existir) → tabela IBGE UF+nome com ibgeDeacc dos 2 lados em DUAS fontes de rede (BrasilAPI + servicodados.ibge.gov.br); resposta IBGE lida como TEXTO e JSON.parse — $http.send devolve body como slice de bytes do Go e o round-trip podia virar {} com corpo grande, causando "municipios na resposta=0" e aborte em FORTALEZA/CE) + EVIDENCIA cMun dest (bruto→normalizada→emitida) no verdict do nfe_diag, distinguindo cidade/UF vazia de grafia não encontrada; 0.0.351: cMunFG/cMun SEMPRE com o código IBGE de EXATAMENTE 7 dígitos (TCodMunIBGE: city_code válido → tabela IBGE por UF+nome; NÃO resolveu → emissão ABORTA antes de transmitir com "município X/UF Y não encontrado na tabela IBGE" — caso real: emit_data com city="" gravava <cMunFG></cMunFG> vazio → cStat 225 em ide/cMunFG) + lint do <cMunFG>/<cMun> (7 dígitos, 2 primeiros = cUF) + EVIDENCIA cMunFG (bruto→emitida) no verdict do nfe_diag; 0.0.350: nNF na TAG <nNF> como INTEIRO sem zeros à esquerda (pad(numero,9)="000000001" era cStat 225 em ide/nNF — TNF 4.00 exige 0|[1-9][0-9]{0,8}, faixa 1-999999999; a CHAVE mantém 9 dígitos fixos e usa cNF aleatório, não o nNF) + lint do <nNF> + EVIDENCIA nNF (bruto→emitido) no verdict do nfe_diag; 0.0.349: ID do <infNFe> corrigido (cStat 215 genérico + lint "Id não é NFe+44 dígitos": a 0.0.348 tirou o zero à esquerda da TAG <serie> mas a chave de acesso seguia o mesmo valor → chave de 43 dígitos → chave volta a pad(serie,3), tag <serie> continua sem máscara) + guarda de 44 dígitos antes de transmitir + EVIDENCIA Id (bruto→emitido) no verdict do nfe_diag; 0.0.348: SÉRIE na tag sem zeros à esquerda + lint do <serie>; 0.0.347: lint CORRIGIDO (childrenOf); 0.0.346: LINT do leiaute 4.00 antes da transmissão; 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
 )
 

@@ -23,9 +23,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Check, ChevronsUpDown } from 'lucide-react'
+import { Check, ChevronsUpDown, Search, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useToast } from '@/hooks/use-toast'
+import { lookupCep } from '@/lib/cnpj-cep-lookup'
+import { formatCep } from '@/lib/br-format'
 import NfseCertificadoA1Section from '@/components/configuracoes/NfseCertificadoA1Section'
 import MeiInvitesSection from '@/components/configuracoes/MeiInvitesSection'
 import { companyProfileOf } from '@/services/mei'
@@ -63,6 +65,49 @@ export default function MinhaEmpresa() {
   const [municipiosLoading, setMunicipiosLoading] = useState(false)
   const [cidadeOpen, setCidadeOpen] = useState(false)
   const ufSelecionada = (form?.state || '').trim().toUpperCase()
+  // CEP DO EMITENTE (NFe enderEmit/CEP) — mesmo padrão do ClienteFormModal:
+  // digitar o CEP (máscara 00000-000) e sair do campo preenche logradouro,
+  // bairro e cidade automaticamente (ViaCEP → BrasilAPI, cnpj-cep-lookup.ts).
+  const [cepLookingUp, setCepLookingUp] = useState(false)
+
+  const buscarCepEmpresa = async (rawCep?: string) => {
+    if (!form) return
+    const cep = (rawCep ?? form.zip ?? '').replace(/\D/g, '')
+    if (!cep || cep.length !== 8) return
+    setCepLookingUp(true)
+    try {
+      const result = await lookupCep(cep)
+      if (!result.ok) {
+        toast({
+          title: result.reason === 'not_found' ? 'CEP não encontrado' : 'Erro na busca de CEP',
+          description:
+            result.reason === 'not_found'
+              ? 'Verifique o CEP digitado.'
+              : 'Não foi possível consultar o CEP agora. Tente novamente.',
+          variant: 'destructive',
+        })
+        return
+      }
+      const data = result.data
+      setForm((prev) =>
+        prev
+          ? {
+              ...prev,
+              endereco: data.street || prev.endereco,
+              neighborhood: data.neighborhood || prev.neighborhood,
+              // A cidade/UF voltam para o combobox IBGE (ibge_code é resolvido
+              // na emissão, ou o usuário re-seleciona o município).
+              city: data.city || prev.city,
+              state: data.state || prev.state,
+              ibge_code: data.city === prev.city ? prev.ibge_code : '',
+            }
+          : prev,
+      )
+      toast({ title: 'Endereço preenchido', description: `Fonte: ${data.source}.` })
+    } finally {
+      setCepLookingUp(false)
+    }
+  }
 
   useEffect(() => {
     if (!ufSelecionada) {
@@ -126,6 +171,9 @@ export default function MinhaEmpresa() {
         city: form.city ?? '',
         state: form.state ?? '',
         ibge_code: form.ibge_code ?? '',
+        neighborhood: form.neighborhood ?? '',
+        address_number: form.address_number ?? '',
+        zip: (form.zip ?? '').replace(/\D/g, ''),
       })
       setForm(updated)
       setCompany(updated)
@@ -263,13 +311,69 @@ export default function MinhaEmpresa() {
                   placeholder="(00) 00000-0000"
                 />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="company-endereco">Endereço</Label>
-                <Input
-                  id="company-endereco"
-                  value={form.endereco ?? ''}
-                  onChange={(e) => setForm({ ...form, endereco: e.target.value })}
-                />
+              {/* ENDEREÇO DO EMITENTE (NFe enderEmit): CEP/Logradouro/Número/
+                  Bairro — gravados em companies.zip/address_number/neighborhood
+                  (migration 0088). O campo legado "Endereço" (texto livre com
+                  "rua, nº, bairro") continua como último recurso da cascata do
+                  hook; os campos estruturados têm prioridade. */}
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-2">
+                  <Label htmlFor="company-zip">CEP</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="company-zip"
+                      value={formatCep(form.zip ?? '')}
+                      onChange={(e) =>
+                        setForm({ ...form, zip: e.target.value.replace(/\D/g, '').slice(0, 8) })
+                      }
+                      onBlur={() => void buscarCepEmpresa()}
+                      placeholder="00000-000"
+                      inputMode="numeric"
+                      autoComplete="postal-code"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      aria-label="Buscar endereço pelo CEP"
+                      onClick={() => void buscarCepEmpresa()}
+                      disabled={cepLookingUp}
+                    >
+                      {cepLookingUp ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Search className="h-4 w-4" />
+                      )}
+                    </Button>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="company-address-number">Número</Label>
+                  <Input
+                    id="company-address-number"
+                    value={form.address_number ?? ''}
+                    onChange={(e) => setForm({ ...form, address_number: e.target.value })}
+                    placeholder="123 ou S/N"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="company-endereco">Logradouro</Label>
+                  <Input
+                    id="company-endereco"
+                    value={form.endereco ?? ''}
+                    onChange={(e) => setForm({ ...form, endereco: e.target.value })}
+                    placeholder="Rua, Avenida, etc."
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="company-neighborhood">Bairro</Label>
+                  <Input
+                    id="company-neighborhood"
+                    value={form.neighborhood ?? ''}
+                    onChange={(e) => setForm({ ...form, neighborhood: e.target.value })}
+                    placeholder="Ex: Centro"
+                  />
+                </div>
               </div>
               {/* MUNICÍPIO DO EMITENTE (NFe cMunFG/cMun): UF + município com
                   busca na tabela IBGE; salvos em companies.city/state/ibge_code.

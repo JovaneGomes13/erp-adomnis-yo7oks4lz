@@ -18,6 +18,9 @@ const toInfo = (r: any): CompanyInfo => ({
   city: r.city || undefined,
   state: r.state || undefined,
   ibge_code: r.ibge_code || undefined,
+  neighborhood: r.neighborhood || undefined,
+  address_number: r.address_number || undefined,
+  zip: r.zip || undefined,
 })
 
 /**
@@ -73,6 +76,12 @@ export const updateMyCompany = async (id: string, data: Partial<CompanyInfo>) =>
   if (data.city !== undefined) payload.city = data.city
   if (data.state !== undefined) payload.state = data.state
   if (data.ibge_code !== undefined) payload.ibge_code = data.ibge_code
+  // ENDEREÇO DO EMITENTE (NFe enderEmit): bairro/número/CEP — migration 0088.
+  // zip grava SÓ DÍGITOS (padrão dos clientes: hook NFe faz onlyDigits); a
+  // máscara 00000-000 fica na UI (formatCep).
+  if (data.neighborhood !== undefined) payload.neighborhood = data.neighborhood
+  if (data.address_number !== undefined) payload.address_number = data.address_number
+  if (data.zip !== undefined) payload.zip = data.zip
   const r = await pb.collection('companies').update(id, payload)
   return toInfo(r)
 }
