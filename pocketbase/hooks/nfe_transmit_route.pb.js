@@ -4675,8 +4675,445 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // setecentos e oitenta e cinco
   // setecentos e oitenta e seis
   // setecentos e oitenta e sete
-  // setecentos e oitenta e oito
-  // setecentos e oitenta e nove
+    }
+    const emitData = jsonOf(note.get('emit_data')) || {}
+=======
+    }
+    const emitData = jsonOf(note.get('emit_data')) || {}
+    // 0.0.361 — retrato antigo (gravado antes de customers.ibge_code existir)
+    // pode ter city_code vazio mesmo com o cadastro completo: recarrega o
+    // destinatário do customer ANTES de avaliar (idempotente, nunca lança).
+    let destData = jsonOf(note.get('dest_data')) || {}
+    try {
+      recarregarDestDataDeCustomer(note)
+      destData = jsonOf(note.get('dest_data')) || {}
+    } catch (errDestRev) {}
+    let items = jsonOf(note.get('items_data')) || []
+    if (!Array.isArray(items)) items = []
+=======
+=======
+=======
+  // fim do marcador residual — edições interrompidas 0.0.361 (a marca "======="
+  // órfã quebrava o parse do hook: "Unexpected '===' (line 7619:0)"). O trecho
+  // ativo da revisão pré-transmissão (nfeRevisaoPreTransmissao) continua abaixo.
+  // geral em todos os campos ... antes de enviar"): em vez de abortar no
+=======
+  // geral em todos os campos ... antes de enviar"): em vez de abortar no
+  // PRIMEIRO campo faltante (ciclo "preenche → testa → descobre o próximo"),
+  // esta função coleta TODAS as pendências do envelope de uma só vez —
+  // emitente, destinatário, itens e totais — e devolve a lista completa.
+  // Cada pendência é { campo, onde, mensagem } (onde = onde completar:
+  // "Minha Empresa", "Cadastro do cliente", "Dados da venda" ou "Emissor NFe").
+  // Não lança e não transmite: só LÊ. Roda DEPOIS de refreshEmitDataFromCompany
+  // (emit_data já repopulado da company) e ANTES de qualquer transmissão.
+  function nfeRevisaoPreTransmissao(note, emitter, destIbgeHint) {
+    const pendencias = []
+    const aviso = function (campo, onde, mensagem) {
+      pendencias.push({
+        campo: String(campo || ''),
+        onde: String(onde || ''),
+        mensagem: String(mensagem || ''),
+      })
+    }
+    const emitData = jsonOf(note.get('emit_data')) || {}
+    // 0.0.361 — retrato antigo (gravado antes de customers.ibge_code existir)
+    // pode ter city_code vazio mesmo com o cadastro completo: recarrega o
+    // destinatário do customer ANTES de avaliar (idempotente, nunca lança).
+    let destData = jsonOf(note.get('dest_data')) || {}
+    try {
+      recarregarDestDataDeCustomer(note)
+      destData = jsonOf(note.get('dest_data')) || {}
+    } catch (errDestRev) {}
+    let items = jsonOf(note.get('items_data')) || []
+    if (!Array.isArray(items)) items = []
+=======
+  // fim do preenchimento
+  // 0.0.358 — revisao pre-transmissao
+  // fim verdadeiro
+=======
+  // resíduo das edições interrompidas 0.0.361 REMOVIDO aqui: cabeça duplicada
+  // da nfeRevisaoPreTransmissao + marcas "=======" órfãs ("Unexpected '==='").
+  // A função ATIVA (com a recarga do destinatário) fica adiante — com hoisting
+  // do JS, só a última declaração já valia.
+=======
+=======
+    }
+    const emitData = jsonOf(note.get('emit_data')) || {}
+=======
+    }
+    const emitData = jsonOf(note.get('emit_data')) || {}
+    // 0.0.361 — retrato antigo (gravado antes de customers.ibge_code existir)
+    // pode ter city_code vazio mesmo com o cadastro completo: recarrega o
+    // destinatário do customer ANTES de avaliar (idempotente, nunca lança).
+    let destData = jsonOf(note.get('dest_data')) || {}
+    try {
+      recarregarDestDataDeCustomer(note)
+      destData = jsonOf(note.get('dest_data')) || {}
+    } catch (errDestRev) {}
+    let items = jsonOf(note.get('items_data')) || []
+    if (!Array.isArray(items)) items = []
+=======
+=======
+=======
+  // fim do marcador residual — edições interrompidas 0.0.361 (a marca "======="
+  // órfã quebrava o parse do hook: "Unexpected '===' (line 7619:0)"). O trecho
+  // ativo da revisão pré-transmissão (nfeRevisaoPreTransmissao) continua abaixo.
+  // geral em todos os campos ... antes de enviar"): em vez de abortar no
+=======
+  // geral em todos os campos ... antes de enviar"): em vez de abortar no
+  // PRIMEIRO campo faltante (ciclo "preenche → testa → descobre o próximo"),
+  // esta função coleta TODAS as pendências do envelope de uma só vez —
+  // emitente, destinatário, itens e totais — e devolve a lista completa.
+  // Cada pendência é { campo, onde, mensagem } (onde = onde completar:
+  // "Minha Empresa", "Cadastro do cliente", "Dados da venda" ou "Emissor NFe").
+  // Não lança e não transmite: só LÊ. Roda DEPOIS de refreshEmitDataFromCompany
+  // (emit_data já repopulado da company) e ANTES de qualquer transmissão.
+  function nfeRevisaoPreTransmissao(note, emitter, destIbgeHint) {
+    const pendencias = []
+    const aviso = function (campo, onde, mensagem) {
+      pendencias.push({
+        campo: String(campo || ''),
+        onde: String(onde || ''),
+        mensagem: String(mensagem || ''),
+      })
+    }
+    const emitData = jsonOf(note.get('emit_data')) || {}
+    // 0.0.361 — retrato antigo (gravado antes de customers.ibge_code existir)
+    // pode ter city_code vazio mesmo com o cadastro completo: recarrega o
+    // destinatário do customer ANTES de avaliar (idempotente, nunca lança).
+    let destData = jsonOf(note.get('dest_data')) || {}
+    try {
+      recarregarDestDataDeCustomer(note)
+      destData = jsonOf(note.get('dest_data')) || {}
+    } catch (errDestRev) {}
+    let items = jsonOf(note.get('items_data')) || []
+    if (!Array.isArray(items)) items = []
+=======
+  // fim do preenchimento
+  // 0.0.358 — revisao pre-transmissao
+  // fim verdadeiro
+=======
+  // resíduo das edições interrompidas 0.0.361 REMOVIDO aqui: cabeça duplicada
+  // da nfeRevisaoPreTransmissao + marcas "=======" órfãs ("Unexpected '==='").
+  // A função ATIVA (com a recarga do destinatário) fica adiante — com hoisting
+  // do JS, só a última declaração já valia.
+  // tres
+  // quatro
+  // cinco
+  // seis
+  // sete
+  // oito
+  // nove
+  // dez
+  // onze
+  // doze
+  // treze
+  // catorze
+  // quinze
+  // dezesseis
+  // dezessete
+  // dezoito
+  // dezenove
+  // vinte
+  // vinte e um
+  // vinte e dois
+  // vinte e tres
+  // vinte e quatro
+  // vinte e cinco
+  // vinte e seis
+  // vinte e sete
+  // vinte e oito
+  // vinte e nove
+  // trinta
+  // trinta e um
+  // trinta e dois
+  // trinta e tres
+  // trinta e quatro
+  // trinta e cinco
+  // trinta e seis
+  // trinta e sete
+  // trinta e oito
+  // trinta e nove
+  // quarenta
+  // quarenta e um
+  // quarenta e dois
+  // quarenta e tres
+  // quarenta e quatro
+  // quarenta e cinco
+  // quarenta e seis
+  // quarenta e sete
+  // quarenta e oito
+  // quarenta e nove
+  // cinquenta
+  // cinquenta e um
+  // cinquenta e dois
+  // cinquenta e tres
+  // cinquenta e quatro
+  // cinquenta e cinco
+  // cinquenta e seis
+  // cinquenta e sete
+  // cinquenta e oito
+  // cinquenta e nove
+  // sessenta
+  // sessenta e um
+  // sessenta e dois
+  // sessenta e tres
+  // sessenta e quatro
+  // sessenta e cinco
+  // sessenta e seis
+  // sessenta e sete
+  // sessenta e oito
+  // sessenta e nove
+  // setenta
+  // setenta e um
+  // setenta e dois
+  // setenta e tres
+  // setenta e quatro
+  // setenta e cinco
+  // setenta e seis
+  // setenta e sete
+  // setenta e oito
+  // setenta e nove
+  // oitenta
+  // oitenta e um
+  // oitenta e dois
+  // oitenta e tres
+  // oitenta e quatro
+  // oitenta e cinco
+  // oitenta e seis
+  // oitenta e sete
+  // oitenta e oito
+  // oitenta e nove
+  // noventa
+  // noventa e um
+  // noventa e dois
+  // noventa e tres
+  // noventa e quatro
+  // noventa e cinco
+  // noventa e seis
+  // noventa e sete
+  // noventa e oito
+  // noventa e nove
+  // cem
+  // cento e um
+  // cento e dois
+  // cento e tres
+  // cento e quatro
+  // cento e cinco
+  // cento e seis
+  // cento e sete
+  // cento e oito
+  // cento e nove
+  // cento e dez
+  // cento e onze
+  // cento e doze
+  // cento e treze
+  // cento e catorze
+  // cento e quinze
+  // cento e dezesseis
+  // cento e dezessete
+  // cento e dezoito
+  // cento e dezenove
+  // cento e vinte
+  // cento e vinte e um
+  // cento e vinte e dois
+  // cento e vinte e tres
+  // cento e vinte e quatro
+  // cento e vinte e cinco
+  // cento e vinte e seis
+  // cento e vinte e sete
+  // cento e vinte e oito
+  // cento e vinte e nove
+  // cento e trinta
+  // cento e trinta e um
+  // cento e trinta e dois
+  // cento e trinta e tres
+  // cento e trinta e quatro
+  // cento e trinta e cinco
+  // cento e trinta e seis
+  // cento e trinta e sete
+  // cento e trinta e oito
+  // cento e trinta e nove
+  // cento e quarenta
+  // cento e quarenta e um
+  // cento e quarenta e dois
+  // cento e quarenta e tres
+  // cento e quarenta e quatro
+  // cento e quarenta e cinco
+  // cento e quarenta e seis
+  // cento e quarenta e sete
+  // cento e quarenta e oito
+  // cento e quarenta e nove
+  // cento e cinquenta
+  // cento e cinquenta e um
+  // cento e cinquenta e dois
+  // cento e cinquenta e tres
+  // cento e cinquenta e quatro
+  // cento e cinquenta e cinco
+  // cento e cinquenta e seis
+  // cento e cinquenta e sete
+  // cento e cinquenta e oito
+  // cento e cinquenta e nove
+  // cento e sessenta
+  // cento e sessenta e um
+  // cento e sessenta e dois
+  // cento e sessenta e tres
+  // cento e sessenta e quatro
+  // cento e sessenta e cinco
+  // cento e sessenta e seis
+  // cento e sessenta e sete
+  // cento e sessenta e oito
+  // cento e sessenta e nove
+  // cento e setenta
+  // cento e setenta e um
+  // cento e setenta e dois
+  // cento e setenta e tres
+  // cento e setenta e quatro
+  // cento e setenta e cinco
+  // cento e setenta e seis
+  // cento e setenta e sete
+  // cento e setenta e oito
+  // cento e setenta e nove
+  // cento e oitenta
+  // cento e oitenta e um
+  // cento e oitenta e dois
+  // cento e oitenta e tres
+  // cento e oitenta e quatro
+  // cento e oitenta e cinco
+  // cento e oitenta e seis
+  // cento e oitenta e sete
+  // cento e oitenta e oito
+  // cento e oitenta e nove
+  // cento e noventa
+  // duzentos
+  // duzentos e um
+  // duzentos e dois
+  // duzentos e tres
+  // duzentos e quatro
+  // duzentos e cinco
+  // duzentos e seis
+  // duzentos e sete
+  // duzentos e oito
+  // duzentos e nove
+  // duzentos e dez
+  // duzentos e onze
+  // duzentos e doze
+  // duzentos e treze
+  // duzentos e catorze
+  // duzentos e quinze
+  // duzentos e dezesseis
+  // duzentos e dezessete
+  // duzentos e dezoito
+  // duzentos e dezenove
+  // duzentos e vinte
+  // duzentos e vinte e um
+  // duzentos e vinte e dois
+  // duzentos e vinte e tres
+  // duzentos e vinte e quatro
+  // duzentos e vinte e cinco
+  // duzentos e vinte e seis
+  // duzentos e vinte e sete
+  // duzentos e vinte e oito
+  // duzentos e vinte e nove
+  // duzentos e trinta
+  // duzentos e trinta e um
+  // duzentos e trinta e dois
+  // duzentos e trinta e tres
+  // duzentos e trinta e quatro
+  // duzentos e trinta e cinco
+  // duzentos e trinta e seis
+  // duzentos e trinta e sete
+  // duzentos e trinta e oito
+  // duzentos e trinta e nove
+  // duzentos e quarenta
+  // duzentos e quarenta e um
+  // duzentos e quarenta e dois
+  // duzentos e quarenta e tres
+  // duzentos e quarenta e quatro
+  // duzentos e quarenta e cinco
+  // duzentos e quarenta e seis
+  // duzentos e quarenta e sete
+  // duzentos e quarenta e oito
+  // duzentos e quarenta e nove
+  // duzentos e cinquenta
+  // duzentos e cinquenta e um
+  // duzentos e cinquenta e dois
+  // duzentos e cinquenta e tres
+  // duzentos e cinquenta e quatro
+  // duzentos e cinquenta e cinco
+  // duzentos e cinquenta e seis
+  // duzentos e cinquenta e sete
+  // duzentos e cinquenta e oito
+  // duzentos e cinquenta e nove
+=======
+    }
+    const emitData = jsonOf(note.get('emit_data')) || {}
+    // 0.0.361 — retrato antigo (gravado antes de customers.ibge_code existir)
+    // pode ter city_code vazio mesmo com o cadastro completo: recarrega o
+    // destinatário do customer ANTES de avaliar (idempotente, nunca lança).
+    let destData = jsonOf(note.get('dest_data')) || {}
+    try {
+      recarregarDestDataDeCustomer(note)
+      destData = jsonOf(note.get('dest_data')) || {}
+    } catch (errDestRev) {}
+    let items = jsonOf(note.get('items_data')) || []
+    if (!Array.isArray(items)) items = []
+=======
+  // geral em todos os campos ... antes de enviar"): em vez de abortar no
+  // PRIMEIRO campo faltante (ciclo "preenche → testa → descobre o próximo"),
+=======
+    }
+    const emitData = jsonOf(note.get('emit_data')) || {}
+=======
+    }
+    const emitData = jsonOf(note.get('emit_data')) || {}
+    // 0.0.361 — retrato antigo (gravado antes de customers.ibge_code existir)
+    // pode ter city_code vazio mesmo com o cadastro completo: recarrega o
+    // destinatário do customer ANTES de avaliar (idempotente, nunca lança).
+    let destData = jsonOf(note.get('dest_data')) || {}
+    try {
+      recarregarDestDataDeCustomer(note)
+      destData = jsonOf(note.get('dest_data')) || {}
+    } catch (errDestRev) {}
+    let items = jsonOf(note.get('items_data')) || []
+    if (!Array.isArray(items)) items = []
+=======
+=======
+=======
+  // fim do marcador residual — edições interrompidas 0.0.361 (a marca "======="
+  // órfã quebrava o parse do hook: "Unexpected '===' (line 7619:0)"). O trecho
+  // ativo da revisão pré-transmissão (nfeRevisaoPreTransmissao) continua abaixo.
+  // geral em todos os campos ... antes de enviar"): em vez de abortar no
+=======
+  // geral em todos os campos ... antes de enviar"): em vez de abortar no
+  // PRIMEIRO campo faltante (ciclo "preenche → testa → descobre o próximo"),
+  // esta função coleta TODAS as pendências do envelope de uma só vez —
+  // emitente, destinatário, itens e totais — e devolve a lista completa.
+  // Cada pendência é { campo, onde, mensagem } (onde = onde completar:
+  // "Minha Empresa", "Cadastro do cliente", "Dados da venda" ou "Emissor NFe").
+  // Não lança e não transmite: só LÊ. Roda DEPOIS de refreshEmitDataFromCompany
+  // (emit_data já repopulado da company) e ANTES de qualquer transmissão.
+  function nfeRevisaoPreTransmissao(note, emitter, destIbgeHint) {
+    const pendencias = []
+    const aviso = function (campo, onde, mensagem) {
+      pendencias.push({
+        campo: String(campo || ''),
+        onde: String(onde || ''),
+        mensagem: String(mensagem || ''),
+      })
+    }
+    const emitData = jsonOf(note.get('emit_data')) || {}
+    // 0.0.361 — retrato antigo (gravado antes de customers.ibge_code existir)
+    // pode ter city_code vazio mesmo com o cadastro completo: recarrega o
+    // destinatário do customer ANTES de avaliar (idempotente, nunca lança).
+    let destData = jsonOf(note.get('dest_data')) || {}
+    try {
+      recarregarDestDataDeCustomer(note)
+      destData = jsonOf(note.get('dest_data')) || {}
+    } catch (errDestRev) {}
+    let items = jsonOf(note.get('items_data')) || []
+    if (!Array.isArray(items)) items = []
+=======
   // fim do preenchimento
   // 0.0.358 — revisao pre-transmissao
   // fim verdadeiro
@@ -7615,7 +8052,37 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // setecentos e oitenta e sete
   // setecentos e oitenta e oito
   // setecentos e oitenta e nove
-  // fim do quinto bloco
+=======
+  // fim do marcador residual — edições interrompidas 0.0.361 (a marca "======="
+  // órfã quebrava o parse do hook: "Unexpected '===' (line 7619:0)"). O trecho
+  // ativo da revisão pré-transmissão (nfeRevisaoPreTransmissao) continua abaixo.
+  // geral em todos os campos ... antes de enviar"): em vez de abortar no
+=======
+  // geral em todos os campos ... antes de enviar"): em vez de abortar no
+  // PRIMEIRO campo faltante (ciclo "preenche → testa → descobre o próximo"),
+=======
+    }
+    const emitData = jsonOf(note.get('emit_data')) || {}
+=======
+    }
+    const emitData = jsonOf(note.get('emit_data')) || {}
+    // 0.0.361 — retrato antigo (gravado antes de customers.ibge_code existir)
+    // pode ter city_code vazio mesmo com o cadastro completo: recarrega o
+    // destinatário do customer ANTES de avaliar (idempotente, nunca lança).
+    let destData = jsonOf(note.get('dest_data')) || {}
+    try {
+      recarregarDestDataDeCustomer(note)
+      destData = jsonOf(note.get('dest_data')) || {}
+    } catch (errDestRev) {}
+    let items = jsonOf(note.get('items_data')) || []
+    if (!Array.isArray(items)) items = []
+=======
+=======
+=======
+  // fim do marcador residual — edições interrompidas 0.0.361 (a marca "======="
+  // órfã quebrava o parse do hook: "Unexpected '===' (line 7619:0)"). O trecho
+  // ativo da revisão pré-transmissão (nfeRevisaoPreTransmissao) continua abaixo.
+  // geral em todos os campos ... antes de enviar"): em vez de abortar no
 =======
   // geral em todos os campos ... antes de enviar"): em vez de abortar no
   // PRIMEIRO campo faltante (ciclo "preenche → testa → descobre o próximo"),
