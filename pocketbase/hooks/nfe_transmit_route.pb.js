@@ -2642,6 +2642,21 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           break
         }
       }
+      if (!code) {
+        // 0.0.353 — a comparação já é trim+uppercase+sem acentos (ibgeDeacc)
+        // nos DOIS lados; quando NÃO bate, registra o tamanho da resposta para
+        // diferenciar "nome não achado" de "BrasilAPI voltou vazia/bloqueada"
+        // (caso real 0.0.351: FORTALEZA/CE abortou sem NENHUM log aqui).
+        console.log(
+          '[nfe-transmit] IBGE lookup sem match: busca normalizada="' +
+            nameKey +
+            '" (uf=' +
+            ufKey +
+            ', municipios na resposta=' +
+            (list.length || 0) +
+            ')',
+        )
+      }
     } catch (errIbge) {
       console.log(
         '[nfe-transmit] IBGE lookup falhou (' +
@@ -2676,6 +2691,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         String(city || '') +
         '"/UF="' +
         String(uf || '') +
+        '", busca normalizada="' +
+        ibgeDeacc(city) +
         '", city_code bruto="' +
         String(cityCode || '') +
         '") — emissão ABORTADA antes de transmitir (cMunFG/cMun exigem o código IBGE de 7 dígitos). Preencha a cidade e a UF do ' +
@@ -2884,14 +2901,28 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     let cMunBruto = String(emitData.city_code || '').trim()
     let cMunCity = String(emitData.city || '').trim()
     let cMunUf = String(emitData.uf || '').trim()
-    if (!cMunCity) {
-      // 0.0.351 — último recurso do emitente: cidade/UF no cadastro da company
+    if (!cMunCity || !/^\d{7}$/.test(onlyDigits(cMunBruto))) {
+      // 0.0.353 — último recurso do emitente AMPLIADO: cidade/UF E ibge_code
+      // no cadastro da company (colunas da migration 0087, backfill
+      // Fortaleza/CE/2304400). O ibge_code resolve SEM REDE: o aborte de
+      // 0.0.351 em FORTALEZA/CE aconteceu com a empresa JÁ cadastrada — a
+      // busca por nome (que já era case/acento-insensível via ibgeDeacc)
+      // falhou porque a BrasilAPI não respondeu na VM, não por comparação.
       try {
         const compMunId = String(note.get('company') || '')
         const compMun = compMunId ? $app.findRecordById('companies', compMunId) : null
         if (compMun) {
-          cMunCity = String(compMun.get('city') || '').trim()
+          if (!cMunCity) cMunCity = String(compMun.get('city') || '').trim()
           if (!cMunUf) cMunUf = String(compMun.get('state') || '').trim()
+          const compIbge = onlyDigits(String(compMun.get('ibge_code') || ''))
+          if (!/^\d{7}$/.test(onlyDigits(cMunBruto)) && /^\d{7}$/.test(compIbge)) {
+            cMunBruto = compIbge
+            console.log(
+              '[nfe-transmit] cMunFG: city_code vazio/inválido — usando ibge_code da company (' +
+                compIbge +
+                ')',
+            )
+          }
         }
       } catch (errMunComp) {}
     }
@@ -3091,6 +3122,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       serie: serie,
       cMunBruto: cMunBruto,
       cMunCity: cMunCity,
+      // 0.0.353 — nome normalizado (ibgeDeacc: trim+uppercase+sem acentos)
+      // efetivamente usado na busca na tabela IBGE — vai à EVIDENCIA do diag
+      cMunNormalizada: ibgeDeacc(cMunCity),
     }
   }
 
@@ -9050,7 +9084,31 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         diagAb.set('status', 'abortado no buildNfeXml')
         diagAb.set('exit', 'nenhuma transmissão à SEFAZ')
         diagAb.set('detail', String(errXml.message || errXml).slice(0, 19000))
-        diagAb.set('verdict', String(errXml.message || errXml).slice(0, 19000))
+        // 0.0.353 — evidência da normalização aplicada na busca (ibgeDeacc:
+        // trim+uppercase+sem acentos) mesmo no aborte: prova o nome EXATO que
+        // foi batido na tabela IBGE (releitura do emit_data da nota).
+        let abNormEv = ''
+        try {
+          const abEmit = jsonOf(note.get('emit_data')) || {}
+          const abCity = String(abEmit.city || '').trim()
+          abNormEv =
+            'EVIDENCIA cMunFG normalize: cidade="' +
+            abCity +
+            '" → normalizada="' +
+            ibgeDeacc(abCity) +
+            '" (UF="' +
+            String(abEmit.uf || '') +
+            '", city_code bruto="' +
+            String(abEmit.city_code || '') +
+            '")'
+        } catch (errAbNorm) {
+          abNormEv =
+            'EVIDENCIA cMunFG normalize: leitura falhou — ' + String(errAbNorm).slice(0, 80)
+        }
+        diagAb.set(
+          'verdict',
+          (abNormEv + ' || ' + String(errXml.message || errXml)).slice(0, 19000),
+        )
         $app.save(diagAb)
       } catch (errDiagAb) {
         console.log(
@@ -9479,6 +9537,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               String((xmlOut && xmlOut.cMunBruto) || '') +
               '" cidade="' +
               String((xmlOut && xmlOut.cMunCity) || '') +
+              '" → normalizada="' +
+              String((xmlOut && xmlOut.cMunNormalizada) || '') +
               '" → emitida <cMunFG>' +
               cmVal +
               '</cMunFG>' +
