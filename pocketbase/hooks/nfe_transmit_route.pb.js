@@ -2598,6 +2598,50 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               '" não é código IBGE de 7 dígitos (TCodMunIBGE do leiaute 4.00)',
           )
         }
+        // --- 6g) <xBairro> (enderEmit/enderDest): TTexto do XSD 4.00 = 1-60
+        // chars, SEM caracteres de controle — cStat 225 nomeando
+        // emit/enderEmit/xBairro (print 2026-12-28 08:39, verAplic
+        // SVRS2612221403). Mesmo estilo dos itens 6d/6e/6f; o resultado
+        // continua indo ao modal pela resposta da rota.
+        const xbM = enderM[0].match(/<xBairro>([^<]*)<\/xBairro>/)
+        if (!xbM) {
+          violations.push(
+            'tag obrigatória ausente em <' +
+              enders[eni].tag +
+              '> (' +
+              enders[eni].papel +
+              '): <xBairro>',
+          )
+        } else {
+          const xv = String(xbM[1] || '')
+          if (!xv.trim()) {
+            violations.push(
+              'valor obrigatório em <' +
+                enders[eni].tag +
+                '> (' +
+                enders[eni].papel +
+                '): <xBairro> VAZIO (TTexto 4.00 exige 1-60 chars) — preencha o bairro no cadastro',
+            )
+          } else if (/[\u0000-\u001F\u007F]/.test(xv)) {
+            violations.push(
+              'valor mal formado em <' +
+                enders[eni].tag +
+                '> (' +
+                enders[eni].papel +
+                '): <xBairro> contém caracteres de controle',
+            )
+          } else if (xv.length > 60) {
+            violations.push(
+              'valor fora da faixa em <' +
+                enders[eni].tag +
+                '> (' +
+                enders[eni].papel +
+                '): <xBairro> com ' +
+                xv.length +
+                ' chars (TTexto 4.00: máximo 60)',
+            )
+          }
+        }
       }
     }
 
@@ -3136,6 +3180,79 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     xml += '<procEmi>0</procEmi><verProc>Adomnis-1.0</verProc>'
     xml += '</ide>'
 
+    // 0.0.357 — xBairro do emitente (cStat 225 em
+    // envNFe/NFe[1]/infNFe/emit/enderEmit/xBairro, print 2026-12-28 08:39,
+    // verAplic SVRS2612221403): sanitização EXPLÍCITA com log bruto→emitido —
+    // o TTexto do XSD 4.00 exige 1-60 chars SEM caracteres de controle (tag
+    // vazia = rejeição 225 garantida). Fonte = emit_data.district da nota;
+    // vazio → fallback defensivo no cadastro da company (coluna neighborhood
+    // quando existir; senão split do endereço legado "rua, nº, bairro");
+    // NADA resolveu → ABORTA ANTES de transmitir com instrução clara (mesmo
+    // padrão da guarda do cMunFG da 0.0.351).
+    let xBairroBruto = String(emitData.district || '')
+    if (!xBairroBruto.trim()) {
+      try {
+        const compBairroId = String(note.get('company') || '')
+        const compBairro = compBairroId ? $app.findRecordById('companies', compBairroId) : null
+        if (compBairro) {
+          const nb = String(compBairro.get('neighborhood') || '').trim()
+          if (nb) {
+            xBairroBruto = nb
+            console.log(
+              '[nfe-transmit] xBairro: emit_data.district vazio — usando company.neighborhood ("' +
+                nb +
+                '")',
+            )
+          } else {
+            const compEndB = String(compBairro.get('endereco') || '')
+            const endPartsB = compEndB.split(',').map(function (s) {
+              return s.trim()
+            })
+            if (endPartsB.length > 2 && endPartsB[2]) {
+              xBairroBruto = endPartsB.slice(2).join(', ')
+              console.log(
+                '[nfe-transmit] xBairro: emit_data.district vazio e sem neighborhood — split do endereço legado ("' +
+                  xBairroBruto +
+                  '")',
+              )
+            }
+          }
+        }
+      } catch (errBairroComp) {
+        console.log(
+          '[nfe-transmit] xBairro: fallback no cadastro da company falhou (seguindo): ' +
+            String(
+              (errBairroComp && (errBairroComp.message || errBairroComp)) || errBairroComp,
+            ).slice(0, 120),
+        )
+      }
+    }
+    const xBairroEmitido = xBairroBruto
+      .replace(/[\u0000-\u001F\u007F\u00A0\u200B]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    console.log(
+      '[nfe-transmit] xBairro do emitente: bruto="' +
+        xBairroBruto +
+        '" → emitida <xBairro>' +
+        xBairroEmitido +
+        '</xBairro> (TTexto 4.00: 1-60 chars, sem caracteres de controle)',
+    )
+    if (!xBairroEmitido) {
+      throw new Error(
+        'Bairro do emitente não preenchido — complete o endereço em Minha Empresa (fonte emit_data.district bruta vazia e sem bairro no cadastro da empresa) — emissão ABORTADA antes de transmitir (xBairro é obrigatório no enderEmit do leiaute 4.00).',
+      )
+    }
+    if (xBairroEmitido.length > 60) {
+      throw new Error(
+        'Bairro do emitente com ' +
+          xBairroEmitido.length +
+          ' caracteres (máximo 60 do TTexto do leiaute 4.00): "' +
+          xBairroEmitido.slice(0, 60) +
+          '..." — complete/corrija o endereço em Minha Empresa — emissão ABORTADA antes de transmitir.',
+      )
+    }
+
     // emit
     xml += '<emit>'
     xml += '<CNPJ>' + cnpjEmit + '</CNPJ>'
@@ -3144,7 +3261,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     xml += '<xLgr>' + xmlEsc(emitData.street || '') + '</xLgr>'
     xml += '<nro>' + xmlEsc(emitData.number || 'S/N') + '</nro>'
     if (emitData.complement) xml += '<xCpl>' + xmlEsc(emitData.complement) + '</xCpl>'
-    xml += '<xBairro>' + xmlEsc(emitData.district || '') + '</xBairro>'
+    xml += '<xBairro>' + xmlEsc(xBairroEmitido) + '</xBairro>'
     xml += '<cMun>' + xmlEsc(cMunEmit) + '</cMun>'
     xml += '<xMun>' + xmlEsc(emitData.city || '') + '</xMun>'
     xml += '<UF>' + xmlEsc(emitData.uf || '') + '</UF>'
@@ -3359,6 +3476,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       tpAmbBruto: tpAmbBruto,
       tpAmbEmitido: tpAmb,
       cDVEmitido: dv,
+      // 0.0.357 — evidência do xBairro do emitente (bruto do cadastro → emitida)
+      xBairroBruto: xBairroBruto,
+      xBairroEmitido: xBairroEmitido,
     }
   }
 
@@ -9931,6 +10051,32 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         } catch (errTpEv) {
           tpambEvid = 'EVIDENCIA tpAmb: leitura falhou — ' + String(errTpEv).slice(0, 80)
         }
+        // 0.0.357 — EVIDENCIA xBairro (bruto do cadastro → emitida): o valor
+        // EXATO que saiu na tag <xBairro> do XML gerado (primeira ocorrência =
+        // enderEmit do emitente), com o bruto da fonte (emit_data.district +
+        // fallback company) — prova que o bairro saiu preenchido e sanitizado.
+        let xbairroEvid = ''
+        try {
+          const xbTagM = String(xmlOut && xmlOut.xml ? xmlOut.xml : '').match(
+            /<xBairro>([^<]*)<\/xBairro>/,
+          )
+          const xbVal = xbTagM ? String(xbTagM[1] || '') : ''
+          if (!xbTagM) {
+            xbairroEvid = 'EVIDENCIA xBairro: tag <xBairro> AUSENTE no XML gerado'
+          } else {
+            const xbOk =
+              xbVal.length >= 1 && xbVal.length <= 60 && !/[\u0000-\u001F\u007F]/.test(xbVal)
+            xbairroEvid =
+              'EVIDENCIA xBairro: bruto emit_data.district="' +
+              String((xmlOut && xmlOut.xBairroBruto) || '') +
+              '" → emitida <xBairro>' +
+              xbVal +
+              '</xBairro>' +
+              (xbOk ? ' (OK, 1-60 chars, sem caracteres de controle)' : ' (MAL FORMADO)')
+          }
+        } catch (errXbEv) {
+          xbairroEvid = 'EVIDENCIA xBairro: leitura falhou — ' + String(errXbEv).slice(0, 80)
+        }
         const diagRec = new Record(diagCol)
         diagRec.set('company', String(note.get('company') || companyId || ''))
         diagRec.set('test', 'REJEICAO-SEFAZ (0.0.344 captura integral do retorno)')
@@ -9959,6 +10105,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             cmunDestEvid +
             ' || ' +
             tpambEvid +
+            ' || ' +
+            xbairroEvid +
             ' || Lint leiaute 4.00: ' +
             lintStr +
             ' || ' +
@@ -10020,7 +10168,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 // pb_hooks): aparece no stream 'hooks' a cada load/deploy e prova que este
 // arquivo compilou na JSVM com a rota registrada (ausência de 'Invalid module').
 console.log(
-  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.356: CAUSA RAIZ da 225 em ide/tpAmb CORRIGIDA — o XSD exige a sequence ide = ... tpEmis, cDV, tpAmb ... e o gerador NUNCA emitia <cDV> (DV existia só no Id da chave); com o cDV faltando o validador achava <tpAmb> onde esperava <cDV> e nomeava ide/tpAmb mesmo com o valor válido — agora <cDV>' +
+  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.357: xBairro do emitente (cStat 225 em emit/enderEmit/xBairro, print 2026-12-28 08:39): sanitizado (trim + caracteres de controle/NBSP/zero-width → espaço + colapso de espaços; TTexto 4.00 = 1-60 chars) com fonte emit_data.district → fallback company.neighborhood → split do endereço legado + guarda ABORTA antes de transmitir quando VAZIO ("Bairro do emitente não preenchido — complete o endereço em Minha Empresa") + lint 6g valida <xBairro> de enderEmit/enderDest (obrigatório, 1-60 chars, sem controle) + EVIDENCIA xBairro (bruto→emitida) no verdict do nfe_diag; 0.0.356: CAUSA RAIZ da 225 em ide/tpAmb CORRIGIDA — o XSD exige a sequence ide = ... tpEmis, cDV, tpAmb ... e o gerador NUNCA emitia <cDV> (DV existia só no Id da chave); com o cDV faltando o validador achava <tpAmb> onde esperava <cDV> e nomeava ide/tpAmb mesmo com o valor válido — agora <cDV>' +
     ' entra com o dígito da chave (nfeAccessKeyDV) + tpAmb SANITIZADO (bruto do emissor → inteiro 1|2, default 2, log bruto→emitido) + guarda ABORTA antes de transmitir se não resolver 1|2 + lint 6e/6f valida <tpAmb> (só 1|2) e <cDV> (1 dígito, obrigatório na sequence) + EVIDENCIA tpAmb/cDV (bruto→emitida) no verdict do nfe_diag; 0.0.354: DESTINATÁRIO na MESMA cascata do emitente (city_code do dest_data → hint customers.ibge_code (se a coluna existir) → tabela IBGE UF+nome com ibgeDeacc dos 2 lados em DUAS fontes de rede (BrasilAPI + servicodados.ibge.gov.br); resposta IBGE lida como TEXTO e JSON.parse — $http.send devolve body como slice de bytes do Go e o round-trip podia virar {} com corpo grande, causando "municipios na resposta=0" e aborte em FORTALEZA/CE) + EVIDENCIA cMun dest (bruto→normalizada→emitida) no verdict do nfe_diag, distinguindo cidade/UF vazia de grafia não encontrada; 0.0.351: cMunFG/cMun SEMPRE com o código IBGE de EXATAMENTE 7 dígitos (TCodMunIBGE: city_code válido → tabela IBGE por UF+nome; NÃO resolveu → emissão ABORTA antes de transmitir com "município X/UF Y não encontrado na tabela IBGE" — caso real: emit_data com city="" gravava <cMunFG></cMunFG> vazio → cStat 225 em ide/cMunFG) + lint do <cMunFG>/<cMun> (7 dígitos, 2 primeiros = cUF) + EVIDENCIA cMunFG (bruto→emitida) no verdict do nfe_diag; 0.0.350: nNF na TAG <nNF> como INTEIRO sem zeros à esquerda (pad(numero,9)="000000001" era cStat 225 em ide/nNF — TNF 4.00 exige 0|[1-9][0-9]{0,8}, faixa 1-999999999; a CHAVE mantém 9 dígitos fixos e usa cNF aleatório, não o nNF) + lint do <nNF> + EVIDENCIA nNF (bruto→emitido) no verdict do nfe_diag; 0.0.349: ID do <infNFe> corrigido (cStat 215 genérico + lint "Id não é NFe+44 dígitos": a 0.0.348 tirou o zero à esquerda da TAG <serie> mas a chave de acesso seguia o mesmo valor → chave de 43 dígitos → chave volta a pad(serie,3), tag <serie> continua sem máscara) + guarda de 44 dígitos antes de transmitir + EVIDENCIA Id (bruto→emitido) no verdict do nfe_diag; 0.0.348: SÉRIE na tag sem zeros à esquerda + lint do <serie>; 0.0.347: lint CORRIGIDO (childrenOf); 0.0.346: LINT do leiaute 4.00 antes da transmissão; 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
 )
 
