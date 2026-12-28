@@ -2610,6 +2610,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   const ibgeCityCache = {}
   const ibgeDeacc = (s) =>
     String(s || '')
+      // 0.0.354 — replace com \u00A0 (espaço não-quebrável) e \u200B (zero-width):
+      // valores colados de planilha/site sobrevivem ao trim() com NBSP nas
+      // pontas — sem esta etapa, "Fortaleza\u00A0" ≠ "FORTALEZA" e a busca
+      // aborta por grafia inexistente.
+      .replace(/[\u00A0\u200B]/g, ' ')
       .replace(/[ÀÁÂÃÄÅàáâãäå]/g, 'a')
       .replace(/[ÉÈÊËéèêë]/g, 'e')
       .replace(/[ÍÌÎÏíìîï]/g, 'i')
@@ -2618,6 +2623,32 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       .replace(/[Çç]/g, 'c')
       .toUpperCase()
       .trim()
+  // 0.0.354 — resposta do IBGE como TEXTO: $http.send na JSVM devolve body como
+  // slice de bytes do Go; jsonOf round-tripa mas PODE virar {} (objeto, não
+  // array) em corpo grande (a lista inteira de municípios da UF) — caso real
+  // 0.0.354: 'municipios na resposta=0' com a BrasilAPI respondendo 200 OK
+  // (Fortaleza/CE abortou com a tabela acessível pelo navegador). String()
+  // direto e JSON.parse SEMPRE — nunca confiar o array ao round-trip.
+  function ibgeListFromHttp(r) {
+    const b = r && r.body
+    let txt = ''
+    if (typeof b === 'string') txt = b
+    else if (b && typeof b.length === 'number') {
+      try {
+        for (let i = 0; i < b.length; i++) txt += String.fromCharCode(b[i])
+      } catch (errByte) {
+        txt = String(b || '')
+      }
+    } else txt = String(b || '')
+    const parsed = jsonOf(txt)
+    if (Array.isArray(parsed)) return parsed
+    // round-trip pode ter virado objeto: re-parse do texto
+    try {
+      const direct = JSON.parse(txt)
+      if (Array.isArray(direct)) return direct
+    } catch (errRe) {}
+    return []
+  }
   function ibgeMunicipioCodeOf(uf, cityName) {
     const ufKey = ibgeDeacc(uf)
     const nameKey = ibgeDeacc(cityName)
@@ -2625,30 +2656,76 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     const cacheKey = ufKey + ':' + nameKey
     if (ibgeCityCache[cacheKey] !== undefined) return ibgeCityCache[cacheKey]
     let code = ''
-    try {
-      const r = $http.send({
-        url: 'https://brasilapi.com.br/api/ibge/municipios/v1/' + ufKey + '?dados=basicos',
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        timeout: 20,
-      })
-      const list =
-        jsonOf(
-          typeof r.body === 'string' ? r.body : String(r.body && r.body.toString ? r.body : ''),
-        ) || []
-      for (let i = 0; i < list.length; i++) {
-        if (ibgeDeacc(list[i].nome) === nameKey) {
-          code = String(list[i].codigo_ibge || '').slice(0, 7)
-          break
+    let fontes = []
+    // 0.0.354 — DUAS fontes de rede: BrasilAPI (fonte do frontend, Minha
+    // Empresa) → IBGE servicodados (fonte oficial, independentes). Na VM a
+    // BrasilAPI já voltou vazia com 200 OK (municipios na resposta=0); com a
+    // segunda fonte, a busca por nome só aborta quando AMBAS falham.
+    const urlBrasil = 'https://brasilapi.com.br/api/ibge/municipios/v1/' + ufKey + '?dados=basicos'
+    const urlIbge = 'https://servicodados.ibge.gov.br/api/v1/localidades/municipios?orderBy=nome'
+    const fontesHttp = [
+      {
+        url: urlBrasil,
+        nome: 'BrasilAPI',
+        map: function (it) {
+          return {
+            nome: String((it && it.nome) || ''),
+            codigo: String((it && it.codigo_ibge) || '')
+              .replace(/\D/g, '')
+              .slice(0, 7),
+          }
+        },
+      },
+      {
+        url: urlIbge,
+        nome: 'IBGE servicodados',
+        map: function (it) {
+          // id do IBGE É o código de 7 dígitos; filtra pela UF quando presente
+          const ufSigla =
+            (it &&
+              it.microrregiao &&
+              it.microrregiao.mesorregiao &&
+              it.microrregiao.mesorregiao.UF &&
+              it.microrregiao.mesorregiao.UF.sigla) ||
+            ''
+          return {
+            nome: String((it && it.nome) || ''),
+            codigo: String((it && it.id) || '')
+              .replace(/\D/g, '')
+              .slice(0, 7),
+            uf: String(ufSigla || '').toUpperCase(),
+          }
+        },
+      },
+    ]
+    for (let f = 0; f < fontesHttp.length; f++) {
+      const fonte = fontesHttp[f]
+      try {
+        const r = $http.send({
+          url: fonte.url,
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          timeout: 20,
+        })
+        const raw = ibgeListFromHttp(r)
+        let list = []
+        for (let i = 0; i < raw.length; i++) {
+          const m = fonte.map(raw[i])
+          if (fonte.nome !== 'BrasilAPI' && m.uf && m.uf !== ufKey) continue
+          list.push(m)
         }
-      }
-      if (!code) {
-        // 0.0.353 — a comparação já é trim+uppercase+sem acentos (ibgeDeacc)
-        // nos DOIS lados; quando NÃO bate, registra o tamanho da resposta para
-        // diferenciar "nome não achado" de "BrasilAPI voltou vazia/bloqueada"
-        // (caso real 0.0.351: FORTALEZA/CE abortou sem NENHUM log aqui).
+        for (let i = 0; i < list.length; i++) {
+          if (ibgeDeacc(list[i].nome) === nameKey) {
+            code = String(list[i].codigo || '').slice(0, 7)
+            break
+          }
+        }
+        fontes.push(fonte.nome + '=' + list.length + ' municipios')
+        if (code) break
         console.log(
-          '[nfe-transmit] IBGE lookup sem match: busca normalizada="' +
+          '[nfe-transmit] IBGE lookup sem match em ' +
+            fonte.nome +
+            ': busca normalizada="' +
             nameKey +
             '" (uf=' +
             ufKey +
@@ -2656,18 +2733,32 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             (list.length || 0) +
             ')',
         )
+      } catch (errIbge) {
+        fontes.push(fonte.nome + '=FALHOU')
+        console.log(
+          '[nfe-transmit] IBGE lookup falhou em ' +
+            fonte.nome +
+            ' (' +
+            ufKey +
+            '/' +
+            nameKey +
+            '): ' +
+            String((errIbge && (errIbge.message || errIbge)) || errIbge).slice(0, 120),
+        )
       }
-    } catch (errIbge) {
-      console.log(
-        '[nfe-transmit] IBGE lookup falhou (' +
-          ufKey +
-          '/' +
-          nameKey +
-          '): ' +
-          String((errIbge && (errIbge.message || errIbge)) || errIbge).slice(0, 120),
-      )
     }
-    if (code) console.log('[nfe-transmit] IBGE lookup OK: ' + nameKey + '/' + ufKey + ' = ' + code)
+    if (code)
+      console.log(
+        '[nfe-transmit] IBGE lookup OK: ' +
+          nameKey +
+          '/' +
+          ufKey +
+          ' = ' +
+          code +
+          ' (' +
+          fontes.join('; ') +
+          ')',
+      )
     ibgeCityCache[cacheKey] = code
     return code
   }
@@ -2679,30 +2770,55 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // o catch do buildNfeXml registra o motivo no nfe_diag. Nunca emitir vazio:
   // <cMunFG></cMunFG> vazio era cStat 225 (print 2026-12-27 20:13, emit_data
   // real com city=""/city_code="").
+  // 0.0.354 — resolve o papel na MESMA cascata (emitente E destinatário):
+  // city_code/ibge_code válido de 7 dígitos do cadastro → tabela IBGE por
+  // UF+nome com ibgeDeacc nos DOIS lados (2 fontes de rede; aborta só quando
+  // AMBAS falham ou o nome não existe nelas).
   function resolveMunCode(uf, city, cityCode, papel) {
     const digits = onlyDigits(cityCode)
     if (/^\d{7}$/.test(digits)) return digits
-    const code = ibgeMunicipioCodeOf(uf, city)
+    const cityV = String(city || '').trim()
+    const ufV = String(uf || '').trim()
+    if (!cityV || !ufV) {
+      // cidade OU UF vazia: nada a buscar — mensagem DIFERENTE de "grafia não
+      // encontrada" (aceitação 3: distinguir cidade vazia de não achada)
+      throw new Error(
+        'Município do ' +
+          String(papel || 'emitente') +
+          ' SEM cidade ou UF no cadastro (cidade="' +
+          String(city || '') +
+          '"/UF="' +
+          String(uf || '') +
+          '", city_code bruto="' +
+          String(cityCode || '') +
+          '") — emissão ABORTADA antes de transmitir (cMunFG/cMun exigem o código IBGE de 7 dígitos). Preencha a cidade e a UF do ' +
+          String(papel || 'emitente') +
+          ' no cadastro e tente novamente.',
+      )
+    }
+    const code = ibgeMunicipioCodeOf(ufV, cityV)
     if (/^\d{7}$/.test(code)) return code
     throw new Error(
       'Município do ' +
         String(papel || 'emitente') +
         ' não encontrado na tabela IBGE (cidade="' +
-        String(city || '') +
+        cityV +
         '"/UF="' +
-        String(uf || '') +
+        ufV +
         '", busca normalizada="' +
-        ibgeDeacc(city) +
+        ibgeDeacc(cityV) +
         '", city_code bruto="' +
         String(cityCode || '') +
-        '") — emissão ABORTADA antes de transmitir (cMunFG/cMun exigem o código IBGE de 7 dígitos). Preencha a cidade e a UF do ' +
+        '") — o nome está preenchido mas NÃO bateu com nenhum município da tabela (BrasilAPI + IBGE oficial). Confira a GRAFIA da cidade no cadastro do ' +
         String(papel || 'emitente') +
-        ' no cadastro e tente novamente.',
+        ' e tente novamente — emissão ABORTADA antes de transmitir (cMunFG/cMun exigem o código IBGE de 7 dígitos).',
     )
   }
 
   // ---------- montagem do XML da NFe (leiaute 4.00) ----------
-  function buildNfeXml(note, emitter, ambiente) {
+  // destIbgeHint (0.0.354): customers.ibge_code lido pelo handler antes da
+  // chamada — atalho sem rede para o cMun do destinatário.
+  function buildNfeXml(note, emitter, ambiente, destIbgeHint) {
     const emitData = jsonOf(note.get('emit_data')) || {}
     const destData = jsonOf(note.get('dest_data')) || {}
     const items = jsonOf(note.get('items_data')) || []
@@ -3022,13 +3138,37 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       xml += '<xLgr>' + xmlEsc(destData.street || '') + '</xLgr>'
       xml += '<nro>' + xmlEsc(destData.number || 'S/N') + '</nro>'
       xml += '<xBairro>' + xmlEsc(destData.district || '') + '</xBairro>'
-      // 0.0.351 — cMun do destinatário: mesma regra defensiva do cMunFG (7
-      // dígitos IBGE; não resolveu → aborta antes de transmitir)
+      // 0.0.354 — cMun do destinatário: MESMA cascata do emitente (a 0.0.353
+      // resolvia o emitente por companies.ibge_code, mas o destinatário
+      // dependia SÓ da BrasilAPI — que na VM responde VAZIA: 'municipios na
+      // resposta=0' → aborte em FORTALEZA/CE). Cascata completa:
+      // city_code do cadastro → ibge_code do cadastro do cliente (hint) →
+      // tabela IBGE por UF+nome (2 fontes de rede) → aborta com msg clara.
+      let cMunDestBruto = String(destData.city_code || '').trim()
+      if (!/^\d{7}$/.test(onlyDigits(cMunDestBruto)) && destIbgeHint) {
+        cMunDestBruto = destIbgeHint
+        console.log(
+          '[nfe-transmit] cMun dest: city_code vazio/inválido — usando ibge_code do cadastro do cliente (' +
+            destIbgeHint +
+            ')',
+        )
+      }
       const cMunDest = resolveMunCode(
         String(destData.uf || '').trim(),
         String(destData.city || '').trim(),
-        String(destData.city_code || '').trim(),
+        cMunDestBruto,
         'destinatário',
+      )
+      console.log(
+        '[nfe-transmit] cMun do destinatário: bruto city_code="' +
+          cMunDestBruto +
+          '" cidade="' +
+          String(destData.city || '') +
+          '"/' +
+          String(destData.uf || '') +
+          ' → emitida <cMun>' +
+          cMunDest +
+          '</cMun> (IBGE 7 dígitos)',
       )
       xml += '<cMun>' + xmlEsc(cMunDest) + '</cMun>'
       xml += '<xMun>' + xmlEsc(destData.city || '') + '</xMun>'
@@ -3125,6 +3265,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // 0.0.353 — nome normalizado (ibgeDeacc: trim+uppercase+sem acentos)
       // efetivamente usado na busca na tabela IBGE — vai à EVIDENCIA do diag
       cMunNormalizada: ibgeDeacc(cMunCity),
+      // 0.0.354 — mesma evidência para o destinatário (bruto → emitida)
+      cMunDestBruto: cMunDestBruto,
+      cMunDestCity: String(destData.city || '').trim(),
+      cMunDestNormalizada: ibgeDeacc(String(destData.city || '')),
+      cMunDestEmitida: cMunDest,
     }
   }
 
@@ -3336,7 +3481,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         destData.district = String(customer.get('neighborhood') || '')
         destData.city = String(customer.get('city') || '')
         destData.uf = String(customer.get('state') || '')
-        destData.city_code = ''
+        // 0.0.354 — carrega o ibge_code do cliente (se existir no cadastro):
+        // antes gravava '' FIXO, desperdiçando o código que resolveria o cMun
+        // sem rede (mesma ideia do companies.ibge_code do emitente)
+        destData.city_code = onlyDigits(String(customer.get('ibge_code') || ''))
       }
 
       // Emitente a partir da empresa do usuário
@@ -9065,12 +9213,63 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     // o emitente é recarregado da empresa da nota.
     refreshEmitDataFromCompany(note)
 
+    // 0.0.354 — hint do DESTINATÁRIO: ibge_code do cadastro do cliente (quando
+    // existir), mesma ideia do companies.ibge_code do emitente (0.0.353) —
+    // resolve o cMun SEM REDE. Lido ANTES do buildNfeXml; consumido no bloco
+    // enderDest do gerador. Nunca lança: hint vazio só significa "sem atalho".
+    let customerCityCodeHint = ''
+    try {
+      let custMun = null
+      const custId = String(note.get('customer') || '')
+      if (custId) {
+        try {
+          custMun = $app.findRecordById('customers', custId)
+        } catch (errCust0) {
+          custMun = null
+        }
+      }
+      if (!custMun) {
+        const qCustId = String(note.get('quote_customer') || '')
+        if (qCustId) {
+          try {
+            custMun = $app.findRecordById('customers', qCustId)
+          } catch (errCustQ) {
+            custMun = null
+          }
+        }
+      }
+      const hintDigits = onlyDigits(String((custMun && custMun.get('ibge_code')) || ''))
+      if (/^\d{7}$/.test(hintDigits)) {
+        customerCityCodeHint = hintDigits
+        console.log(
+          '[nfe-transmit] hint do destinatário: customers.ibge_code=' +
+            customerCityCodeHint +
+            ' (record ' +
+            String(custMun.get('id') || '') +
+            ')',
+        )
+      } else {
+        console.log(
+          '[nfe-transmit] hint do destinatário: sem customers.ibge_code válido no cadastro' +
+            (custMun
+              ? ' (record ' + String(custMun.get('id') || '') + ')'
+              : ' (cliente não achado)') +
+            ' — cMun sai da tabela IBGE por UF+nome',
+        )
+      }
+    } catch (errHint) {
+      console.log(
+        '[nfe-transmit] hint do destinatário falhou (seguindo sem hint): ' +
+          String((errHint && (errHint.message || errHint)) || errHint).slice(0, 120),
+      )
+    }
+
     // ---------- 3) monta o XML da NFe (modelo 55, leiaute 4.00) ----------
     let xmlOut
     let lintRes = { ok: false, violations: ['lint não executado'] }
     try {
       console.log('[nfe-transmit] etapa xml — montando o XML da NFe (leiaute 4.00)')
-      xmlOut = buildNfeXml(note, emitter, ambiente)
+      xmlOut = buildNfeXml(note, emitter, ambiente, customerCityCodeHint)
     } catch (errXml) {
       console.log('[nfe-transmit] ERRO na etapa xml (buildNfeXml): ' + (errXml.message || errXml))
       // 0.0.351 — aborte do gerador (ex.: município não resolvido na tabela
@@ -9105,9 +9304,44 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           abNormEv =
             'EVIDENCIA cMunFG normalize: leitura falhou — ' + String(errAbNorm).slice(0, 80)
         }
+        // 0.0.354 — MESMA evidência para o DESTINATÁRIO, distinguindo:
+        // cidade/UF vazia (cadastro incompleto) × nome preenchido não achado
+        // na tabela (grafia) — e a tabela efetivamente CARREGADA (2 fontes).
+        let abDestEv = ''
+        try {
+          const abDest = jsonOf(note.get('dest_data')) || {}
+          const abDCity = String(abDest.city || '').trim()
+          const abDUf = String(abDest.uf || '').trim()
+          abDestEv =
+            'EVIDENCIA cMun dest: cidade="' +
+            abDCity +
+            '" → normalizada="' +
+            ibgeDeacc(abDCity) +
+            '" (UF="' +
+            abDUf +
+            '", city_code bruto="' +
+            String(abDest.city_code || '') +
+            '", hint customers.ibge_code="' +
+            String(customerCityCodeHint || '') +
+            '")'
+          if (!abDCity || !abDUf) {
+            abDestEv += ' — MOTIVO: cidade/UF vazia no cadastro do cliente'
+          } else {
+            abDestEv +=
+              ' — MOTIVO: nome preenchido mas não casou na tabela IBGE (2 fontes; confira a grafia no cadastro do cliente)'
+          }
+        } catch (errAbDest) {
+          abDestEv = 'EVIDENCIA cMun dest: leitura falhou — ' + String(errAbDest).slice(0, 80)
+        }
         diagAb.set(
           'verdict',
-          (abNormEv + ' || ' + String(errXml.message || errXml)).slice(0, 19000),
+          (
+            abNormEv +
+            ' || ' +
+            abDestEv +
+            ' || Lint leiaute 4.00: NÃO EXECUTADO (aborte no gerador) || ' +
+            String(errXml.message || errXml)
+          ).slice(0, 19000),
         )
         $app.save(diagAb)
       } catch (errDiagAb) {
@@ -9547,6 +9781,33 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         } catch (errCmunEv) {
           cmunEvid = 'EVIDENCIA cMunFG: leitura falhou — ' + String(errCmunEv).slice(0, 80)
         }
+        // 0.0.354 — EVIDENCIA cMun do DESTINATÁRIO (bruto → emitida): mesma
+        // prova do cMunFG do emitente, agora no enderDest.
+        let cmunDestEvid = ''
+        try {
+          const cmDTAG = String(xmlOut && xmlOut.xml ? xmlOut.xml : '').match(
+            /<cMun>([^<]*)<\/cMun>/,
+          )
+          const cmDVal = cmDTAG ? String(cmDTAG[1] || '') : ''
+          if (!cmDTAG) {
+            cmunDestEvid = 'EVIDENCIA cMun dest: tag <cMun> AUSENTE no XML gerado'
+          } else {
+            const cmDOk = /^\d{7}$/.test(cmDVal)
+            cmunDestEvid =
+              'EVIDENCIA cMun dest: bruto city_code="' +
+              String((xmlOut && xmlOut.cMunDestBruto) || '') +
+              '" cidade="' +
+              String((xmlOut && xmlOut.cMunDestCity) || '') +
+              '" → normalizada="' +
+              String((xmlOut && xmlOut.cMunDestNormalizada) || '') +
+              '" → emitida <cMun>' +
+              (String((xmlOut && xmlOut.cMunDestEmitida) || '') || cmDVal) +
+              '</cMun>' +
+              (cmDOk ? ' (OK, IBGE 7 dígitos)' : ' (MAL FORMADO, ≠ 7 dígitos)')
+          }
+        } catch (errCmunDEv) {
+          cmunDestEvid = 'EVIDENCIA cMun dest: leitura falhou — ' + String(errCmunDEv).slice(0, 80)
+        }
         const diagRec = new Record(diagCol)
         diagRec.set('company', String(note.get('company') || companyId || ''))
         diagRec.set('test', 'REJEICAO-SEFAZ (0.0.344 captura integral do retorno)')
@@ -9571,6 +9832,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             nnfEvid +
             ' || ' +
             cmunEvid +
+            ' || ' +
+            cmunDestEvid +
             ' || Lint leiaute 4.00: ' +
             lintStr +
             ' || ' +
@@ -9632,7 +9895,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 // pb_hooks): aparece no stream 'hooks' a cada load/deploy e prova que este
 // arquivo compilou na JSVM com a rota registrada (ausência de 'Invalid module').
 console.log(
-  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.351: cMunFG/cMun SEMPRE com o código IBGE de EXATAMENTE 7 dígitos (TCodMunIBGE: city_code válido → tabela IBGE por UF+nome; NÃO resolveu → emissão ABORTA antes de transmitir com "município X/UF Y não encontrado na tabela IBGE" — caso real: emit_data com city="" gravava <cMunFG></cMunFG> vazio → cStat 225 em ide/cMunFG) + lint do <cMunFG>/<cMun> (7 dígitos, 2 primeiros = cUF) + EVIDENCIA cMunFG (bruto→emitida) no verdict do nfe_diag; 0.0.350: nNF na TAG <nNF> como INTEIRO sem zeros à esquerda (pad(numero,9)="000000001" era cStat 225 em ide/nNF — TNF 4.00 exige 0|[1-9][0-9]{0,8}, faixa 1-999999999; a CHAVE mantém 9 dígitos fixos e usa cNF aleatório, não o nNF) + lint do <nNF> + EVIDENCIA nNF (bruto→emitido) no verdict do nfe_diag; 0.0.349: ID do <infNFe> corrigido (cStat 215 genérico + lint "Id não é NFe+44 dígitos": a 0.0.348 tirou o zero à esquerda da TAG <serie> mas a chave de acesso seguia o mesmo valor → chave de 43 dígitos → chave volta a pad(serie,3), tag <serie> continua sem máscara) + guarda de 44 dígitos antes de transmitir + EVIDENCIA Id (bruto→emitido) no verdict do nfe_diag; 0.0.348: SÉRIE na tag sem zeros à esquerda + lint do <serie>; 0.0.347: lint CORRIGIDO (childrenOf); 0.0.346: LINT do leiaute 4.00 antes da transmissão; 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
+  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.354: DESTINATÁRIO na MESMA cascata do emitente (city_code do dest_data → hint customers.ibge_code (se a coluna existir) → tabela IBGE UF+nome com ibgeDeacc dos 2 lados em DUAS fontes de rede (BrasilAPI + servicodados.ibge.gov.br); resposta IBGE lida como TEXTO e JSON.parse — $http.send devolve body como slice de bytes do Go e o round-trip podia virar {} com corpo grande, causando "municipios na resposta=0" e aborte em FORTALEZA/CE) + EVIDENCIA cMun dest (bruto→normalizada→emitida) no verdict do nfe_diag, distinguindo cidade/UF vazia de grafia não encontrada; 0.0.351: cMunFG/cMun SEMPRE com o código IBGE de EXATAMENTE 7 dígitos (TCodMunIBGE: city_code válido → tabela IBGE por UF+nome; NÃO resolveu → emissão ABORTA antes de transmitir com "município X/UF Y não encontrado na tabela IBGE" — caso real: emit_data com city="" gravava <cMunFG></cMunFG> vazio → cStat 225 em ide/cMunFG) + lint do <cMunFG>/<cMun> (7 dígitos, 2 primeiros = cUF) + EVIDENCIA cMunFG (bruto→emitida) no verdict do nfe_diag; 0.0.350: nNF na TAG <nNF> como INTEIRO sem zeros à esquerda (pad(numero,9)="000000001" era cStat 225 em ide/nNF — TNF 4.00 exige 0|[1-9][0-9]{0,8}, faixa 1-999999999; a CHAVE mantém 9 dígitos fixos e usa cNF aleatório, não o nNF) + lint do <nNF> + EVIDENCIA nNF (bruto→emitido) no verdict do nfe_diag; 0.0.349: ID do <infNFe> corrigido (cStat 215 genérico + lint "Id não é NFe+44 dígitos": a 0.0.348 tirou o zero à esquerda da TAG <serie> mas a chave de acesso seguia o mesmo valor → chave de 43 dígitos → chave volta a pad(serie,3), tag <serie> continua sem máscara) + guarda de 44 dígitos antes de transmitir + EVIDENCIA Id (bruto→emitido) no verdict do nfe_diag; 0.0.348: SÉRIE na tag sem zeros à esquerda + lint do <serie>; 0.0.347: lint CORRIGIDO (childrenOf); 0.0.346: LINT do leiaute 4.00 antes da transmissão; 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
 )
 
 // Selftest do KDF PKCS#12 (RFC 7292 §B.2) em CARGA do módulo (top-level):
