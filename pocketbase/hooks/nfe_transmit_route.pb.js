@@ -3765,6 +3765,278 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     }
   }
 
+  // 0.0.358 — REVISÃO PRÉ-TRANSMISSÃO COMPLETA (pedido do usuário: "revisão
+  // geral em todos os campos ... antes de enviar"): em vez de abortar no
+  // PRIMEIRO campo faltante (ciclo "preenche → testa → descobre o próximo"),
+  // esta função coleta TODAS as pendências do envelope de uma só vez —
+  // emitente, destinatário, itens e totais — e devolve a lista completa.
+  // Cada pendência é { campo, onde, mensagem } (onde = onde completar:
+  // "Minha Empresa", "Cadastro do cliente", "Dados da venda" ou "Emissor NFe").
+  // Não lança e não transmite: só LÊ. Roda DEPOIS de refreshEmitDataFromCompany
+  // (emit_data já repopulado da company) e ANTES de qualquer transmissão.
+  function nfeRevisaoPreTransmissao(note, emitter, destIbgeHint) {
+    const pendencias = []
+    const aviso = function (campo, onde, mensagem) {
+      pendencias.push({
+        campo: String(campo || ''),
+        onde: String(onde || ''),
+        mensagem: String(mensagem || ''),
+      })
+    }
+    const emitData = jsonOf(note.get('emit_data')) || {}
+    const destData = jsonOf(note.get('dest_data')) || {}
+    let items = jsonOf(note.get('items_data')) || []
+    if (!Array.isArray(items)) items = []
+
+    // ---------- EMITENTE ----------
+    const cnpjEmit = onlyDigits(emitData.document || '')
+    if (!cnpjEmit) {
+      aviso(
+        'emitente.cnpj',
+        'Minha Empresa',
+        'Emitente: CNPJ não preenchido — complete o CNPJ em Minha Empresa.',
+      )
+    } else if (cnpjEmit.length !== 14) {
+      aviso(
+        'emitente.cnpj',
+        'Minha Empresa',
+        'Emitente: CNPJ inválido (' +
+          cnpjEmit.length +
+          ' dígitos, esperados 14) — corrija em Minha Empresa.',
+      )
+    }
+    if (!String(emitData.name || '').trim()) {
+      aviso(
+        'emitente.xNome',
+        'Minha Empresa',
+        'Emitente: razão social não preenchida — complete o nome da empresa em Minha Empresa.',
+      )
+    }
+    if (!onlyDigits(String(emitter.get('ie') || ''))) {
+      aviso(
+        'emitente.ie',
+        'Emissor NFe',
+        'Emitente: Inscrição Estadual (IE) não preenchida — complete na tela do Emissor NFe (Configurações fiscais).',
+      )
+    }
+    if (!String(emitData.street || '').trim()) {
+      aviso(
+        'emitente.xLgr',
+        'Minha Empresa',
+        'Emitente: logradouro não preenchido — complete o endereço em Minha Empresa.',
+      )
+    }
+    if (!String(emitData.number || '').trim()) {
+      aviso(
+        'emitente.nro',
+        'Minha Empresa',
+        'Emitente: número do endereço não preenchido — complete o endereço em Minha Empresa.',
+      )
+    }
+    // bairro: MESMA cascata da guarda 0.0.357 (district → company.neighborhood → split legado)
+    let revBairro = String(emitData.district || '')
+    if (!revBairro.trim()) {
+      try {
+        const compBId = String(note.get('company') || '')
+        const compB = compBId ? $app.findRecordById('companies', compBId) : null
+        if (compB) {
+          const nb = String(compB.get('neighborhood') || '').trim()
+          if (nb) {
+            revBairro = nb
+          } else {
+            const partsB = String(compB.get('endereco') || '')
+              .split(',')
+              .map(function (s) {
+                return s.trim()
+              })
+            if (partsB.length > 2 && partsB[2]) revBairro = partsB.slice(2).join(', ')
+          }
+        }
+      } catch (errRevB) {}
+    }
+    if (!revBairro.trim()) {
+      aviso(
+        'emitente.xBairro',
+        'Minha Empresa',
+        'Emitente: bairro não preenchido — complete o endereço em Minha Empresa.',
+      )
+    }
+    if (!String(emitData.city || '').trim() || !String(emitData.uf || '').trim()) {
+      aviso(
+        'emitente.cMun',
+        'Minha Empresa',
+        'Emitente: cidade e/ou UF não preenchidas — complete o município em Minha Empresa (necessário para o código IBGE).',
+      )
+    }
+    if (onlyDigits(String(emitData.cep || '')).length !== 8) {
+      aviso(
+        'emitente.cep',
+        'Minha Empresa',
+        'Emitente: CEP ausente ou inválido — complete o CEP em Minha Empresa.',
+      )
+    }
+    const crtRev = String(emitter.get('crt') || '1')
+    if (crtRev !== '1' && crtRev !== '3' && crtRev !== '4') {
+      aviso(
+        'emitente.crt',
+        'Emissor NFe',
+        'Emitente: CRT/regime tributário inválido ("' +
+          crtRev +
+          '") — corrija no Emissor NFe (necessário para ICMS/CSOSN).',
+      )
+    }
+
+    // ---------- DESTINATÁRIO ----------
+    const cnpjDest = onlyDigits(String(destData.document || ''))
+    if (cnpjDest.length !== 11 && cnpjDest.length !== 14) {
+      aviso(
+        'dest.documento',
+        'Cadastro do cliente',
+        'Destinatário: CPF/CNPJ ausente ou inválido (' +
+          (cnpjDest.length ? cnpjDest.length + ' dígitos' : 'vazio') +
+          ') — complete o cadastro do cliente.',
+      )
+    }
+    if (!String(destData.name || '').trim()) {
+      aviso(
+        'dest.xNome',
+        'Cadastro do cliente',
+        'Destinatário: nome/razão social não preenchido — complete o cadastro do cliente.',
+      )
+    }
+    if (cnpjDest.length === 11 || cnpjDest.length === 14) {
+      if (!String(destData.street || '').trim()) {
+        aviso(
+          'dest.xLgr',
+          'Cadastro do cliente',
+          'Destinatário: logradouro não preenchido — complete o endereço no cadastro do cliente.',
+        )
+      }
+      if (!String(destData.number || '').trim()) {
+        aviso(
+          'dest.nro',
+          'Cadastro do cliente',
+          'Destinatário: número do endereço não preenchido — complete o endereço no cadastro do cliente.',
+        )
+      }
+      if (!String(destData.district || '').trim()) {
+        aviso(
+          'dest.xBairro',
+          'Cadastro do cliente',
+          'Destinatário: bairro não preenchido — complete o endereço no cadastro do cliente.',
+        )
+      }
+      if (!String(destData.city || '').trim() || !String(destData.uf || '').trim()) {
+        aviso(
+          'dest.cMun',
+          'Cadastro do cliente',
+          'Destinatário: cidade e/ou UF não preenchidas — complete o município no cadastro do cliente (necessário para o código IBGE).',
+        )
+      } else if (
+        !/^\d{7}$/.test(onlyDigits(String(destData.city_code || ''))) &&
+        !/^\d{7}$/.test(onlyDigits(String(destIbgeHint || '')))
+      ) {
+        aviso(
+          'dest.cMun',
+          'Cadastro do cliente',
+          'Destinatário: município sem código IBGE — confira a grafia da cidade/UF e o código IBGE no cadastro do cliente.',
+        )
+      }
+      if (onlyDigits(String(destData.cep || '')).length !== 8) {
+        aviso(
+          'dest.cep',
+          'Cadastro do cliente',
+          'Destinatário: CEP ausente ou inválido — complete o CEP no cadastro do cliente.',
+        )
+      }
+    }
+
+    // ---------- ITENS ----------
+    if (items.length === 0) {
+      aviso(
+        'itens.det',
+        'Dados da venda',
+        'A venda não tem itens — inclua pelo menos um produto na venda.',
+      )
+    } else {
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i] || {}
+        const prod = (it && it.product_data) || {}
+        const rot =
+          'Item ' +
+          (i + 1) +
+          (String(it.description || '').trim()
+            ? ' ("' + String(it.description).trim().slice(0, 40) + '")'
+            : '')
+        if (!String(prod.cfop || emitter.get('cfop_padrao') || '').trim()) {
+          aviso(
+            'itens[' + i + '].cfop',
+            'Emissor NFe',
+            rot +
+              ': CFOP ausente — configure o CFOP padrão no Emissor NFe ou no cadastro do produto.',
+          )
+        }
+        const ncmRev = onlyDigits(String(prod.ncm || emitter.get('ncm_padrao') || ''))
+        if (!ncmRev || ncmRev.length < 8) {
+          aviso(
+            'itens[' + i + '].ncm',
+            'Dados da venda',
+            rot +
+              ': NCM ausente ou com menos de 8 dígitos — complete o NCM no cadastro do produto ou o NCM padrão no Emissor NFe.',
+          )
+        }
+        const qtdRev = Number(it.quantity) || 0
+        const vUnitRev = Number(it.unit_price) || 0
+        if (!qtdRev || !vUnitRev) {
+          aviso(
+            'itens[' + i + '].valores',
+            'Dados da venda',
+            rot + ': quantidade e/ou valor unitário zerados — corrija os valores do item na venda.',
+          )
+        }
+        // unidade (u do det): o rascunho grava product_data.unidade (default 'UN');
+        // só aponta pendência quando NEM o item NEM o produto trouxeram unidade.
+        if (!String(prod.unidade || prod.unit || '').trim()) {
+          aviso(
+            'itens[' + i + '].u',
+            'Dados da venda',
+            rot +
+              ': unidade de comercialização ausente — complete a unidade no cadastro do produto.',
+          )
+        }
+        // cEAN: o gerador sempre emite 'SEM_GTIN' quando o produto não tem GTIN
+        // (campo não editável hoje) — nada a validar aqui; cEAN/genérico OK.
+      }
+    }
+
+    // ---------- TOTAIS / pagamento ----------
+    if (items.length > 0 && !(Number(note.get('total')) > 0)) {
+      aviso(
+        'total.vNF',
+        'Dados da venda',
+        'Total da nota zerado — confira os valores dos itens na venda.',
+      )
+    }
+
+    // ---------- EMISSOR (série / próximo número → ide @serie / nNF) ----------
+    if (!(Number(emitter.get('serie')) > 0)) {
+      aviso(
+        'ide.serie',
+        'Emissor NFe',
+        'Série da NFe inválida ou zerada — configure a série no Emissor NFe (Configurações fiscais).',
+      )
+    }
+    if (!(Number(emitter.get('proximo_numero')) > 0)) {
+      aviso(
+        'ide.nNF',
+        'Emissor NFe',
+        'Próximo número da NFe inválido — configure o número no Emissor NFe (Configurações fiscais).',
+      )
+    }
+
+    return pendencias
+  }
+
   // Rascunhos criados por versões anteriores podem ter ficado com emit_data
   // vazio ou incompleto (o preenchimento antigo engolia falhas em silêncio).
   // Antes de montar o XML, repopula o emitente a partir da empresa da nota —
@@ -9473,7 +9745,81 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       )
     }
 
-    // ---------- 3) monta o XML da NFe (modelo 55, leiaute 4.00) ----------
+    // ---------- 3) revisão pré-transmissão (0.0.358) — TODAS as pendências de uma vez ----------
+    // Antes de montar o XML (e antes das guardas abortarem campo a campo), a
+    // revisão coleta emitente/destinatário/itens/totais faltantes numa única
+    // lista. Com pendências: NADA é transmitido, a lista vai ao nfe_diag e à
+    // resposta (HTTP 400, campo `pendencias`) para o checklist do modal.
+    let revisaoPendencias = []
+    try {
+      revisaoPendencias = nfeRevisaoPreTransmissao(note, emitter, customerCityCodeHint)
+    } catch (errRev) {
+      // A revisão nunca deve impedir o fluxo antigo — qualquer falha aqui é
+      // logada e ignorada (as guardas existentes do gerador continuam valendo).
+      console.log(
+        '[nfe-transmit] revisao pre-transmissao falhou (seguindo com guardas normais): ' +
+          String((errRev && (errRev.message || errRev)) || errRev).slice(0, 160),
+      )
+      revisaoPendencias = []
+    }
+    if (revisaoPendencias.length > 0) {
+      const listaMsg = revisaoPendencias
+        .map(function (p, i) {
+          return i + 1 + '. ' + String(p.mensagem || '')
+        })
+        .join('\n')
+      try {
+        const diagColRev = $app.findCollectionByNameOrId('nfe_diag')
+        const diagRev = new Record(diagColRev)
+        diagRev.set('company', String(note.get('company') || companyId || ''))
+        diagRev.set('test', 'REVISAO-PRE-TRANSMISSAO (0.0.358 — aborta ANTES de transmitir)')
+        diagRev.set('status', 'pendencias: ' + revisaoPendencias.length)
+        diagRev.set('exit', 'nenhuma transmissão à SEFAZ')
+        diagRev.set(
+          'detail',
+          revisaoPendencias
+            .map(function (p) {
+              return (
+                '[' +
+                String(p.onde || '') +
+                '] ' +
+                String(p.campo || '') +
+                ': ' +
+                String(p.mensagem || '')
+              )
+            })
+            .join('\n')
+            .slice(0, 19000),
+        )
+        diagRev.set(
+          'verdict',
+          ('REVISAO 0.0.358 — ' + revisaoPendencias.length + ' pendência(s): ' + listaMsg).slice(
+            0,
+            19000,
+          ),
+        )
+        $app.save(diagRev)
+      } catch (errDiagRev) {
+        console.log(
+          '[nfe-transmit] nfe_diag (revisão) falhou (a resposta segue com a lista): ' +
+            String((errDiagRev && (errDiagRev.message || errDiagRev)) || errDiagRev).slice(0, 160),
+        )
+      }
+      console.log(
+        '[nfe-transmit] REVISÃO pré-transmissão: ' +
+          revisaoPendencias.length +
+          ' pendência(s) — transmissão NÃO iniciada',
+      )
+      return e.json(400, {
+        ok: false,
+        status: 'revisao',
+        error: 'Revisão pré-transmissão encontrou ' + revisaoPendencias.length + ' pendência(s).',
+        pendencias: revisaoPendencias,
+        motivo: listaMsg,
+      })
+    }
+
+    // ---------- 4) monta o XML da NFe (modelo 55, leiaute 4.00) ----------
     let xmlOut
     let lintRes = { ok: false, violations: ['lint não executado'] }
     try {

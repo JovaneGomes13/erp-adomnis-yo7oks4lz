@@ -209,7 +209,29 @@ export const emitirNfeDaVenda = async (
  * protocol / number / rejection_reason (nomes que a UI antiga lia errado e
  * mostrava "—" mesmo com a nota autorizada).
  */
-export type NfeTransmitResponse = NfeEmitResult & { already?: boolean; cStat?: string }
+export type NfeTransmitResponse = NfeEmitResult & {
+  already?: boolean
+  cStat?: string
+  /** 0.0.358 — lista completa da revisão pré-transmissão (status:'revisao'). */
+  pendencias?: NfePendencia[]
+}
+
+/**
+ * 0.0.358 — REVISÃO PRÉ-TRANSMISSÃO: quando o envelope tem pendências, a rota
+ * NÃO transmite e devolve a lista COMPLETA (emitente, destinatário, itens,
+ * totais) — um item por campo faltante, cada um indicando ONDE completar
+ * (Minha Empresa, cadastro do cliente, Emissor NFe ou dados da venda).
+ */
+export type NfePendencia = {
+  /** Campo técnico do leiaute, ex.: "emitente.xBairro", "itens[0].ncm". */
+  campo: string
+  /** Onde completar: "Minha Empresa" | "Cadastro do cliente" | "Emissor NFe" | "Dados da venda". */
+  onde: string
+  /** Mensagem legível com a orientação de correção. */
+  mensagem: string
+}
+
+export type NfeAviso = NfePendencia
 
 /**
  * Extrai a mensagem REAL de uma resposta da rota de transmissão: os erros da
@@ -268,9 +290,22 @@ export const transmitirNfe = async (
   if (!res.ok) {
     // Erros de transmissão vêm com HTTP 200 + ok:false; qualquer outro status
     // mostra o motivo/error do corpo quando existir (nunca "sessão").
-    throw new Error(
+    // 0.0.358 — a revisão pré-transmissão responde HTTP 400 + pendencias[]:
+    // a lista completa viaja anexada ao Error para o checklist do modal.
+    const errRev = new Error(
       nfeTransmitErrorMessage(data, `Erro ${res.status} ao chamar a rota de transmissão NFe.`),
-    )
+    ) as Error & { pendencias?: NfePendencia[]; status?: string }
+    if (Array.isArray(data?.pendencias) && data.pendencias.length > 0) {
+      errRev.pendencias = data.pendencias
+    }
+    if (
+      data &&
+      typeof data === 'object' &&
+      typeof (data as Record<string, unknown>).status === 'string'
+    ) {
+      errRev.status = String((data as Record<string, unknown>).status)
+    }
+    throw errRev
   }
   // HTTP 200: a rota responde com o corpo completo (ok:true autorizada, ou
   // ok:false + motivo da SEFAZ/erro de comunicação) — o modal trata o corpo

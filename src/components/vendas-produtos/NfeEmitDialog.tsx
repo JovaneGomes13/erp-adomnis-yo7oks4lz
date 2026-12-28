@@ -1,5 +1,18 @@
 import { useState } from 'react'
-import { CheckCircle2, FileText, KeyRound, Loader2, Send, XCircle } from 'lucide-react'
+import {
+  Building2,
+  CheckCircle2,
+  FileText,
+  KeyRound,
+  ListChecks,
+  Loader2,
+  Send,
+  ShoppingCart,
+  Store,
+  UserRound,
+  XCircle,
+} from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -13,7 +26,35 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/hooks/use-toast'
 import { brl } from '@/lib/format'
-import { transmitirNfe, nfeTransmitErrorMessage, type NfeEmitResult } from '@/services/nfe-emitter'
+import {
+  transmitirNfe,
+  nfeTransmitErrorMessage,
+  type NfeEmitResult,
+  type NfePendencia,
+} from '@/services/nfe-emitter'
+
+/** 0.0.358 — ícone por bloco de pendência (onde completar). */
+const ONDE_ICONS: Record<string, typeof Building2> = {
+  'Minha Empresa': Building2,
+  'Cadastro do cliente': UserRound,
+  'Emissor NFe': Store,
+  'Dados da venda': ShoppingCart,
+}
+
+/** Agrupa pendências pelo bloco ("onde") mantendo a ordem de chegada. */
+function agruparPendencias(pend: NfePendencia[]): { onde: string; itens: NfePendencia[] }[] {
+  const ordem: string[] = []
+  const grupos: Record<string, NfePendencia[]> = {}
+  for (const p of pend) {
+    const onde = p.onde || 'Outros'
+    if (!grupos[onde]) {
+      grupos[onde] = []
+      ordem.push(onde)
+    }
+    grupos[onde].push(p)
+  }
+  return ordem.map((onde) => ({ onde, itens: grupos[onde] }))
+}
 
 type NfeEmitDialogProps = {
   open: boolean
@@ -52,11 +93,15 @@ export default function NfeEmitDialog({
   // 400 + { error } e transmitirNfe lança). Guardado aqui para aparecer DENTRO
   // do modal (bloco vermelho), não apenas no toast/nfe_diag.
   const [erroTransmissao, setErroTransmissao] = useState<string | null>(null)
+  // 0.0.358 — revisão pré-transmissão: lista COMPLETA de pendências (status
+  // 'revisao' da rota) exibida como checklist; substitui o texto único.
+  const [pendencias, setPendencias] = useState<NfePendencia[] | null>(null)
 
   const reset = () => {
     setCertPassword('')
     setResult(null)
     setErroTransmissao(null)
+    setPendencias(null)
   }
 
   const close = () => {
@@ -69,6 +114,7 @@ export default function NfeEmitDialog({
     if (!saleId || emitting) return
     setEmitting(true)
     setErroTransmissao(null)
+    setPendencias(null)
     try {
       const res = await transmitirNfe(saleId, certPassword || undefined)
       // A rota devolve ok:false com o motivo real em `motivo` (HTTP 200) —
@@ -94,9 +140,17 @@ export default function NfeEmitDialog({
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       setErroTransmissao(msg)
+      // 0.0.358 — pendências da revisão pré-transmissão: exibe o checklist
+      // COMPLETO (agrupado por onde completar) dentro do modal.
+      const pend = (err as { pendencias?: NfePendencia[] })?.pendencias
+      if (Array.isArray(pend) && pend.length > 0) {
+        setPendencias(pend)
+      }
       toast({
-        title: 'Erro de comunicação / transmissão',
-        description: msg,
+        title: pend?.length ? 'Revisão encontrou pendências' : 'Erro de comunicação / transmissão',
+        description: pend?.length
+          ? `${pend.length} pendência(s) — complete os dados e tente novamente.`
+          : msg,
         variant: 'destructive',
       })
     } finally {
@@ -167,6 +221,58 @@ export default function NfeEmitDialog({
                 A senha é usada apenas nesta transmissão e não fica armazenada em texto puro.
               </p>
             </div>
+
+            {/* 0.0.358 — REVISÃO PRÉ-TRANSMISSÃO: checklist COMPLETO, agrupado
+                pelo lugar onde completar (Minha Empresa, cadastro do cliente,
+                Emissor NFe, dados da venda). Substitui o texto único que só
+                mostrava a primeira causa do aborto. */}
+            {pendencias && pendencias.length > 0 && (
+              <div
+                role="alert"
+                className="rounded-lg border border-amber-300 bg-amber-50/60 p-3 space-y-2"
+              >
+                <div className="flex items-center gap-2 font-semibold text-amber-900">
+                  <ListChecks className="h-4 w-4 text-amber-700" /> Revisão pré-transmissão —{' '}
+                  {pendencias.length} pendência{pendencias.length > 1 ? 's' : ''} encontrada
+                  {pendencias.length > 1 ? 's' : ''}
+                </div>
+                <p className="text-xs text-amber-900/80">
+                  Nada foi transmitido. Complete os itens abaixo e transmita novamente.
+                </p>
+                <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                  {agruparPendencias(pendencias).map((grupo) => {
+                    const Icone = ONDE_ICONS[grupo.onde] || ListChecks
+                    return (
+                      <div
+                        key={grupo.onde}
+                        className="rounded-md border border-amber-200 bg-white/70 p-2 space-y-1.5"
+                      >
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#024756]">
+                          <Icone className="h-3.5 w-3.5" /> {grupo.onde}
+                          <Badge
+                            variant="outline"
+                            className="ml-auto h-5 border-amber-300 px-1.5 text-[10px] text-amber-800"
+                          >
+                            {grupo.itens.length}
+                          </Badge>
+                        </div>
+                        <ul className="space-y-1">
+                          {grupo.itens.map((p, idx) => (
+                            <li
+                              key={p.campo + '-' + idx}
+                              className="flex items-start gap-1.5 text-xs text-amber-950"
+                            >
+                              <XCircle className="mt-0.5 h-3 w-3 shrink-0 text-rose-500" />
+                              <span>{p.mensagem}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* 0.0.352 — aborte ANTES de transmitir (ex.: município do emitente
                 ausente na tabela IBGE) ou falha da rota: o MOTIVO aparece AQUI,
