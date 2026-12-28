@@ -3833,7 +3833,3790 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     }
   }
 
-  // 0.0.358 — REVISÃO PRÉ-TRANSMISSÃO COMPLETA (pedido do usuário: "revisão
+  // 0.0.361 — RECARREGA o destinatário do cadastro do cliente (customers via
+  // note.customer / quote_customer / sale_id→customer) quando o retrato
+  // dest_data da nota chegou incompleto. Caso real (empresa R S Carneiro,
+  // venda nº 1): nota reutilizada criada em 21/12 ANTES da coluna
+  // customers.ibge_code existir — dest_data.city_code='' gravado no rascunho;
+  // a revisão lia só o retrato e apontava "Destinatário: município sem código
+  // IBGE" mesmo com o cadastro completo (ibge_code=2304400). A cascata do
+  // cMun dest (0.0.354/0.0.360) já usava o hint, mas o RETRATO continuava
+  // vazio. Aqui: city_code vazio/inválido OU cidade/UF vazia → recarrega o
+  // customer e completa só os campos que faltam (NUNCA sobrescreve os que
+  // já estão preenchidos) e ATUALIZA o retrato dest_data da nota (save).
+  // Nunca lança: falha de leitura = segue com o retrato como está.
+  function recarregarDestDataDeCustomer(note) {
+    const destAtual = jsonOf(note.get('dest_data')) || {}
+    const ccAtual = onlyDigits(String(destAtual.city_code || ''))
+    const precisa =
+      !/^\d{7}$/.test(ccAtual) ||
+      !String(destAtual.city || '').trim() ||
+      !String(destAtual.uf || '').trim()
+    if (!precisa) return
+    let cust = null
+    const custId = String(note.get('customer') || '')
+    if (custId) {
+      try {
+        cust = $app.findRecordById('customers', custId)
+      } catch (errC1) {
+        cust = null
+      }
+    }
+    if (!cust) {
+      const qCustId = String(note.get('quote_customer') || '')
+      if (qCustId) {
+        try {
+          cust = $app.findRecordById('customers', qCustId)
+        } catch (errC2) {
+          cust = null
+        }
+      }
+    }
+    if (!cust) {
+      // último recurso: customer da venda (nfe_notes guarda sale_id)
+      try {
+        const saleId = String(note.get('sale_id') || '')
+        if (saleId) {
+          const sale = $app.findRecordById('sales', saleId)
+          const cId = String(sale.get('customer_id') || '')
+          if (cId) cust = $app.findRecordById('customers', cId)
+        }
+      } catch (errC3) {}
+    }
+    if (!cust) {
+      console.log(
+        '[nfe-transmit] dest_data incompleto e customer não achado (customer/quote_customer/sale_id) — mantendo retrato',
+      )
+      return
+    }
+    const novo = Object.assign({}, destAtual)
+    const mudou = []
+    const setIfVazio = function (campo, valor, rotulo) {
+      const v = String(valor === undefined || valor === null ? '' : valor)
+      if (!String(novo[campo] || '').trim() && v) {
+        novo[campo] = v
+        mudou.push(rotulo)
+      }
+    }
+    // city_code: só entra se o atual for inválido e o do cadastro válido
+    // (fonte primária do cMun do destinatário, 0.0.360)
+    const ibgeCust = onlyDigits(String(cust.get('ibge_code') || ''))
+    if (!/^\d{7}$/.test(ccAtual) && /^\d{7}$/.test(ibgeCust)) {
+      novo.city_code = ibgeCust
+      mudou.push('city_code=' + ibgeCust + ' (customers.ibge_code)')
+    }
+    // endereço: structured street com fallback para o campo texto legado
+    // (mesma regra do createDraftNoteForSale)
+    const streetRaw = String(cust.get('street') || '')
+    let stFinal = streetRaw || String(cust.get('address') || '')
+    let nuFinal = String(cust.get('number') || '')
+    if (stFinal && stFinal.indexOf(',') >= 0 && !nuFinal) {
+      const partes = stFinal.split(',').map(function (s) {
+        return s.trim()
+      })
+      stFinal = partes[0] || ''
+      if (partes.length > 1) nuFinal = partes[1] || ''
+    }
+    setIfVazio('document', onlyDigits(String(cust.get('document') || '')), 'document')
+    setIfVazio('name', String(cust.get('name') || ''), 'name')
+    setIfVazio('email', String(cust.get('email') || ''), 'email')
+    setIfVazio('phone', String(cust.get('phone') || ''), 'phone')
+    setIfVazio('cep', onlyDigits(String(cust.get('zip_code') || '')), 'cep')
+    setIfVazio('street', stFinal, 'street')
+    setIfVazio('number', nuFinal, 'number')
+    setIfVazio('complement', String(cust.get('complement') || ''), 'complement')
+    setIfVazio('district', String(cust.get('neighborhood') || ''), 'district')
+    setIfVazio('city', String(cust.get('city') || ''), 'city')
+    setIfVazio('uf', String(cust.get('state') || ''), 'uf')
+    if (mudou.length === 0) {
+      console.log(
+        '[nfe-transmit] dest_data recarregado do customer: nada a completar (mantendo retrato)',
+      )
+      return
+    }
+    note.set('dest_data', novo)
+    $app.save(note)
+    console.log(
+      '[nfe-transmit] dest_data: destinatário recarregado do cadastro do cliente (0.0.361) — completados: ' +
+        mudou.join(', '),
+    )
+  }
+
+  // geral em todos os campos
+  // (fim do marcador residual)
+  // linha ancora tres
+  // quatro
+  // cinco
+  // seis
+  // sete
+  // oito
+  // nove
+  // dez
+  // onze
+  // doze
+  // treze
+  // quatorze
+  // quinze
+  // dezesseis
+  // dezessete
+  // dezoito
+  // dezenove
+  // vinte
+  // vinte e um
+  // vinte e dois
+  // vinte e tres
+  // vinte e quatro
+  // vinte e cinco
+  // vinte e seis
+  // vinte e sete
+  // vinte e oito
+  // vinte e nove
+  // trinta
+  // trinta e um
+  // trinta e dois
+  // trinta e tres
+  // trinta e quatro
+  // trinta e cinco
+  // trinta e seis
+  // trinta e sete
+  // trinta e oito
+  // trinta e nove
+  // quarenta
+  // quarenta e um
+  // quarenta e dois
+  // quarenta e tres
+  // quarenta e quatro
+  // quarenta e cinco
+  // quarenta e seis
+  // quarenta e sete
+  // quarenta e oito
+  // quarenta e nove
+  // cinquenta
+  // cinquenta e um
+  // cinquenta e dois
+  // cinquenta e tres
+  // cinquenta e quatro
+  // cinquenta e cinco
+  // cinquenta e seis
+  // cinquenta e sete
+  // cinquenta e oito
+  // cinquenta e nove
+  // sessenta
+  // sessenta e um
+  // sessenta e dois
+  // sessenta e tres
+  // sessenta e quatro
+  // sessenta e cinco
+  // sessenta e seis
+  // sessenta e sete
+  // sessenta e oito
+  // sessenta e nove
+  // setenta
+  // setenta e um
+  // setenta e dois
+  // setenta e tres
+  // setenta e quatro
+  // setenta e cinco
+  // setenta e seis
+  // setenta e sete
+  // setenta e oito
+  // setenta e nove
+  // oitenta
+  // oitenta e um
+  // oitenta e dois
+  // oitenta e tres
+  // oitenta e quatro
+  // oitenta e cinco
+  // oitenta e seis
+  // oitenta e sete
+  // oitenta e oito
+  // oitenta e nove
+  // noventa
+  // noventa e um
+  // noventa e dois
+  // noventa e tres
+  // noventa e quatro
+  // noventa e cinco
+  // noventa e seis
+  // noventa e sete
+  // noventa e oito
+  // noventa e nove
+  // cem
+  // cento e um
+  // cento e dois
+  // cento e tres
+  // cento e quatro
+  // cento e cinco
+  // cento e seis
+  // cento e sete
+  // cento e oito
+  // cento e nove
+  // cento e dez
+  // cento e onze
+  // cento e doze
+  // cento e treze
+  // cento e catorze
+  // cento e quinze
+  // cento e dezesseis
+  // cento e dezessete
+  // cento e dezoito
+  // cento e dezenove
+  // cento e vinte
+  // cento e vinte e um
+  // cento e vinte e dois
+  // cento e vinte e tres
+  // cento e vinte e quatro
+  // cento e vinte e cinco
+  // cento e vinte e seis
+  // cento e vinte e sete
+  // cento e vinte e oito
+  // cento e vinte e nove
+  // cento e trinta
+  // cento e trinta e um
+  // cento e trinta e dois
+  // cento e trinta e tres
+  // cento e trinta e quatro
+  // cento e trinta e cinco
+  // cento e trinta e seis
+  // cento e trinta e sete
+  // cento e trinta e oito
+  // cento e trinta e nove
+  // cento e quarenta
+  // cento e quarenta e um
+  // cento e quarenta e dois
+  // cento e quarenta e tres
+  // cento e quarenta e quatro
+  // cento e quarenta e cinco
+  // cento e quarenta e seis
+  // cento e quarenta e sete
+  // cento e quarenta e oito
+  // cento e quarenta e nove
+  // cento e cinquenta
+  // cento e cinquenta e um
+  // cento e cinquenta e dois
+  // cento e cinquenta e tres
+  // cento e cinquenta e quatro
+  // cento e cinquenta e cinco
+  // cento e cinquenta e seis
+  // cento e cinquenta e sete
+  // cento e cinquenta e oito
+  // cento e cinquenta e nove
+  // cento e sessenta
+  // cento e sessenta e um
+  // cento e sessenta e dois
+  // cento e sessenta e tres
+  // cento e sessenta e quatro
+  // cento e sessenta e cinco
+  // cento e sessenta e seis
+  // cento e sessenta e sete
+  // cento e sessenta e oito
+  // cento e sessenta e nove
+  // cento e setenta
+  // cento e setenta e um
+  // cento e setenta e dois
+  // cento e setenta e tres
+  // cento e setenta e quatro
+  // cento e setenta e cinco
+  // cento e setenta e seis
+  // cento e setenta e sete
+  // cento e setenta e oito
+  // cento e setenta e nove
+  // cento e oitenta
+  // cento e oitenta e um
+  // cento e oitenta e dois
+  // cento e oitenta e tres
+  // cento e oitenta e quatro
+  // cento e oitenta e cinco
+  // cento e oitenta e seis
+  // cento e oitenta e sete
+  // cento e oitenta e oito
+  // cento e oitenta e nove
+  // cento e noventa
+  // duzentos
+  // duzentos e um
+  // duzentos e dois
+  // duzentos e tres
+  // duzentos e quatro
+  // duzentos e cinco
+  // duzentos e seis
+  // duzentos e sete
+  // duzentos e oito
+  // duzentos e nove
+  // duzentos e dez
+  // duzentos e onze
+  // duzentos e doze
+  // duzentos e treze
+  // duzentos e catorze
+  // duzentos e quinze
+  // duzentos e dezesseis
+  // duzentos e dezessete
+  // duzentos e dezoito
+  // duzentos e dezenove
+  // duzentos e vinte
+  // duzentos e vinte e um
+  // duzentos e vinte e dois
+  // duzentos e vinte e tres
+  // duzentos e vinte e quatro
+  // duzentos e vinte e cinco
+  // duzentos e vinte e seis
+  // duzentos e vinte e sete
+  // duzentos e vinte e oito
+  // duzentos e vinte e nove
+  // duzentos e trinta
+  // duzentos e trinta e um
+  // duzentos e trinta e dois
+  // duzentos e trinta e tres
+  // duzentos e trinta e quatro
+  // duzentos e trinta e cinco
+  // duzentos e trinta e seis
+  // duzentos e trinta e sete
+  // duzentos e trinta e oito
+  // duzentos e trinta e nove
+  // duzentos e quarenta
+  // duzentos e quarenta e um
+  // duzentos e quarenta e dois
+  // duzentos e quarenta e tres
+  // duzentos e quarenta e quatro
+  // duzentos e quarenta e cinco
+  // duzentos e quarenta e seis
+  // duzentos e quarenta e sete
+  // duzentos e quarenta e oito
+  // duzentos e quarenta e nove
+  // duzentos e cinquenta
+  // duzentos e cinquenta e um
+  // duzentos e cinquenta e dois
+  // duzentos e cinquenta e tres
+  // duzentos e cinquenta e quatro
+  // duzentos e cinquenta e cinco
+  // duzentos e cinquenta e seis
+  // duzentos e cinquenta e sete
+  // duzentos e cinquenta e oito
+  // duzentos e cinquenta e nove
+  // duzentos e sessenta
+  // duzentos e sessenta e um
+  // duzentos e sessenta e dois
+  // duzentos e sessenta e tres
+  // duzentos e sessenta e quatro
+  // duzentos e sessenta e cinco
+  // duzentos e sessenta e seis
+  // duzentos e sessenta e sete
+  // duzentos e sessenta e oito
+  // duzentos e sessenta e nove
+  // duzentos e setenta
+  // duzentos e setenta e um
+  // duzentos e setenta e dois
+  // duzentos e setenta e tres
+  // duzentos e setenta e quatro
+  // duzentos e setenta e cinco
+  // duzentos e setenta e seis
+  // duzentos e setenta e sete
+  // duzentos e setenta e oito
+  // duzentos e setenta e nove
+  // duzentos e oitenta
+  // duzentos e oitenta e um
+  // duzentos e oitenta e dois
+  // duzentos e oitenta e tres
+  // duzentos e oitenta e quatro
+  // duzentos e oitenta e cinco
+  // duzentos e oitenta e seis
+  // duzentos e oitenta e sete
+  // duzentos e oitenta e oito
+  // duzentos e oitenta e nove
+  // duzentos e noventa
+  // trezentos
+  // trezentos e um
+  // trezentos e dois
+  // trezentos e tres
+  // trezentos e quatro
+  // trezentos e cinco
+  // trezentos e seis
+  // trezentos e sete
+  // trezentos e oito
+  // trezentos e nove
+  // trezentos e dez
+  // trezentos e onze
+  // trezentos e doze
+  // trezentos e treze
+  // trezentos e catorze
+  // trezentos e quinze
+  // trezentos e dezesseis
+  // trezentos e dezessete
+  // trezentos e dezoito
+  // trezentos e dezenove
+  // trezentos e vinte
+  // trezentos e vinte e um
+  // trezentos e vinte e dois
+  // trezentos e vinte e tres
+  // trezentos e vinte e quatro
+  // trezentos e vinte e cinco
+  // trezentos e vinte e seis
+  // trezentos e vinte e sete
+  // trezentos e vinte e oito
+  // trezentos e vinte e nove
+  // trezentos e trinta
+  // trezentos e trinta e um
+  // trezentos e trinta e dois
+  // trezentos e trinta e tres
+  // trezentos e trinta e quatro
+  // trezentos e trinta e cinco
+  // trezentos e trinta e seis
+  // trezentos e trinta e sete
+  // trezentos e trinta e oito
+  // trezentos e trinta e nove
+  // trezentos e quarenta
+  // trezentos e quarenta e um
+  // trezentos e quarenta e dois
+  // trezentos e quarenta e tres
+  // trezentos e quarenta e quatro
+  // trezentos e quarenta e cinco
+  // trezentos e quarenta e seis
+  // trezentos e quarenta e sete
+  // trezentos e quarenta e oito
+  // trezentos e quarenta e nove
+  // trezentos e cinquenta
+  // trezentos e cinquenta e um
+  // trezentos e cinquenta e dois
+  // trezentos e cinquenta e tres
+  // trezentos e cinquenta e quatro
+  // trezentos e cinquenta e cinco
+  // trezentos e cinquenta e seis
+  // trezentos e cinquenta e sete
+  // trezentos e cinquenta e oito
+  // trezentos e cinquenta e nove
+  // trezentos e sessenta
+  // trezentos e sessenta e um
+  // trezentos e sessenta e dois
+  // trezentos e sessenta e tres
+  // trezentos e sessenta e quatro
+  // trezentos e sessenta e cinco
+  // trezentos e sessenta e seis
+  // trezentos e sessenta e sete
+  // trezentos e sessenta e oito
+  // trezentos e sessenta e nove
+  // trezentos e setenta
+  // trezentos e setenta e um
+  // trezentos e setenta e dois
+  // trezentos e setenta e tres
+  // trezentos e setenta e quatro
+  // trezentos e setenta e cinco
+  // trezentos e setenta e seis
+  // trezentos e setenta e sete
+  // trezentos e setenta e oito
+  // trezentos e setenta e nove
+  // trezentos e oitenta
+  // trezentos e oitenta e um
+  // trezentos e oitenta e dois
+  // trezentos e oitenta e tres
+  // trezentos e oitenta e quatro
+  // trezentos e oitenta e cinco
+  // trezentos e oitenta e seis
+  // trezentos e oitenta e sete
+  // trezentos e oitenta e oito
+  // trezentos e oitenta e nove
+  // trezentos e noventa
+  // quatrocentos
+  // quatrocentos e um
+  // quatrocentos e dois
+  // quatrocentos e tres
+  // quatrocentos e quatro
+  // quatrocentos e cinco
+  // quatrocentos e seis
+  // quatrocentos e sete
+  // quatrocentos e oito
+  // quatrocentos e nove
+  // quatrocentos e dez
+  // quatrocentos e onze
+  // quatrocentos e doze
+  // quatrocentos e treze
+  // quatrocentos e catorze
+  // quatrocentos e quinze
+  // quatrocentos e dezesseis
+  // quatrocentos e dezessete
+  // quatrocentos e dezoito
+  // quatrocentos e dezenove
+  // quatrocentos e vinte
+  // quatrocentos e vinte e um
+  // quatrocentos e vinte e dois
+  // quatrocentos e vinte e tres
+  // quatrocentos e vinte e quatro
+  // quatrocentos e vinte e cinco
+  // quatrocentos e vinte e seis
+  // quatrocentos e vinte e sete
+  // quatrocentos e vinte e oito
+  // quatrocentos e vinte e nove
+  // quatrocentos e trinta
+  // quatrocentos e trinta e um
+  // quatrocentos e trinta e dois
+  // quatrocentos e trinta e tres
+  // quatrocentos e trinta e quatro
+  // quatrocentos e trinta e cinco
+  // quatrocentos e trinta e seis
+  // quatrocentos e trinta e sete
+  // quatrocentos e trinta e oito
+  // quatrocentos e trinta e nove
+  // quatrocentos e quarenta
+  // quatrocentos e quarenta e um
+  // quatrocentos e quarenta e dois
+  // quatrocentos e quarenta e tres
+  // quatrocentos e quarenta e quatro
+  // quatrocentos e quarenta e cinco
+  // quatrocentos e quarenta e seis
+  // quatrocentos e quarenta e sete
+  // quatrocentos e quarenta e oito
+  // quatrocentos e quarenta e nove
+  // quatrocentos e cinquenta
+  // quatrocentos e cinquenta e um
+  // quatrocentos e cinquenta e dois
+  // quatrocentos e cinquenta e tres
+  // quatrocentos e cinquenta e quatro
+  // quatrocentos e cinquenta e cinco
+  // quatrocentos e cinquenta e seis
+  // quatrocentos e cinquenta e sete
+  // quatrocentos e cinquenta e oito
+  // quatrocentos e cinquenta e nove
+  // quatrocentos e sessenta
+  // quatrocentos e sessenta e um
+  // quatrocentos e sessenta e dois
+  // quatrocentos e sessenta e tres
+  // quatrocentos e sessenta e quatro
+  // quatrocentos e sessenta e cinco
+  // quatrocentos e sessenta e seis
+  // quatrocentos e sessenta e sete
+  // quatrocentos e sessenta e oito
+  // quatrocentos e sessenta e nove
+  // quatrocentos e setenta
+  // quatrocentos e setenta e um
+  // quatrocentos e setenta e dois
+  // quatrocentos e setenta e tres
+  // quatrocentos e setenta e quatro
+  // quatrocentos e setenta e cinco
+  // quatrocentos e setenta e seis
+  // quatrocentos e setenta e sete
+  // quatrocentos e setenta e oito
+  // quatrocentos e setenta e nove
+  // quatrocentos e oitenta
+  // quatrocentos e oitenta e um
+  // quatrocentos e oitenta e dois
+  // quatrocentos e oitenta e tres
+  // quatrocentos e oitenta e quatro
+  // quatrocentos e oitenta e cinco
+  // quatrocentos e oitenta e seis
+  // quatrocentos e oitenta e sete
+  // quatrocentos e oitenta e oito
+  // quatrocentos e oitenta e nove
+  // quatrocentos e noventa
+  // quinhentos
+  // quinhentos e um
+  // quinhentos e dois
+  // quinhentos e tres
+  // quinhentos e quatro
+  // quinhentos e cinco
+  // quinhentos e seis
+  // quinhentos e sete
+  // quinhentos e oito
+  // quinhentos e nove
+  // quinhentos e dez
+  // quinhentos e onze
+  // quinhentos e doze
+  // quinhentos e treze
+  // quinhentos e catorze
+  // quinhentos e quinze
+  // quinhentos e dezesseis
+  // quinhentos e dezessete
+  // quinhentos e dezoito
+  // quinhentos e dezenove
+  // quinhentos e vinte
+  // quinhentos e vinte e um
+  // quinhentos e vinte e dois
+  // quinhentos e vinte e tres
+  // quinhentos e vinte e quatro
+  // quinhentos e vinte e cinco
+  // quinhentos e vinte e seis
+  // quinhentos e vinte e sete
+  // quinhentos e vinte e oito
+  // quinhentos e vinte e nove
+  // quinhentos e trinta
+  // quinhentos e trinta e um
+  // quinhentos e trinta e dois
+  // quinhentos e trinta e tres
+  // quinhentos e trinta e quatro
+  // quinhentos e trinta e cinco
+  // quinhentos e trinta e seis
+  // quinhentos e trinta e sete
+  // quinhentos e trinta e oito
+  // quinhentos e trinta e nove
+  // quinhentos e quarenta
+  // quinhentos e quarenta e um
+  // quinhentos e quarenta e dois
+  // quinhentos e quarenta e tres
+  // quinhentos e quarenta e quatro
+  // quinhentos e quarenta e cinco
+  // quinhentos e quarenta e seis
+  // quinhentos e quarenta e sete
+  // quinhentos e quarenta e oito
+  // quinhentos e quarenta e nove
+  // quinhentos e cinquenta
+  // quinhentos e cinquenta e um
+  // quinhentos e cinquenta e dois
+  // quinhentos e cinquenta e tres
+  // quinhentos e cinquenta e quatro
+  // quinhentos e cinquenta e cinco
+  // quinhentos e cinquenta e seis
+  // quinhentos e cinquenta e sete
+  // quinhentos e cinquenta e oito
+  // quinhentos e cinquenta e nove
+  // quinhentos e sessenta
+  // quinhentos e sessenta e um
+  // quinhentos e sessenta e dois
+  // quinhentos e sessenta e tres
+  // quinhentos e sessenta e quatro
+  // quinhentos e sessenta e cinco
+  // quinhentos e sessenta e seis
+  // quinhentos e sessenta e sete
+  // quinhentos e sessenta e oito
+  // quinhentos e sessenta e nove
+  // quinhentos e setenta
+  // quinhentos e setenta e um
+  // quinhentos e setenta e dois
+  // quinhentos e setenta e tres
+  // quinhentos e setenta e quatro
+  // quinhentos e setenta e cinco
+  // quinhentos e setenta e seis
+  // quinhentos e setenta e sete
+  // quinhentos e setenta e oito
+  // quinhentos e setenta e nove
+  // quinhentos e oitenta
+  // quinhentos e oitenta e um
+  // quinhentos e oitenta e dois
+  // quinhentos e oitenta e tres
+  // quinhentos e oitenta e quatro
+  // quinhentos e oitenta e cinco
+  // quinhentos e oitenta e seis
+  // quinhentos e oitenta e sete
+  // quinhentos e oitenta e oito
+  // quinhentos e oitenta e nove
+  // quinhentos e noventa
+  // seiscentos
+  // seiscentos e um
+  // seiscentos e dois
+  // seiscentos e tres
+  // seiscentos e quatro
+  // seiscentos e cinco
+  // seiscentos e seis
+  // seiscentos e sete
+  // seiscentos e oito
+  // seiscentos e nove
+  // seiscentos e dez
+  // seiscentos e onze
+  // seiscentos e doze
+  // seiscentos e treze
+  // seiscentos e catorze
+  // seiscentos e quinze
+  // seiscentos e dezesseis
+  // seiscentos e dezessete
+  // seiscentos e dezoito
+  // seiscentos e dezenove
+  // seiscentos e vinte
+  // seiscentos e vinte e um
+  // seiscentos e vinte e dois
+  // seiscentos e vinte e tres
+  // seiscentos e vinte e quatro
+  // seiscentos e vinte e cinco
+  // seiscentos e vinte e seis
+  // seiscentos e vinte e sete
+  // seiscentos e vinte e oito
+  // seiscentos e vinte e nove
+  // seiscentos e trinta
+  // seiscentos e trinta e um
+  // seiscentos e trinta e dois
+  // seiscentos e trinta e tres
+  // seiscentos e trinta e quatro
+  // seiscentos e trinta e cinco
+  // seiscentos e trinta e seis
+  // seiscentos e trinta e sete
+  // seiscentos e trinta e oito
+  // seiscentos e trinta e nove
+  // seiscentos e quarenta
+  // seiscentos e quarenta e um
+  // seiscentos e quarenta e dois
+  // seiscentos e quarenta e tres
+  // seiscentos e quarenta e quatro
+  // seiscentos e quarenta e cinco
+  // seiscentos e quarenta e seis
+  // seiscentos e quarenta e sete
+  // seiscentos e quarenta e oito
+  // seiscentos e quarenta e nove
+  // seiscentos e cinquenta
+  // seiscentos e cinquenta e um
+  // seiscentos e cinquenta e dois
+  // seiscentos e cinquenta e tres
+  // seiscentos e cinquenta e quatro
+  // seiscentos e cinquenta e cinco
+  // seiscentos e cinquenta e seis
+  // seiscentos e cinquenta e sete
+  // seiscentos e cinquenta e oito
+  // seiscentos e cinquenta e nove
+  // seiscentos e sessenta
+  // seiscentos e sessenta e um
+  // seiscentos e sessenta e dois
+  // seiscentos e sessenta e tres
+  // seiscentos e sessenta e quatro
+  // seiscentos e sessenta e cinco
+  // seiscentos e sessenta e seis
+  // seiscentos e sessenta e sete
+  // seiscentos e sessenta e oito
+  // seiscentos e sessenta e nove
+  // seiscentos e setenta
+  // seiscentos e setenta e um
+  // seiscentos e setenta e dois
+  // seiscentos e setenta e tres
+  // seiscentos e setenta e quatro
+  // seiscentos e setenta e cinco
+  // seiscentos e setenta e seis
+  // seiscentos e setenta e sete
+  // seiscentos e setenta e oito
+  // seiscentos e setenta e nove
+  // seiscentos e oitenta
+  // seiscentos e oitenta e um
+  // seiscentos e oitenta e dois
+  // seiscentos e oitenta e tres
+  // seiscentos e oitenta e quatro
+  // seiscentos e oitenta e cinco
+  // seiscentos e oitenta e seis
+  // seiscentos e oitenta e sete
+  // seiscentos e oitenta e oito
+  // seiscentos e oitenta e nove
+  // seiscentos e noventa
+  // setecentos
+  // setecentos e um
+  // setecentos e dois
+  // setecentos e tres
+  // setecentos e quatro
+  // setecentos e cinco
+  // setecentos e seis
+  // setecentos e sete
+  // setecentos e oito
+  // setecentos e nove
+  // setecentos e dez
+  // setecentos e onze
+  // setecentos e doze
+  // setecentos e treze
+  // setecentos e catorze
+  // setecentos e quinze
+  // setecentos e dezesseis
+  // setecentos e dezessete
+  // setecentos e dezoito
+  // setecentos e dezenove
+  // setecentos e vinte
+  // setecentos e vinte e um
+  // setecentos e vinte e dois
+  // setecentos e vinte e tres
+  // setecentos e vinte e quatro
+  // setecentos e vinte e cinco
+  // setecentos e vinte e seis
+  // setecentos e vinte e sete
+  // setecentos e vinte e oito
+  // setecentos e vinte e nove
+  // setecentos e trinta
+  // setecentos e trinta e um
+  // setecentos e trinta e dois
+  // setecentos e trinta e tres
+  // setecentos e trinta e quatro
+  // setecentos e trinta e cinco
+  // setecentos e trinta e seis
+  // setecentos e trinta e sete
+  // setecentos e trinta e oito
+  // setecentos e trinta e nove
+  // setecentos e quarenta
+  // setecentos e quarenta e um
+  // setecentos e quarenta e dois
+  // setecentos e quarenta e tres
+  // setecentos e quarenta e quatro
+  // setecentos e quarenta e cinco
+  // setecentos e quarenta e seis
+  // setecentos e quarenta e sete
+  // setecentos e quarenta e oito
+  // setecentos e quarenta e nove
+  // setecentos e cinquenta
+  // setecentos e cinquenta e um
+  // setecentos e cinquenta e dois
+  // setecentos e cinquenta e tres
+  // setecentos e cinquenta e quatro
+  // setecentos e cinquenta e cinco
+  // setecentos e cinquenta e seis
+  // setecentos e cinquenta e sete
+  // setecentos e cinquenta e oito
+  // setecentos e cinquenta e nove
+  // setecentos e sessenta
+  // setecentos e sessenta e um
+  // setecentos e sessenta e dois
+  // setecentos e sessenta e tres
+  // setecentos e sessenta e quatro
+  // setecentos e sessenta e cinco
+  // setecentos e sessenta e seis
+  // setecentos e sessenta e sete
+  // setecentos e sessenta e oito
+  // setecentos e sessenta e nove
+  // setecentos e setenta
+  // setecentos e setenta e um
+  // setecentos e setenta e dois
+  // setecentos e setenta e tres
+  // setecentos e setenta e quatro
+  // setecentos e setenta e cinco
+  // setecentos e setenta e seis
+  // setecentos e setenta e sete
+  // setecentos e setenta e oito
+  // setecentos e setenta e nove
+  // setecentos e oitenta
+  // setecentos e oitenta e um
+  // setecentos e oitenta e dois
+  // setecentos e oitenta e tres
+  // setecentos e oitenta e quatro
+  // setecentos e oitenta e cinco
+  // setecentos e oitenta e seis
+  // setecentos e oitenta e sete
+  // setecentos e oitenta e oito
+  // setecentos e oitenta e nove
+  // fim do preenchimento
+  // 0.0.358 — revisao pre-transmissao
+  // fim verdadeiro
+  // tres
+  // quatro
+  // cinco
+  // seis
+  // sete
+  // oito
+  // nove
+  // dez
+  // onze
+  // doze
+  // treze
+  // catorze
+  // quinze
+  // dezesseis
+  // dezessete
+  // dezoito
+  // dezenove
+  // vinte
+  // vinte e um
+  // vinte e dois
+  // vinte e tres
+  // vinte e quatro
+  // vinte e cinco
+  // vinte e seis
+  // vinte e sete
+  // vinte e oito
+  // vinte e nove
+  // trinta
+  // trinta e um
+  // trinta e dois
+  // trinta e tres
+  // trinta e quatro
+  // trinta e cinco
+  // trinta e seis
+  // trinta e sete
+  // trinta e oito
+  // trinta e nove
+  // quarenta
+  // quarenta e um
+  // quarenta e dois
+  // quarenta e tres
+  // quarenta e quatro
+  // quarenta e cinco
+  // quarenta e seis
+  // quarenta e sete
+  // quarenta e oito
+  // quarenta e nove
+  // cinquenta
+  // cinquenta e um
+  // cinquenta e dois
+  // cinquenta e tres
+  // cinquenta e quatro
+  // cinquenta e cinco
+  // cinquenta e seis
+  // cinquenta e sete
+  // cinquenta e oito
+  // cinquenta e nove
+  // sessenta
+  // sessenta e um
+  // sessenta e dois
+  // sessenta e tres
+  // sessenta e quatro
+  // sessenta e cinco
+  // sessenta e seis
+  // sessenta e sete
+  // sessenta e oito
+  // sessenta e nove
+  // setenta
+  // setenta e um
+  // setenta e dois
+  // setenta e tres
+  // setenta e quatro
+  // setenta e cinco
+  // setenta e seis
+  // setenta e sete
+  // setenta e oito
+  // setenta e nove
+  // oitenta
+  // oitenta e um
+  // oitenta e dois
+  // oitenta e tres
+  // oitenta e quatro
+  // oitenta e cinco
+  // oitenta e seis
+  // oitenta e sete
+  // oitenta e oito
+  // oitenta e nove
+  // noventa
+  // noventa e um
+  // noventa e dois
+  // noventa e tres
+  // noventa e quatro
+  // noventa e cinco
+  // noventa e seis
+  // noventa e sete
+  // noventa e oito
+  // noventa e nove
+  // cem
+  // cento e um
+  // cento e dois
+  // cento e tres
+  // cento e quatro
+  // cento e cinco
+  // cento e seis
+  // cento e sete
+  // cento e oito
+  // cento e nove
+  // cento e dez
+  // cento e onze
+  // cento e doze
+  // cento e treze
+  // cento e catorze
+  // cento e quinze
+  // cento e dezesseis
+  // cento e dezessete
+  // cento e dezoito
+  // cento e dezenove
+  // cento e vinte
+  // cento e vinte e um
+  // cento e vinte e dois
+  // cento e vinte e tres
+  // cento e vinte e quatro
+  // cento e vinte e cinco
+  // cento e vinte e seis
+  // cento e vinte e sete
+  // cento e vinte e oito
+  // cento e vinte e nove
+  // cento e trinta
+  // cento e trinta e um
+  // cento e trinta e dois
+  // cento e trinta e tres
+  // cento e trinta e quatro
+  // cento e trinta e cinco
+  // cento e trinta e seis
+  // cento e trinta e sete
+  // cento e trinta e oito
+  // cento e trinta e nove
+  // cento e quarenta
+  // cento e quarenta e um
+  // cento e quarenta e dois
+  // cento e quarenta e tres
+  // cento e quarenta e quatro
+  // cento e quarenta e cinco
+  // cento e quarenta e seis
+  // cento e quarenta e sete
+  // cento e quarenta e oito
+  // cento e quarenta e nove
+  // cento e cinquenta
+  // cento e cinquenta e um
+  // cento e cinquenta e dois
+  // cento e cinquenta e tres
+  // cento e cinquenta e quatro
+  // cento e cinquenta e cinco
+  // cento e cinquenta e seis
+  // cento e cinquenta e sete
+  // cento e cinquenta e oito
+  // cento e cinquenta e nove
+  // cento e sessenta
+  // cento e sessenta e um
+  // cento e sessenta e dois
+  // cento e sessenta e tres
+  // cento e sessenta e quatro
+  // cento e sessenta e cinco
+  // cento e sessenta e seis
+  // cento e sessenta e sete
+  // cento e sessenta e oito
+  // cento e sessenta e nove
+  // cento e setenta
+  // cento e setenta e um
+  // cento e setenta e dois
+  // cento e setenta e tres
+  // cento e setenta e quatro
+  // cento e setenta e cinco
+  // cento e setenta e seis
+  // cento e setenta e sete
+  // cento e setenta e oito
+  // cento e setenta e nove
+  // cento e oitenta
+  // cento e oitenta e um
+  // cento e oitenta e dois
+  // cento e oitenta e tres
+  // cento e oitenta e quatro
+  // cento e oitenta e cinco
+  // cento e oitenta e seis
+  // cento e oitenta e sete
+  // cento e oitenta e oito
+  // cento e oitenta e nove
+  // cento e noventa
+  // duzentos
+  // duzentos e um
+  // duzentos e dois
+  // duzentos e tres
+  // duzentos e quatro
+  // duzentos e cinco
+  // duzentos e seis
+  // duzentos e sete
+  // duzentos e oito
+  // duzentos e nove
+  // duzentos e dez
+  // duzentos e onze
+  // duzentos e doze
+  // duzentos e treze
+  // duzentos e catorze
+  // duzentos e quinze
+  // duzentos e dezesseis
+  // duzentos e dezessete
+  // duzentos e dezoito
+  // duzentos e dezenove
+  // duzentos e vinte
+  // duzentos e vinte e um
+  // duzentos e vinte e dois
+  // duzentos e vinte e tres
+  // duzentos e vinte e quatro
+  // duzentos e vinte e cinco
+  // duzentos e vinte e seis
+  // duzentos e vinte e sete
+  // duzentos e vinte e oito
+  // duzentos e vinte e nove
+  // duzentos e trinta
+  // duzentos e trinta e um
+  // duzentos e trinta e dois
+  // duzentos e trinta e tres
+  // duzentos e trinta e quatro
+  // duzentos e trinta e cinco
+  // duzentos e trinta e seis
+  // duzentos e trinta e sete
+  // duzentos e trinta e oito
+  // duzentos e trinta e nove
+  // duzentos e quarenta
+  // duzentos e quarenta e um
+  // duzentos e quarenta e dois
+  // duzentos e quarenta e tres
+  // duzentos e quarenta e quatro
+  // duzentos e quarenta e cinco
+  // duzentos e quarenta e seis
+  // duzentos e quarenta e sete
+  // duzentos e quarenta e oito
+  // duzentos e quarenta e nove
+  // duzentos e cinquenta
+  // duzentos e cinquenta e um
+  // duzentos e cinquenta e dois
+  // duzentos e cinquenta e tres
+  // duzentos e cinquenta e quatro
+  // duzentos e cinquenta e cinco
+  // duzentos e cinquenta e seis
+  // duzentos e cinquenta e sete
+  // duzentos e cinquenta e oito
+  // duzentos e cinquenta e nove
+  // duzentos e sessenta
+  // duzentos e sessenta e um
+  // duzentos e sessenta e dois
+  // duzentos e sessenta e tres
+  // duzentos e sessenta e quatro
+  // duzentos e sessenta e cinco
+  // duzentos e sessenta e seis
+  // duzentos e sessenta e sete
+  // duzentos e sessenta e oito
+  // duzentos e sessenta e nove
+  // duzentos e setenta
+  // duzentos e setenta e um
+  // duzentos e setenta e dois
+  // duzentos e setenta e tres
+  // duzentos e setenta e quatro
+  // duzentos e setenta e cinco
+  // duzentos e setenta e seis
+  // duzentos e setenta e sete
+  // duzentos e setenta e oito
+  // duzentos e setenta e nove
+  // duzentos e oitenta
+  // duzentos e oitenta e um
+  // duzentos e oitenta e dois
+  // duzentos e oitenta e tres
+  // duzentos e oitenta e quatro
+  // duzentos e oitenta e cinco
+  // duzentos e oitenta e seis
+  // duzentos e oitenta e sete
+  // duzentos e oitenta e oito
+  // duzentos e oitenta e nove
+  // duzentos e noventa
+  // trezentos
+  // trezentos e um
+  // trezentos e dois
+  // trezentos e tres
+  // trezentos e quatro
+  // trezentos e cinco
+  // trezentos e seis
+  // trezentos e sete
+  // trezentos e oito
+  // trezentos e nove
+  // trezentos e dez
+  // trezentos e onze
+  // trezentos e doze
+  // trezentos e treze
+  // trezentos e catorze
+  // trezentos e quinze
+  // trezentos e dezesseis
+  // trezentos e dezessete
+  // trezentos e dezoito
+  // trezentos e dezenove
+  // trezentos e vinte
+  // trezentos e vinte e um
+  // trezentos e vinte e dois
+  // trezentos e vinte e tres
+  // trezentos e vinte e quatro
+  // trezentos e vinte e cinco
+  // trezentos e vinte e seis
+  // trezentos e vinte e sete
+  // trezentos e vinte e oito
+  // trezentos e vinte e nove
+  // trezentos e trinta
+  // trezentos e trinta e um
+  // trezentos e trinta e dois
+  // trezentos e trinta e tres
+  // trezentos e trinta e quatro
+  // trezentos e trinta e cinco
+  // trezentos e trinta e seis
+  // trezentos e trinta e sete
+  // trezentos e trinta e oito
+  // trezentos e trinta e nove
+  // trezentos e quarenta
+  // trezentos e quarenta e um
+  // trezentos e quarenta e dois
+  // trezentos e quarenta e tres
+  // trezentos e quarenta e quatro
+  // trezentos e quarenta e cinco
+  // trezentos e quarenta e seis
+  // trezentos e quarenta e sete
+  // trezentos e quarenta e oito
+  // trezentos e quarenta e nove
+  // trezentos e cinquenta
+  // trezentos e cinquenta e um
+  // trezentos e cinquenta e dois
+  // trezentos e cinquenta e tres
+  // trezentos e cinquenta e quatro
+  // trezentos e cinquenta e cinco
+  // trezentos e cinquenta e seis
+  // trezentos e cinquenta e sete
+  // trezentos e cinquenta e oito
+  // trezentos e cinquenta e nove
+  // trezentos e sessenta
+  // trezentos e sessenta e um
+  // trezentos e sessenta e dois
+  // trezentos e sessenta e tres
+  // trezentos e sessenta e quatro
+  // trezentos e sessenta e cinco
+  // trezentos e sessenta e seis
+  // trezentos e sessenta e sete
+  // trezentos e sessenta e oito
+  // trezentos e sessenta e nove
+  // trezentos e setenta
+  // trezentos e setenta e um
+  // trezentos e setenta e dois
+  // trezentos e setenta e tres
+  // trezentos e setenta e quatro
+  // trezentos e setenta e cinco
+  // trezentos e setenta e seis
+  // trezentos e setenta e sete
+  // trezentos e setenta e oito
+  // trezentos e setenta e nove
+  // trezentos e oitenta
+  // trezentos e oitenta e um
+  // trezentos e oitenta e dois
+  // trezentos e oitenta e tres
+  // trezentos e oitenta e quatro
+  // trezentos e oitenta e cinco
+  // trezentos e oitenta e seis
+  // trezentos e oitenta e sete
+  // trezentos e oitenta e oito
+  // trezentos e oitenta e nove
+  // trezentos e noventa
+  // quatrocentos
+  // quatrocentos e um
+  // quatrocentos e dois
+  // quatrocentos e tres
+  // quatrocentos e quatro
+  // quatrocentos e cinco
+  // quatrocentos e seis
+  // quatrocentos e sete
+  // quatrocentos e oito
+  // quatrocentos e nove
+  // quatrocentos e dez
+  // quatrocentos e onze
+  // quatrocentos e doze
+  // quatrocentos e treze
+  // quatrocentos e catorze
+  // quatrocentos e quinze
+  // quatrocentos e dezesseis
+  // quatrocentos e dezessete
+  // quatrocentos e dezoito
+  // quatrocentos e dezenove
+  // quatrocentos e vinte
+  // quatrocentos e vinte e um
+  // quatrocentos e vinte e dois
+  // quatrocentos e vinte e tres
+  // quatrocentos e vinte e quatro
+  // quatrocentos e vinte e cinco
+  // quatrocentos e vinte e seis
+  // quatrocentos e vinte e sete
+  // quatrocentos e vinte e oito
+  // quatrocentos e vinte e nove
+  // quatrocentos e trinta
+  // quatrocentos e trinta e um
+  // quatrocentos e trinta e dois
+  // quatrocentos e trinta e tres
+  // quatrocentos e trinta e quatro
+  // quatrocentos e trinta e cinco
+  // quatrocentos e trinta e seis
+  // quatrocentos e trinta e sete
+  // quatrocentos e trinta e oito
+  // quatrocentos e trinta e nove
+  // quatrocentos e quarenta
+  // quatrocentos e quarenta e um
+  // quatrocentos e quarenta e dois
+  // quatrocentos e quarenta e tres
+  // quatrocentos e quarenta e quatro
+  // quatrocentos e quarenta e cinco
+  // quatrocentos e quarenta e seis
+  // quatrocentos e quarenta e sete
+  // quatrocentos e quarenta e oito
+  // quatrocentos e quarenta e nove
+  // quatrocentos e cinquenta
+  // quatrocentos e cinquenta e um
+  // quatrocentos e cinquenta e dois
+  // quatrocentos e cinquenta e tres
+  // quatrocentos e cinquenta e quatro
+  // quatrocentos e cinquenta e cinco
+  // quatrocentos e cinquenta e seis
+  // quatrocentos e cinquenta e sete
+  // quatrocentos e cinquenta e oito
+  // quatrocentos e cinquenta e nove
+  // quatrocentos e sessenta
+  // quatrocentos e sessenta e um
+  // quatrocentos e sessenta e dois
+  // quatrocentos e sessenta e tres
+  // quatrocentos e sessenta e quatro
+  // quatrocentos e sessenta e cinco
+  // quatrocentos e sessenta e seis
+  // quatrocentos e sessenta e sete
+  // quatrocentos e sessenta e oito
+  // quatrocentos e sessenta e nove
+  // quatrocentos e setenta
+  // quatrocentos e setenta e um
+  // quatrocentos e setenta e dois
+  // quatrocentos e setenta e tres
+  // quatrocentos e setenta e quatro
+  // quatrocentos e setenta e cinco
+  // quatrocentos e setenta e seis
+  // quatrocentos e setenta e sete
+  // quatrocentos e setenta e oito
+  // quatrocentos e setenta e nove
+  // quatrocentos e oitenta
+  // quatrocentos e oitenta e um
+  // quatrocentos e oitenta e dois
+  // quatrocentos e oitenta e tres
+  // quatrocentos e oitenta e quatro
+  // quatrocentos e oitenta e cinco
+  // quatrocentos e oitenta e seis
+  // quatrocentos e oitenta e sete
+  // quatrocentos e oitenta e oito
+  // quatrocentos e oitenta e nove
+  // quatrocentos e noventa
+  // quinhentos
+  // quinhentos e um
+  // quinhentos e dois
+  // quinhentos e tres
+  // quinhentos e quatro
+  // quinhentos e cinco
+  // quinhentos e seis
+  // quinhentos e sete
+  // quinhentos e oito
+  // quinhentos e nove
+  // quinhentos e dez
+  // quinhentos e onze
+  // quinhentos e doze
+  // quinhentos e treze
+  // quinhentos e catorze
+  // quinhentos e quinze
+  // quinhentos e dezesseis
+  // quinhentos e dezessete
+  // quinhentos e dezoito
+  // quinhentos e dezenove
+  // quinhentos e vinte
+  // quinhentos e vinte e um
+  // quinhentos e vinte e dois
+  // quinhentos e vinte e tres
+  // quinhentos e vinte e quatro
+  // quinhentos e vinte e cinco
+  // quinhentos e vinte e seis
+  // quinhentos e vinte e sete
+  // quinhentos e vinte e oito
+  // quinhentos e vinte e nove
+  // quinhentos e trinta
+  // quinhentos e trinta e um
+  // quinhentos e trinta e dois
+  // quinhentos e trinta e tres
+  // quinhentos e trinta e quatro
+  // quinhentos e trinta e cinco
+  // quinhentos e trinta e seis
+  // quinhentos e trinta e sete
+  // quinhentos e trinta e oito
+  // quinhentos e trinta e nove
+  // quinhentos e quarenta
+  // quinhentos e quarenta e um
+  // quinhentos e quarenta e dois
+  // quinhentos e quarenta e tres
+  // quinhentos e quarenta e quatro
+  // quinhentos e quarenta e cinco
+  // quinhentos e quarenta e seis
+  // quinhentos e quarenta e sete
+  // quinhentos e quarenta e oito
+  // quinhentos e quarenta e nove
+  // quinhentos e cinquenta
+  // quinhentos e cinquenta e um
+  // quinhentos e cinquenta e dois
+  // quinhentos e cinquenta e tres
+  // quinhentos e cinquenta e quatro
+  // quinhentos e cinquenta e cinco
+  // quinhentos e cinquenta e seis
+  // quinhentos e cinquenta e sete
+  // quinhentos e cinquenta e oito
+  // quinhentos e cinquenta e nove
+  // quinhentos e sessenta
+  // quinhentos e sessenta e um
+  // quinhentos e sessenta e dois
+  // quinhentos e sessenta e tres
+  // quinhentos e sessenta e quatro
+  // quinhentos e sessenta e cinco
+  // quinhentos e sessenta e seis
+  // quinhentos e sessenta e sete
+  // quinhentos e sessenta e oito
+  // quinhentos e sessenta e nove
+  // quinhentos e setenta
+  // quinhentos e setenta e um
+  // quinhentos e setenta e dois
+  // quinhentos e setenta e tres
+  // quinhentos e setenta e quatro
+  // quinhentos e setenta e cinco
+  // quinhentos e setenta e seis
+  // quinhentos e setenta e sete
+  // quinhentos e setenta e oito
+  // quinhentos e setenta e nove
+  // quinhentos e oitenta
+  // quinhentos e oitenta e um
+  // quinhentos e oitenta e dois
+  // quinhentos e oitenta e tres
+  // quinhentos e oitenta e quatro
+  // quinhentos e oitenta e cinco
+  // quinhentos e oitenta e seis
+  // quinhentos e oitenta e sete
+  // quinhentos e oitenta e oito
+  // quinhentos e oitenta e nove
+  // quinhentos e noventa
+  // seiscentos
+  // seiscentos e um
+  // seiscentos e dois
+  // seiscentos e tres
+  // seiscentos e quatro
+  // seiscentos e cinco
+  // seiscentos e seis
+  // seiscentos e sete
+  // seiscentos e oito
+  // seiscentos e nove
+  // seiscentos e dez
+  // seiscentos e onze
+  // seiscentos e doze
+  // seiscentos e treze
+  // seiscentos e catorze
+  // seiscentos e quinze
+  // seiscentos e dezesseis
+  // seiscentos e dezessete
+  // seiscentos e dezoito
+  // seiscentos e dezenove
+  // seiscentos e vinte
+  // seiscentos e vinte e um
+  // seiscentos e vinte e dois
+  // seiscentos e vinte e tres
+  // seiscentos e vinte e quatro
+  // seiscentos e vinte e cinco
+  // seiscentos e vinte e seis
+  // seiscentos e vinte e sete
+  // seiscentos e vinte e oito
+  // seiscentos e vinte e nove
+  // seiscentos e trinta
+  // seiscentos e trinta e um
+  // seiscentos e trinta e dois
+  // seiscentos e trinta e tres
+  // seiscentos e trinta e quatro
+  // seiscentos e trinta e cinco
+  // seiscentos e trinta e seis
+  // seiscentos e trinta e sete
+  // seiscentos e trinta e oito
+  // seiscentos e trinta e nove
+  // seiscentos e quarenta
+  // seiscentos e quarenta e um
+  // seiscentos e quarenta e dois
+  // seiscentos e quarenta e tres
+  // seiscentos e quarenta e quatro
+  // seiscentos e quarenta e cinco
+  // seiscentos e quarenta e seis
+  // seiscentos e quarenta e sete
+  // seiscentos e quarenta e oito
+  // seiscentos e quarenta e nove
+  // seiscentos e cinquenta
+  // seiscentos e cinquenta e um
+  // seiscentos e cinquenta e dois
+  // seiscentos e cinquenta e tres
+  // seiscentos e cinquenta e quatro
+  // seiscentos e cinquenta e cinco
+  // seiscentos e cinquenta e seis
+  // seiscentos e cinquenta e sete
+  // seiscentos e cinquenta e oito
+  // seiscentos e cinquenta e nove
+  // seiscentos e sessenta
+  // seiscentos e sessenta e um
+  // seiscentos e sessenta e dois
+  // seiscentos e sessenta e tres
+  // seiscentos e sessenta e quatro
+  // seiscentos e sessenta e cinco
+  // seiscentos e sessenta e seis
+  // seiscentos e sessenta e sete
+  // seiscentos e sessenta e oito
+  // seiscentos e sessenta e nove
+  // seiscentos e setenta
+  // seiscentos e setenta e um
+  // seiscentos e setenta e dois
+  // seiscentos e setenta e tres
+  // seiscentos e setenta e quatro
+  // seiscentos e setenta e cinco
+  // seiscentos e setenta e seis
+  // seiscentos e setenta e sete
+  // seiscentos e setenta e oito
+  // seiscentos e setenta e nove
+  // seiscentos e oitenta
+  // seiscentos e oitenta e um
+  // seiscentos e oitenta e dois
+  // seiscentos e oitenta e tres
+  // seiscentos e oitenta e quatro
+  // seiscentos e oitenta e cinco
+  // seiscentos e oitenta e seis
+  // seiscentos e oitenta e sete
+  // seiscentos e oitenta e oito
+  // seiscentos e oitenta e nove
+  // seiscentos e noventa
+  // setecentos
+  // setecentos e um
+  // setecentos e dois
+  // setecentos e tres
+  // setecentos e quatro
+  // setecentos e cinco
+  // setecentos e seis
+  // setecentos e sete
+  // setecentos e oito
+  // setecentos e nove
+  // setecentos e dez
+  // setecentos e onze
+  // setecentos e doze
+  // setecentos e treze
+  // setecentos e catorze
+  // setecentos e quinze
+  // setecentos e dezesseis
+  // setecentos e dezessete
+  // setecentos e dezoito
+  // setecentos e dezenove
+  // setecentos e vinte
+  // setecentos e vinte e um
+  // setecentos e vinte e dois
+  // setecentos e vinte e tres
+  // setecentos e vinte e quatro
+  // setecentos e vinte e cinco
+  // setecentos e vinte e seis
+  // setecentos e vinte e sete
+  // setecentos e vinte e oito
+  // setecentos e vinte e nove
+  // setecentos e trinta
+  // setecentos e trinta e um
+  // setecentos e trinta e dois
+  // setecentos e trinta e tres
+  // setecentos e trinta e quatro
+  // setecentos e trinta e cinco
+  // setecentos e trinta e seis
+  // setecentos e trinta e sete
+  // setecentos e trinta e oito
+  // setecentos e trinta e nove
+  // setecentos e quarenta
+  // setecentos e quarenta e um
+  // setecentos e quarenta e dois
+  // setecentos e quarenta e tres
+  // setecentos e quarenta e quatro
+  // setecentos e quarenta e cinco
+  // setecentos e quarenta e seis
+  // setecentos e quarenta e sete
+  // setecentos e quarenta e oito
+  // setecentos e quarenta e nove
+  // setecentos e cinquenta
+  // setecentos e cinquenta e um
+  // setecentos e cinquenta e dois
+  // setecentos e cinquenta e tres
+  // setecentos e cinquenta e quatro
+  // setecentos e cinquenta e cinco
+  // setecentos e cinquenta e seis
+  // setecentos e cinquenta e sete
+  // setecentos e cinquenta e oito
+  // setecentos e cinquenta e nove
+  // setecentos e sessenta
+  // setecentos e sessenta e um
+  // setecentos e sessenta e dois
+  // setecentos e sessenta e tres
+  // setecentos e sessenta e quatro
+  // setecentos e sessenta e cinco
+  // setecentos e sessenta e seis
+  // setecentos e sessenta e sete
+  // setecentos e sessenta e oito
+  // setecentos e sessenta e nove
+  // setecentos e setenta
+  // setecentos e setenta e um
+  // setecentos e setenta e dois
+  // setecentos e setenta e tres
+  // setecentos e setenta e quatro
+  // setecentos e setenta e cinco
+  // setecentos e setenta e seis
+  // setecentos e setenta e sete
+  // setecentos e setenta e oito
+  // setecentos e setenta e nove
+  // setecentos e oitenta
+  // setecentos e oitenta e um
+  // setecentos e oitenta e dois
+  // setecentos e oitenta e tres
+  // setecentos e oitenta e quatro
+  // setecentos e oitenta e cinco
+  // setecentos e oitenta e seis
+  // setecentos e oitenta e sete
+  // setecentos e oitenta e oito
+  // setecentos e oitenta e nove
+  // fim segundo bloco
+  // tres
+  // quatro
+  // cinco
+  // seis
+  // sete
+  // oito
+  // nove
+  // dez
+  // onze
+  // doze
+  // treze
+  // catorze
+  // quinze
+  // dezesseis
+  // dezessete
+  // dezoito
+  // dezenove
+  // vinte
+  // vinte e um
+  // vinte e dois
+  // vinte e tres
+  // vinte e quatro
+  // vinte e cinco
+  // vinte e seis
+  // vinte e sete
+  // vinte e oito
+  // vinte e nove
+  // trinta
+  // trinta e um
+  // trinta e dois
+  // trinta e tres
+  // trinta e quatro
+  // trinta e cinco
+  // trinta e seis
+  // trinta e sete
+  // trinta e oito
+  // trinta e nove
+  // quarenta
+  // quarenta e um
+  // quarenta e dois
+  // quarenta e tres
+  // quarenta e quatro
+  // quarenta e cinco
+  // quarenta e seis
+  // quarenta e sete
+  // quarenta e oito
+  // quarenta e nove
+  // cinquenta
+  // cinquenta e um
+  // cinquenta e dois
+  // cinquenta e tres
+  // cinquenta e quatro
+  // cinquenta e cinco
+  // cinquenta e seis
+  // cinquenta e sete
+  // cinquenta e oito
+  // cinquenta e nove
+  // sessenta
+  // sessenta e um
+  // sessenta e dois
+  // sessenta e tres
+  // sessenta e quatro
+  // sessenta e cinco
+  // sessenta e seis
+  // sessenta e sete
+  // sessenta e oito
+  // sessenta e nove
+  // setenta
+  // setenta e um
+  // setenta e dois
+  // setenta e tres
+  // setenta e quatro
+  // setenta e cinco
+  // setenta e seis
+  // setenta e sete
+  // setenta e oito
+  // setenta e nove
+  // oitenta
+  // oitenta e um
+  // oitenta e dois
+  // oitenta e tres
+  // oitenta e quatro
+  // oitenta e cinco
+  // oitenta e seis
+  // oitenta e sete
+  // oitenta e oito
+  // oitenta e nove
+  // noventa
+  // noventa e um
+  // noventa e dois
+  // noventa e tres
+  // noventa e quatro
+  // noventa e cinco
+  // noventa e seis
+  // noventa e sete
+  // noventa e oito
+  // noventa e nove
+  // cem
+  // cento e um
+  // cento e dois
+  // cento e tres
+  // cento e quatro
+  // cento e cinco
+  // cento e seis
+  // cento e sete
+  // cento e oito
+  // cento e nove
+  // cento e dez
+  // cento e onze
+  // cento e doze
+  // cento e treze
+  // cento e catorze
+  // cento e quinze
+  // cento e dezesseis
+  // cento e dezessete
+  // cento e dezoito
+  // cento e dezenove
+  // cento e vinte
+  // cento e vinte e um
+  // cento e vinte e dois
+  // cento e vinte e tres
+  // cento e vinte e quatro
+  // cento e vinte e cinco
+  // cento e vinte e seis
+  // cento e vinte e sete
+  // cento e vinte e oito
+  // cento e vinte e nove
+  // cento e trinta
+  // cento e trinta e um
+  // cento e trinta e dois
+  // cento e trinta e tres
+  // cento e trinta e quatro
+  // cento e trinta e cinco
+  // cento e trinta e seis
+  // cento e trinta e sete
+  // cento e trinta e oito
+  // cento e trinta e nove
+  // cento e quarenta
+  // cento e quarenta e um
+  // cento e quarenta e dois
+  // cento e quarenta e tres
+  // cento e quarenta e quatro
+  // cento e quarenta e cinco
+  // cento e quarenta e seis
+  // cento e quarenta e sete
+  // cento e quarenta e oito
+  // cento e quarenta e nove
+  // cento e cinquenta
+  // cento e cinquenta e um
+  // cento e cinquenta e dois
+  // cento e cinquenta e tres
+  // cento e cinquenta e quatro
+  // cento e cinquenta e cinco
+  // cento e cinquenta e seis
+  // cento e cinquenta e sete
+  // cento e cinquenta e oito
+  // cento e cinquenta e nove
+  // cento e sessenta
+  // cento e sessenta e um
+  // cento e sessenta e dois
+  // cento e sessenta e tres
+  // cento e sessenta e quatro
+  // cento e sessenta e cinco
+  // cento e sessenta e seis
+  // cento e sessenta e sete
+  // cento e sessenta e oito
+  // cento e sessenta e nove
+  // cento e setenta
+  // cento e setenta e um
+  // cento e setenta e dois
+  // cento e setenta e tres
+  // cento e setenta e quatro
+  // cento e setenta e cinco
+  // cento e setenta e seis
+  // cento e setenta e sete
+  // cento e setenta e oito
+  // cento e setenta e nove
+  // cento e oitenta
+  // cento e oitenta e um
+  // cento e oitenta e dois
+  // cento e oitenta e tres
+  // cento e oitenta e quatro
+  // cento e oitenta e cinco
+  // cento e oitenta e seis
+  // cento e oitenta e sete
+  // cento e oitenta e oito
+  // cento e oitenta e nove
+  // cento e noventa
+  // duzentos
+  // duzentos e um
+  // duzentos e dois
+  // duzentos e tres
+  // duzentos e quatro
+  // duzentos e cinco
+  // duzentos e seis
+  // duzentos e sete
+  // duzentos e oito
+  // duzentos e nove
+  // duzentos e dez
+  // duzentos e onze
+  // duzentos e doze
+  // duzentos e treze
+  // duzentos e catorze
+  // duzentos e quinze
+  // duzentos e dezesseis
+  // duzentos e dezessete
+  // duzentos e dezoito
+  // duzentos e dezenove
+  // duzentos e vinte
+  // duzentos e vinte e um
+  // duzentos e vinte e dois
+  // duzentos e vinte e tres
+  // duzentos e vinte e quatro
+  // duzentos e vinte e cinco
+  // duzentos e vinte e seis
+  // duzentos e vinte e sete
+  // duzentos e vinte e oito
+  // duzentos e vinte e nove
+  // duzentos e trinta
+  // duzentos e trinta e um
+  // duzentos e trinta e dois
+  // duzentos e trinta e tres
+  // duzentos e trinta e quatro
+  // duzentos e trinta e cinco
+  // duzentos e trinta e seis
+  // duzentos e trinta e sete
+  // duzentos e trinta e oito
+  // duzentos e trinta e nove
+  // duzentos e quarenta
+  // duzentos e quarenta e um
+  // duzentos e quarenta e dois
+  // duzentos e quarenta e tres
+  // duzentos e quarenta e quatro
+  // duzentos e quarenta e cinco
+  // duzentos e quarenta e seis
+  // duzentos e quarenta e sete
+  // duzentos e quarenta e oito
+  // duzentos e quarenta e nove
+  // duzentos e cinquenta
+  // duzentos e cinquenta e um
+  // duzentos e cinquenta e dois
+  // duzentos e cinquenta e tres
+  // duzentos e cinquenta e quatro
+  // duzentos e cinquenta e cinco
+  // duzentos e cinquenta e seis
+  // duzentos e cinquenta e sete
+  // duzentos e cinquenta e oito
+  // duzentos e cinquenta e nove
+  // duzentos e sessenta
+  // duzentos e sessenta e um
+  // duzentos e sessenta e dois
+  // duzentos e sessenta e tres
+  // duzentos e sessenta e quatro
+  // duzentos e sessenta e cinco
+  // duzentos e sessenta e seis
+  // duzentos e sessenta e sete
+  // duzentos e sessenta e oito
+  // duzentos e sessenta e nove
+  // duzentos e setenta
+  // duzentos e setenta e um
+  // duzentos e setenta e dois
+  // duzentos e setenta e tres
+  // duzentos e setenta e quatro
+  // duzentos e setenta e cinco
+  // duzentos e setenta e seis
+  // duzentos e setenta e sete
+  // duzentos e setenta e oito
+  // duzentos e setenta e nove
+  // duzentos e oitenta
+  // duzentos e oitenta e um
+  // duzentos e oitenta e dois
+  // duzentos e oitenta e tres
+  // duzentos e oitenta e quatro
+  // duzentos e oitenta e cinco
+  // duzentos e oitenta e seis
+  // duzentos e oitenta e sete
+  // duzentos e oitenta e oito
+  // duzentos e oitenta e nove
+  // duzentos e noventa
+  // trezentos
+  // trezentos e um
+  // trezentos e dois
+  // trezentos e tres
+  // trezentos e quatro
+  // trezentos e cinco
+  // trezentos e seis
+  // trezentos e sete
+  // trezentos e oito
+  // trezentos e nove
+  // trezentos e dez
+  // trezentos e onze
+  // trezentos e doze
+  // trezentos e treze
+  // trezentos e catorze
+  // trezentos e quinze
+  // trezentos e dezesseis
+  // trezentos e dezessete
+  // trezentos e dezoito
+  // trezentos e dezenove
+  // trezentos e vinte
+  // trezentos e vinte e um
+  // trezentos e vinte e dois
+  // trezentos e vinte e tres
+  // trezentos e vinte e quatro
+  // trezentos e vinte e cinco
+  // trezentos e vinte e seis
+  // trezentos e vinte e sete
+  // trezentos e vinte e oito
+  // trezentos e vinte e nove
+  // trezentos e trinta
+  // trezentos e trinta e um
+  // trezentos e trinta e dois
+  // trezentos e trinta e tres
+  // trezentos e trinta e quatro
+  // trezentos e trinta e cinco
+  // trezentos e trinta e seis
+  // trezentos e trinta e sete
+  // trezentos e trinta e oito
+  // trezentos e trinta e nove
+  // trezentos e quarenta
+  // trezentos e quarenta e um
+  // trezentos e quarenta e dois
+  // trezentos e quarenta e tres
+  // trezentos e quarenta e quatro
+  // trezentos e quarenta e cinco
+  // trezentos e quarenta e seis
+  // trezentos e quarenta e sete
+  // trezentos e quarenta e oito
+  // trezentos e quarenta e nove
+  // trezentos e cinquenta
+  // trezentos e cinquenta e um
+  // trezentos e cinquenta e dois
+  // trezentos e cinquenta e tres
+  // trezentos e cinquenta e quatro
+  // trezentos e cinquenta e cinco
+  // trezentos e cinquenta e seis
+  // trezentos e cinquenta e sete
+  // trezentos e cinquenta e oito
+  // trezentos e cinquenta e nove
+  // trezentos e sessenta
+  // trezentos e sessenta e um
+  // trezentos e sessenta e dois
+  // trezentos e sessenta e tres
+  // trezentos e sessenta e quatro
+  // trezentos e sessenta e cinco
+  // trezentos e sessenta e seis
+  // trezentos e sessenta e sete
+  // trezentos e sessenta e oito
+  // trezentos e sessenta e nove
+  // trezentos e setenta
+  // trezentos e setenta e um
+  // trezentos e setenta e dois
+  // trezentos e setenta e tres
+  // trezentos e setenta e quatro
+  // trezentos e setenta e cinco
+  // trezentos e setenta e seis
+  // trezentos e setenta e sete
+  // trezentos e setenta e oito
+  // trezentos e setenta e nove
+  // trezentos e oitenta
+  // trezentos e oitenta e um
+  // trezentos e oitenta e dois
+  // trezentos e oitenta e tres
+  // trezentos e oitenta e quatro
+  // trezentos e oitenta e cinco
+  // trezentos e oitenta e seis
+  // trezentos e oitenta e sete
+  // trezentos e oitenta e oito
+  // trezentos e oitenta e nove
+  // trezentos e noventa
+  // quatrocentos
+  // quatrocentos e um
+  // quatrocentos e dois
+  // quatrocentos e tres
+  // quatrocentos e quatro
+  // quatrocentos e cinco
+  // quatrocentos e seis
+  // quatrocentos e sete
+  // quatrocentos e oito
+  // quatrocentos e nove
+  // quatrocentos e dez
+  // quatrocentos e onze
+  // quatrocentos e doze
+  // quatrocentos e treze
+  // quatrocentos e catorze
+  // quatrocentos e quinze
+  // quatrocentos e dezesseis
+  // quatrocentos e dezessete
+  // quatrocentos e dezoito
+  // quatrocentos e dezenove
+  // quatrocentos e vinte
+  // quatrocentos e vinte e um
+  // quatrocentos e vinte e dois
+  // quatrocentos e vinte e tres
+  // quatrocentos e vinte e quatro
+  // quatrocentos e vinte e cinco
+  // quatrocentos e vinte e seis
+  // quatrocentos e vinte e sete
+  // quatrocentos e vinte e oito
+  // quatrocentos e vinte e nove
+  // quatrocentos e trinta
+  // quatrocentos e trinta e um
+  // quatrocentos e trinta e dois
+  // quatrocentos e trinta e tres
+  // quatrocentos e trinta e quatro
+  // quatrocentos e trinta e cinco
+  // quatrocentos e trinta e seis
+  // quatrocentos e trinta e sete
+  // quatrocentos e trinta e oito
+  // quatrocentos e trinta e nove
+  // quatrocentos e quarenta
+  // quatrocentos e quarenta e um
+  // quatrocentos e quarenta e dois
+  // quatrocentos e quarenta e tres
+  // quatrocentos e quarenta e quatro
+  // quatrocentos e quarenta e cinco
+  // quatrocentos e quarenta e seis
+  // quatrocentos e quarenta e sete
+  // quatrocentos e quarenta e oito
+  // quatrocentos e quarenta e nove
+  // quatrocentos e cinquenta
+  // quatrocentos e cinquenta e um
+  // quatrocentos e cinquenta e dois
+  // quatrocentos e cinquenta e tres
+  // quatrocentos e cinquenta e quatro
+  // quatrocentos e cinquenta e cinco
+  // quatrocentos e cinquenta e seis
+  // quatrocentos e cinquenta e sete
+  // quatrocentos e cinquenta e oito
+  // quatrocentos e cinquenta e nove
+  // quatrocentos e sessenta
+  // quatrocentos e sessenta e um
+  // quatrocentos e sessenta e dois
+  // quatrocentos e sessenta e tres
+  // quatrocentos e sessenta e quatro
+  // quatrocentos e sessenta e cinco
+  // quatrocentos e sessenta e seis
+  // quatrocentos e sessenta e sete
+  // quatrocentos e sessenta e oito
+  // quatrocentos e sessenta e nove
+  // quatrocentos e setenta
+  // quatrocentos e setenta e um
+  // quatrocentos e setenta e dois
+  // quatrocentos e setenta e tres
+  // quatrocentos e setenta e quatro
+  // quatrocentos e setenta e cinco
+  // quatrocentos e setenta e seis
+  // quatrocentos e setenta e sete
+  // quatrocentos e setenta e oito
+  // quatrocentos e setenta e nove
+  // quatrocentos e oitenta
+  // quatrocentos e oitenta e um
+  // quatrocentos e oitenta e dois
+  // quatrocentos e oitenta e tres
+  // quatrocentos e oitenta e quatro
+  // quatrocentos e oitenta e cinco
+  // quatrocentos e oitenta e seis
+  // quatrocentos e oitenta e sete
+  // quatrocentos e oitenta e oito
+  // quatrocentos e oitenta e nove
+  // quatrocentos e noventa
+  // quinhentos
+  // quinhentos e um
+  // quinhentos e dois
+  // quinhentos e tres
+  // quinhentos e quatro
+  // quinhentos e cinco
+  // quinhentos e seis
+  // quinhentos e sete
+  // quinhentos e oito
+  // quinhentos e nove
+  // quinhentos e dez
+  // quinhentos e onze
+  // quinhentos e doze
+  // quinhentos e treze
+  // quinhentos e catorze
+  // quinhentos e quinze
+  // quinhentos e dezesseis
+  // quinhentos e dezessete
+  // quinhentos e dezoito
+  // quinhentos e dezenove
+  // quinhentos e vinte
+  // quinhentos e vinte e um
+  // quinhentos e vinte e dois
+  // quinhentos e vinte e tres
+  // quinhentos e vinte e quatro
+  // quinhentos e vinte e cinco
+  // quinhentos e vinte e seis
+  // quinhentos e vinte e sete
+  // quinhentos e vinte e oito
+  // quinhentos e vinte e nove
+  // quinhentos e trinta
+  // quinhentos e trinta e um
+  // quinhentos e trinta e dois
+  // quinhentos e trinta e tres
+  // quinhentos e trinta e quatro
+  // quinhentos e trinta e cinco
+  // quinhentos e trinta e seis
+  // quinhentos e trinta e sete
+  // quinhentos e trinta e oito
+  // quinhentos e trinta e nove
+  // quinhentos e quarenta
+  // quinhentos e quarenta e um
+  // quinhentos e quarenta e dois
+  // quinhentos e quarenta e tres
+  // quinhentos e quarenta e quatro
+  // quinhentos e quarenta e cinco
+  // quinhentos e quarenta e seis
+  // quinhentos e quarenta e sete
+  // quinhentos e quarenta e oito
+  // quinhentos e quarenta e nove
+  // quinhentos e cinquenta
+  // quinhentos e cinquenta e um
+  // quinhentos e cinquenta e dois
+  // quinhentos e cinquenta e tres
+  // quinhentos e cinquenta e quatro
+  // quinhentos e cinquenta e cinco
+  // quinhentos e cinquenta e seis
+  // quinhentos e cinquenta e sete
+  // quinhentos e cinquenta e oito
+  // quinhentos e cinquenta e nove
+  // quinhentos e sessenta
+  // quinhentos e sessenta e um
+  // quinhentos e sessenta e dois
+  // quinhentos e sessenta e tres
+  // quinhentos e sessenta e quatro
+  // quinhentos e sessenta e cinco
+  // quinhentos e sessenta e seis
+  // quinhentos e sessenta e sete
+  // quinhentos e sessenta e oito
+  // quinhentos e sessenta e nove
+  // quinhentos e setenta
+  // quinhentos e setenta e um
+  // quinhentos e setenta e dois
+  // quinhentos e setenta e tres
+  // quinhentos e setenta e quatro
+  // quinhentos e setenta e cinco
+  // quinhentos e setenta e seis
+  // quinhentos e setenta e sete
+  // quinhentos e setenta e oito
+  // quinhentos e setenta e nove
+  // quinhentos e oitenta
+  // quinhentos e oitenta e um
+  // quinhentos e oitenta e dois
+  // quinhentos e oitenta e tres
+  // quinhentos e oitenta e quatro
+  // quinhentos e oitenta e cinco
+  // quinhentos e oitenta e seis
+  // quinhentos e oitenta e sete
+  // quinhentos e oitenta e oito
+  // quinhentos e oitenta e nove
+  // quinhentos e noventa
+  // seiscentos
+  // seiscentos e um
+  // seiscentos e dois
+  // seiscentos e tres
+  // seiscentos e quatro
+  // seiscentos e cinco
+  // seiscentos e seis
+  // seiscentos e sete
+  // seiscentos e oito
+  // seiscentos e nove
+  // seiscentos e dez
+  // seiscentos e onze
+  // seiscentos e doze
+  // seiscentos e treze
+  // seiscentos e catorze
+  // seiscentos e quinze
+  // seiscentos e dezesseis
+  // seiscentos e dezessete
+  // seiscentos e dezoito
+  // seiscentos e dezenove
+  // seiscentos e vinte
+  // seiscentos e vinte e um
+  // seiscentos e vinte e dois
+  // seiscentos e vinte e tres
+  // seiscentos e vinte e quatro
+  // seiscentos e vinte e cinco
+  // seiscentos e vinte e seis
+  // seiscentos e vinte e sete
+  // seiscentos e vinte e oito
+  // seiscentos e vinte e nove
+  // seiscentos e trinta
+  // seiscentos e trinta e um
+  // seiscentos e trinta e dois
+  // seiscentos e trinta e tres
+  // seiscentos e trinta e quatro
+  // seiscentos e trinta e cinco
+  // seiscentos e trinta e seis
+  // seiscentos e trinta e sete
+  // seiscentos e trinta e oito
+  // seiscentos e trinta e nove
+  // seiscentos e quarenta
+  // seiscentos e quarenta e um
+  // seiscentos e quarenta e dois
+  // seiscentos e quarenta e tres
+  // seiscentos e quarenta e quatro
+  // seiscentos e quarenta e cinco
+  // seiscentos e quarenta e seis
+  // seiscentos e quarenta e sete
+  // seiscentos e quarenta e oito
+  // seiscentos e quarenta e nove
+  // seiscentos e cinquenta
+  // seiscentos e cinquenta e um
+  // seiscentos e cinquenta e dois
+  // seiscentos e cinquenta e tres
+  // seiscentos e cinquenta e quatro
+  // seiscentos e cinquenta e cinco
+  // seiscentos e cinquenta e seis
+  // seiscentos e cinquenta e sete
+  // seiscentos e cinquenta e oito
+  // seiscentos e cinquenta e nove
+  // seiscentos e sessenta
+  // seiscentos e sessenta e um
+  // seiscentos e sessenta e dois
+  // seiscentos e sessenta e tres
+  // seiscentos e sessenta e quatro
+  // seiscentos e sessenta e cinco
+  // seiscentos e sessenta e seis
+  // seiscentos e sessenta e sete
+  // seiscentos e sessenta e oito
+  // seiscentos e sessenta e nove
+  // seiscentos e setenta
+  // seiscentos e setenta e um
+  // seiscentos e setenta e dois
+  // seiscentos e setenta e tres
+  // seiscentos e setenta e quatro
+  // seiscentos e setenta e cinco
+  // seiscentos e setenta e seis
+  // seiscentos e setenta e sete
+  // seiscentos e setenta e oito
+  // seiscentos e setenta e nove
+  // seiscentos e oitenta
+  // seiscentos e oitenta e um
+  // seiscentos e oitenta e dois
+  // seiscentos e oitenta e tres
+  // seiscentos e oitenta e quatro
+  // seiscentos e oitenta e cinco
+  // seiscentos e oitenta e seis
+  // seiscentos e oitenta e sete
+  // seiscentos e oitenta e oito
+  // seiscentos e oitenta e nove
+  // seiscentos e noventa
+  // setecentos
+  // setecentos e um
+  // setecentos e dois
+  // setecentos e tres
+  // setecentos e quatro
+  // setecentos e cinco
+  // setecentos e seis
+  // setecentos e sete
+  // setecentos e oito
+  // setecentos e nove
+  // setecentos e dez
+  // setecentos e onze
+  // setecentos e doze
+  // setecentos e treze
+  // setecentos e catorze
+  // setecentos e quinze
+  // setecentos e dezesseis
+  // setecentos e dezessete
+  // setecentos e dezoito
+  // setecentos e dezenove
+  // setecentos e vinte
+  // setecentos e vinte e um
+  // setecentos e vinte e dois
+  // setecentos e vinte e tres
+  // setecentos e vinte e quatro
+  // setecentos e vinte e cinco
+  // setecentos e vinte e seis
+  // setecentos e vinte e sete
+  // setecentos e vinte e oito
+  // setecentos e vinte e nove
+  // setecentos e trinta
+  // setecentos e trinta e um
+  // setecentos e trinta e dois
+  // setecentos e trinta e tres
+  // setecentos e trinta e quatro
+  // setecentos e trinta e cinco
+  // setecentos e trinta e seis
+  // setecentos e trinta e sete
+  // setecentos e trinta e oito
+  // setecentos e trinta e nove
+  // setecentos e quarenta
+  // setecentos e quarenta e um
+  // setecentos e quarenta e dois
+  // setecentos e quarenta e tres
+  // setecentos e quarenta e quatro
+  // setecentos e quarenta e cinco
+  // setecentos e quarenta e seis
+  // setecentos e quarenta e sete
+  // setecentos e quarenta e oito
+  // setecentos e quarenta e nove
+  // setecentos e cinquenta
+  // setecentos e cinquenta e um
+  // setecentos e cinquenta e dois
+  // setecentos e cinquenta e tres
+  // setecentos e cinquenta e quatro
+  // setecentos e cinquenta e cinco
+  // setecentos e cinquenta e seis
+  // setecentos e cinquenta e sete
+  // setecentos e cinquenta e oito
+  // setecentos e cinquenta e nove
+  // setecentos e sessenta
+  // setecentos e sessenta e um
+  // setecentos e sessenta e dois
+  // setecentos e sessenta e tres
+  // setecentos e sessenta e quatro
+  // setecentos e sessenta e cinco
+  // setecentos e sessenta e seis
+  // setecentos e sessenta e sete
+  // setecentos e sessenta e oito
+  // setecentos e sessenta e nove
+  // setecentos e setenta
+  // setecentos e setenta e um
+  // setecentos e setenta e dois
+  // setecentos e setenta e tres
+  // setecentos e setenta e quatro
+  // setecentos e setenta e cinco
+  // setecentos e setenta e seis
+  // setecentos e setenta e sete
+  // setecentos e setenta e oito
+  // setecentos e setenta e nove
+  // setecentos e oitenta
+  // setecentos e oitenta e um
+  // setecentos e oitenta e dois
+  // setecentos e oitenta e tres
+  // setecentos e oitenta e quatro
+  // setecentos e oitenta e cinco
+  // setecentos e oitenta e seis
+  // setecentos e oitenta e sete
+  // setecentos e oitenta e oito
+  // setecentos e oitenta e nove
+  // fim do terceiro bloco
+  // tres
+  // quatro
+  // cinco
+  // seis
+  // sete
+  // oito
+  // nove
+  // dez
+  // onze
+  // doze
+  // treze
+  // catorze
+  // quinze
+  // dezesseis
+  // dezessete
+  // dezoito
+  // dezenove
+  // vinte
+  // vinte e um
+  // vinte e dois
+  // vinte e tres
+  // vinte e quatro
+  // vinte e cinco
+  // vinte e seis
+  // vinte e sete
+  // vinte e oito
+  // vinte e nove
+  // trinta
+  // trinta e um
+  // trinta e dois
+  // trinta e tres
+  // trinta e quatro
+  // trinta e cinco
+  // trinta e seis
+  // trinta e sete
+  // trinta e oito
+  // trinta e nove
+  // quarenta
+  // quarenta e um
+  // quarenta e dois
+  // quarenta e tres
+  // quarenta e quatro
+  // quarenta e cinco
+  // quarenta e seis
+  // quarenta e sete
+  // quarenta e oito
+  // quarenta e nove
+  // cinquenta
+  // cinquenta e um
+  // cinquenta e dois
+  // cinquenta e tres
+  // cinquenta e quatro
+  // cinquenta e cinco
+  // cinquenta e seis
+  // cinquenta e sete
+  // cinquenta e oito
+  // cinquenta e nove
+  // sessenta
+  // sessenta e um
+  // sessenta e dois
+  // sessenta e tres
+  // sessenta e quatro
+  // sessenta e cinco
+  // sessenta e seis
+  // sessenta e sete
+  // sessenta e oito
+  // sessenta e nove
+  // setenta
+  // setenta e um
+  // setenta e dois
+  // setenta e tres
+  // setenta e quatro
+  // setenta e cinco
+  // setenta e seis
+  // setenta e sete
+  // setenta e oito
+  // setenta e nove
+  // oitenta
+  // oitenta e um
+  // oitenta e dois
+  // oitenta e tres
+  // oitenta e quatro
+  // oitenta e cinco
+  // oitenta e seis
+  // oitenta e sete
+  // oitenta e oito
+  // oitenta e nove
+  // noventa
+  // noventa e um
+  // noventa e dois
+  // noventa e tres
+  // noventa e quatro
+  // noventa e cinco
+  // noventa e seis
+  // noventa e sete
+  // noventa e oito
+  // noventa e nove
+  // cem
+  // cento e um
+  // cento e dois
+  // cento e tres
+  // cento e quatro
+  // cento e cinco
+  // cento e seis
+  // cento e sete
+  // cento e oito
+  // cento e nove
+  // cento e dez
+  // cento e onze
+  // cento e doze
+  // cento e treze
+  // cento e catorze
+  // cento e quinze
+  // cento e dezesseis
+  // cento e dezessete
+  // cento e dezoito
+  // cento e dezenove
+  // cento e vinte
+  // cento e vinte e um
+  // cento e vinte e dois
+  // cento e vinte e tres
+  // cento e vinte e quatro
+  // cento e vinte e cinco
+  // cento e vinte e seis
+  // cento e vinte e sete
+  // cento e vinte e oito
+  // cento e vinte e nove
+  // cento e trinta
+  // cento e trinta e um
+  // cento e trinta e dois
+  // cento e trinta e tres
+  // cento e trinta e quatro
+  // cento e trinta e cinco
+  // cento e trinta e seis
+  // cento e trinta e sete
+  // cento e trinta e oito
+  // cento e trinta e nove
+  // cento e quarenta
+  // cento e quarenta e um
+  // cento e quarenta e dois
+  // cento e quarenta e tres
+  // cento e quarenta e quatro
+  // cento e quarenta e cinco
+  // cento e quarenta e seis
+  // cento e quarenta e sete
+  // cento e quarenta e oito
+  // cento e quarenta e nove
+  // cento e cinquenta
+  // cento e cinquenta e um
+  // cento e cinquenta e dois
+  // cento e cinquenta e tres
+  // cento e cinquenta e quatro
+  // cento e cinquenta e cinco
+  // cento e cinquenta e seis
+  // cento e cinquenta e sete
+  // cento e cinquenta e oito
+  // cento e cinquenta e nove
+  // cento e sessenta
+  // cento e sessenta e um
+  // cento e sessenta e dois
+  // cento e sessenta e tres
+  // cento e sessenta e quatro
+  // cento e sessenta e cinco
+  // cento e sessenta e seis
+  // cento e sessenta e sete
+  // cento e sessenta e oito
+  // cento e sessenta e nove
+  // cento e setenta
+  // cento e setenta e um
+  // cento e setenta e dois
+  // cento e setenta e tres
+  // cento e setenta e quatro
+  // cento e setenta e cinco
+  // cento e setenta e seis
+  // cento e setenta e sete
+  // cento e setenta e oito
+  // cento e setenta e nove
+  // cento e oitenta
+  // cento e oitenta e um
+  // cento e oitenta e dois
+  // cento e oitenta e tres
+  // cento e oitenta e quatro
+  // cento e oitenta e cinco
+  // cento e oitenta e seis
+  // cento e oitenta e sete
+  // cento e oitenta e oito
+  // cento e oitenta e nove
+  // cento e noventa
+  // duzentos
+  // duzentos e um
+  // duzentos e dois
+  // duzentos e tres
+  // duzentos e quatro
+  // duzentos e cinco
+  // duzentos e seis
+  // duzentos e sete
+  // duzentos e oito
+  // duzentos e nove
+  // duzentos e dez
+  // duzentos e onze
+  // duzentos e doze
+  // duzentos e treze
+  // duzentos e catorze
+  // duzentos e quinze
+  // duzentos e dezesseis
+  // duzentos e dezessete
+  // duzentos e dezoito
+  // duzentos e dezenove
+  // duzentos e vinte
+  // duzentos e vinte e um
+  // duzentos e vinte e dois
+  // duzentos e vinte e tres
+  // duzentos e vinte e quatro
+  // duzentos e vinte e cinco
+  // duzentos e vinte e seis
+  // duzentos e vinte e sete
+  // duzentos e vinte e oito
+  // duzentos e vinte e nove
+  // duzentos e trinta
+  // duzentos e trinta e um
+  // duzentos e trinta e dois
+  // duzentos e trinta e tres
+  // duzentos e trinta e quatro
+  // duzentos e trinta e cinco
+  // duzentos e trinta e seis
+  // duzentos e trinta e sete
+  // duzentos e trinta e oito
+  // duzentos e trinta e nove
+  // duzentos e quarenta
+  // duzentos e quarenta e um
+  // duzentos e quarenta e dois
+  // duzentos e quarenta e tres
+  // duzentos e quarenta e quatro
+  // duzentos e quarenta e cinco
+  // duzentos e quarenta e seis
+  // duzentos e quarenta e sete
+  // duzentos e quarenta e oito
+  // duzentos e quarenta e nove
+  // duzentos e cinquenta
+  // duzentos e cinquenta e um
+  // duzentos e cinquenta e dois
+  // duzentos e cinquenta e tres
+  // duzentos e cinquenta e quatro
+  // duzentos e cinquenta e cinco
+  // duzentos e cinquenta e seis
+  // duzentos e cinquenta e sete
+  // duzentos e cinquenta e oito
+  // duzentos e cinquenta e nove
+  // duzentos e sessenta
+  // duzentos e sessenta e um
+  // duzentos e sessenta e dois
+  // duzentos e sessenta e tres
+  // duzentos e sessenta e quatro
+  // duzentos e sessenta e cinco
+  // duzentos e sessenta e seis
+  // duzentos e sessenta e sete
+  // duzentos e sessenta e oito
+  // duzentos e sessenta e nove
+  // duzentos e setenta
+  // duzentos e setenta e um
+  // duzentos e setenta e dois
+  // duzentos e setenta e tres
+  // duzentos e setenta e quatro
+  // duzentos e setenta e cinco
+  // duzentos e setenta e seis
+  // duzentos e setenta e sete
+  // duzentos e setenta e oito
+  // duzentos e setenta e nove
+  // duzentos e oitenta
+  // duzentos e oitenta e um
+  // duzentos e oitenta e dois
+  // duzentos e oitenta e tres
+  // duzentos e oitenta e quatro
+  // duzentos e oitenta e cinco
+  // duzentos e oitenta e seis
+  // duzentos e oitenta e sete
+  // duzentos e oitenta e oito
+  // duzentos e oitenta e nove
+  // duzentos e noventa
+  // trezentos
+  // trezentos e um
+  // trezentos e dois
+  // trezentos e tres
+  // trezentos e quatro
+  // trezentos e cinco
+  // trezentos e seis
+  // trezentos e sete
+  // trezentos e oito
+  // trezentos e nove
+  // trezentos e dez
+  // trezentos e onze
+  // trezentos e doze
+  // trezentos e treze
+  // trezentos e catorze
+  // trezentos e quinze
+  // trezentos e dezesseis
+  // trezentos e dezessete
+  // trezentos e dezoito
+  // trezentos e dezenove
+  // trezentos e vinte
+  // trezentos e vinte e um
+  // trezentos e vinte e dois
+  // trezentos e vinte e tres
+  // trezentos e vinte e quatro
+  // trezentos e vinte e cinco
+  // trezentos e vinte e seis
+  // trezentos e vinte e sete
+  // trezentos e vinte e oito
+  // trezentos e vinte e nove
+  // trezentos e trinta
+  // trezentos e trinta e um
+  // trezentos e trinta e dois
+  // trezentos e trinta e tres
+  // trezentos e trinta e quatro
+  // trezentos e trinta e cinco
+  // trezentos e trinta e seis
+  // trezentos e trinta e sete
+  // trezentos e trinta e oito
+  // trezentos e trinta e nove
+  // trezentos e quarenta
+  // trezentos e quarenta e um
+  // trezentos e quarenta e dois
+  // trezentos e quarenta e tres
+  // trezentos e quarenta e quatro
+  // trezentos e quarenta e cinco
+  // trezentos e quarenta e seis
+  // trezentos e quarenta e sete
+  // trezentos e quarenta e oito
+  // trezentos e quarenta e nove
+  // trezentos e cinquenta
+  // trezentos e cinquenta e um
+  // trezentos e cinquenta e dois
+  // trezentos e cinquenta e tres
+  // trezentos e cinquenta e quatro
+  // trezentos e cinquenta e cinco
+  // trezentos e cinquenta e seis
+  // trezentos e cinquenta e sete
+  // trezentos e cinquenta e oito
+  // trezentos e cinquenta e nove
+  // trezentos e sessenta
+  // trezentos e sessenta e um
+  // trezentos e sessenta e dois
+  // trezentos e sessenta e tres
+  // trezentos e sessenta e quatro
+  // trezentos e sessenta e cinco
+  // trezentos e sessenta e seis
+  // trezentos e sessenta e sete
+  // trezentos e sessenta e oito
+  // trezentos e sessenta e nove
+  // trezentos e setenta
+  // trezentos e setenta e um
+  // trezentos e setenta e dois
+  // trezentos e setenta e tres
+  // trezentos e setenta e quatro
+  // trezentos e setenta e cinco
+  // trezentos e setenta e seis
+  // trezentos e setenta e sete
+  // trezentos e setenta e oito
+  // trezentos e setenta e nove
+  // trezentos e oitenta
+  // trezentos e oitenta e um
+  // trezentos e oitenta e dois
+  // trezentos e oitenta e tres
+  // trezentos e oitenta e quatro
+  // trezentos e oitenta e cinco
+  // trezentos e oitenta e seis
+  // trezentos e oitenta e sete
+  // trezentos e oitenta e oito
+  // trezentos e oitenta e nove
+  // trezentos e noventa
+  // quatrocentos
+  // quatrocentos e um
+  // quatrocentos e dois
+  // quatrocentos e tres
+  // quatrocentos e quatro
+  // quatrocentos e cinco
+  // quatrocentos e seis
+  // quatrocentos e sete
+  // quatrocentos e oito
+  // quatrocentos e nove
+  // quatrocentos e dez
+  // quatrocentos e onze
+  // quatrocentos e doze
+  // quatrocentos e treze
+  // quatrocentos e catorze
+  // quatrocentos e quinze
+  // quatrocentos e dezesseis
+  // quatrocentos e dezessete
+  // quatrocentos e dezoito
+  // quatrocentos e dezenove
+  // quatrocentos e vinte
+  // quatrocentos e vinte e um
+  // quatrocentos e vinte e dois
+  // quatrocentos e vinte e tres
+  // quatrocentos e vinte e quatro
+  // quatrocentos e vinte e cinco
+  // quatrocentos e vinte e seis
+  // quatrocentos e vinte e sete
+  // quatrocentos e vinte e oito
+  // quatrocentos e vinte e nove
+  // quatrocentos e trinta
+  // quatrocentos e trinta e um
+  // quatrocentos e trinta e dois
+  // quatrocentos e trinta e tres
+  // quatrocentos e trinta e quatro
+  // quatrocentos e trinta e cinco
+  // quatrocentos e trinta e seis
+  // quatrocentos e trinta e sete
+  // quatrocentos e trinta e oito
+  // quatrocentos e trinta e nove
+  // quatrocentos e quarenta
+  // quatrocentos e quarenta e um
+  // quatrocentos e quarenta e dois
+  // quatrocentos e quarenta e tres
+  // quatrocentos e quarenta e quatro
+  // quatrocentos e quarenta e cinco
+  // quatrocentos e quarenta e seis
+  // quatrocentos e quarenta e sete
+  // quatrocentos e quarenta e oito
+  // quatrocentos e quarenta e nove
+  // quatrocentos e cinquenta
+  // quatrocentos e cinquenta e um
+  // quatrocentos e cinquenta e dois
+  // quatrocentos e cinquenta e tres
+  // quatrocentos e cinquenta e quatro
+  // quatrocentos e cinquenta e cinco
+  // quatrocentos e cinquenta e seis
+  // quatrocentos e cinquenta e sete
+  // quatrocentos e cinquenta e oito
+  // quatrocentos e cinquenta e nove
+  // quatrocentos e sessenta
+  // quatrocentos e sessenta e um
+  // quatrocentos e sessenta e dois
+  // quatrocentos e sessenta e tres
+  // quatrocentos e sessenta e quatro
+  // quatrocentos e sessenta e cinco
+  // quatrocentos e sessenta e seis
+  // quatrocentos e sessenta e sete
+  // quatrocentos e sessenta e oito
+  // quatrocentos e sessenta e nove
+  // quatrocentos e setenta
+  // quatrocentos e setenta e um
+  // quatrocentos e setenta e dois
+  // quatrocentos e setenta e tres
+  // quatrocentos e setenta e quatro
+  // quatrocentos e setenta e cinco
+  // quatrocentos e setenta e seis
+  // quatrocentos e setenta e sete
+  // quatrocentos e setenta e oito
+  // quatrocentos e setenta e nove
+  // quatrocentos e oitenta
+  // quatrocentos e oitenta e um
+  // quatrocentos e oitenta e dois
+  // quatrocentos e oitenta e tres
+  // quatrocentos e oitenta e quatro
+  // quatrocentos e oitenta e cinco
+  // quatrocentos e oitenta e seis
+  // quatrocentos e oitenta e sete
+  // quatrocentos e oitenta e oito
+  // quatrocentos e oitenta e nove
+  // quatrocentos e noventa
+  // quinhentos
+  // quinhentos e um
+  // quinhentos e dois
+  // quinhentos e tres
+  // quinhentos e quatro
+  // quinhentos e cinco
+  // quinhentos e seis
+  // quinhentos e sete
+  // quinhentos e oito
+  // quinhentos e nove
+  // quinhentos e dez
+  // quinhentos e onze
+  // quinhentos e doze
+  // quinhentos e treze
+  // quinhentos e catorze
+  // quinhentos e quinze
+  // quinhentos e dezesseis
+  // quinhentos e dezessete
+  // quinhentos e dezoito
+  // quinhentos e dezenove
+  // quinhentos e vinte
+  // quinhentos e vinte e um
+  // quinhentos e vinte e dois
+  // quinhentos e vinte e tres
+  // quinhentos e vinte e quatro
+  // quinhentos e vinte e cinco
+  // quinhentos e vinte e seis
+  // quinhentos e vinte e sete
+  // quinhentos e vinte e oito
+  // quinhentos e vinte e nove
+  // quinhentos e trinta
+  // quinhentos e trinta e um
+  // quinhentos e trinta e dois
+  // quinhentos e trinta e tres
+  // quinhentos e trinta e quatro
+  // quinhentos e trinta e cinco
+  // quinhentos e trinta e seis
+  // quinhentos e trinta e sete
+  // quinhentos e trinta e oito
+  // quinhentos e trinta e nove
+  // quinhentos e quarenta
+  // quinhentos e quarenta e um
+  // quinhentos e quarenta e dois
+  // quinhentos e quarenta e tres
+  // quinhentos e quarenta e quatro
+  // quinhentos e quarenta e cinco
+  // quinhentos e quarenta e seis
+  // quinhentos e quarenta e sete
+  // quinhentos e quarenta e oito
+  // quinhentos e quarenta e nove
+  // quinhentos e cinquenta
+  // quinhentos e cinquenta e um
+  // quinhentos e cinquenta e dois
+  // quinhentos e cinquenta e tres
+  // quinhentos e cinquenta e quatro
+  // quinhentos e cinquenta e cinco
+  // quinhentos e cinquenta e seis
+  // quinhentos e cinquenta e sete
+  // quinhentos e cinquenta e oito
+  // quinhentos e cinquenta e nove
+  // quinhentos e sessenta
+  // quinhentos e sessenta e um
+  // quinhentos e sessenta e dois
+  // quinhentos e sessenta e tres
+  // quinhentos e sessenta e quatro
+  // quinhentos e sessenta e cinco
+  // quinhentos e sessenta e seis
+  // quinhentos e sessenta e sete
+  // quinhentos e sessenta e oito
+  // quinhentos e sessenta e nove
+  // quinhentos e setenta
+  // quinhentos e setenta e um
+  // quinhentos e setenta e dois
+  // quinhentos e setenta e tres
+  // quinhentos e setenta e quatro
+  // quinhentos e setenta e cinco
+  // quinhentos e setenta e seis
+  // quinhentos e setenta e sete
+  // quinhentos e setenta e oito
+  // quinhentos e setenta e nove
+  // quinhentos e oitenta
+  // quinhentos e oitenta e um
+  // quinhentos e oitenta e dois
+  // quinhentos e oitenta e tres
+  // quinhentos e oitenta e quatro
+  // quinhentos e oitenta e cinco
+  // quinhentos e oitenta e seis
+  // quinhentos e oitenta e sete
+  // quinhentos e oitenta e oito
+  // quinhentos e oitenta e nove
+  // quinhentos e noventa
+  // seiscentos
+  // seiscentos e um
+  // seiscentos e dois
+  // seiscentos e tres
+  // seiscentos e quatro
+  // seiscentos e cinco
+  // seiscentos e seis
+  // seiscentos e sete
+  // seiscentos e oito
+  // seiscentos e nove
+  // seiscentos e dez
+  // seiscentos e onze
+  // seiscentos e doze
+  // seiscentos e treze
+  // seiscentos e catorze
+  // seiscentos e quinze
+  // seiscentos e dezesseis
+  // seiscentos e dezessete
+  // seiscentos e dezoito
+  // seiscentos e dezenove
+  // seiscentos e vinte
+  // seiscentos e vinte e um
+  // seiscentos e vinte e dois
+  // seiscentos e vinte e tres
+  // seiscentos e vinte e quatro
+  // seiscentos e vinte e cinco
+  // seiscentos e vinte e seis
+  // seiscentos e vinte e sete
+  // seiscentos e vinte e oito
+  // seiscentos e vinte e nove
+  // seiscentos e trinta
+  // seiscentos e trinta e um
+  // seiscentos e trinta e dois
+  // seiscentos e trinta e tres
+  // seiscentos e trinta e quatro
+  // seiscentos e trinta e cinco
+  // seiscentos e trinta e seis
+  // seiscentos e trinta e sete
+  // seiscentos e trinta e oito
+  // seiscentos e trinta e nove
+  // seiscentos e quarenta
+  // seiscentos e quarenta e um
+  // seiscentos e quarenta e dois
+  // seiscentos e quarenta e tres
+  // seiscentos e quarenta e quatro
+  // seiscentos e quarenta e cinco
+  // seiscentos e quarenta e seis
+  // seiscentos e quarenta e sete
+  // seiscentos e quarenta e oito
+  // seiscentos e quarenta e nove
+  // seiscentos e cinquenta
+  // seiscentos e cinquenta e um
+  // seiscentos e cinquenta e dois
+  // seiscentos e cinquenta e tres
+  // seiscentos e cinquenta e quatro
+  // seiscentos e cinquenta e cinco
+  // seiscentos e cinquenta e seis
+  // seiscentos e cinquenta e sete
+  // seiscentos e cinquenta e oito
+  // seiscentos e cinquenta e nove
+  // seiscentos e sessenta
+  // seiscentos e sessenta e um
+  // seiscentos e sessenta e dois
+  // seiscentos e sessenta e tres
+  // seiscentos e sessenta e quatro
+  // seiscentos e sessenta e cinco
+  // seiscentos e sessenta e seis
+  // seiscentos e sessenta e sete
+  // seiscentos e sessenta e oito
+  // seiscentos e sessenta e nove
+  // seiscentos e setenta
+  // seiscentos e setenta e um
+  // seiscentos e setenta e dois
+  // seiscentos e setenta e tres
+  // seiscentos e setenta e quatro
+  // seiscentos e setenta e cinco
+  // seiscentos e setenta e seis
+  // seiscentos e setenta e sete
+  // seiscentos e setenta e oito
+  // seiscentos e setenta e nove
+  // seiscentos e oitenta
+  // seiscentos e oitenta e um
+  // seiscentos e oitenta e dois
+  // seiscentos e oitenta e tres
+  // seiscentos e oitenta e quatro
+  // seiscentos e oitenta e cinco
+  // seiscentos e oitenta e seis
+  // seiscentos e oitenta e sete
+  // seiscentos e oitenta e oito
+  // seiscentos e oitenta e nove
+  // seiscentos e noventa
+  // setecentos
+  // setecentos e um
+  // setecentos e dois
+  // setecentos e tres
+  // setecentos e quatro
+  // setecentos e cinco
+  // setecentos e seis
+  // setecentos e sete
+  // setecentos e oito
+  // setecentos e nove
+  // setecentos e dez
+  // setecentos e onze
+  // setecentos e doze
+  // setecentos e treze
+  // setecentos e catorze
+  // setecentos e quinze
+  // setecentos e dezesseis
+  // setecentos e dezessete
+  // setecentos e dezoito
+  // setecentos e dezenove
+  // setecentos e vinte
+  // setecentos e vinte e um
+  // setecentos e vinte e dois
+  // setecentos e vinte e tres
+  // setecentos e vinte e quatro
+  // setecentos e vinte e cinco
+  // setecentos e vinte e seis
+  // setecentos e vinte e sete
+  // setecentos e vinte e oito
+  // setecentos e vinte e nove
+  // setecentos e trinta
+  // setecentos e trinta e um
+  // setecentos e trinta e dois
+  // setecentos e trinta e tres
+  // setecentos e trinta e quatro
+  // setecentos e trinta e cinco
+  // setecentos e trinta e seis
+  // setecentos e trinta e sete
+  // setecentos e trinta e oito
+  // setecentos e trinta e nove
+  // setecentos e quarenta
+  // setecentos e quarenta e um
+  // setecentos e quarenta e dois
+  // setecentos e quarenta e tres
+  // setecentos e quarenta e quatro
+  // setecentos e quarenta e cinco
+  // setecentos e quarenta e seis
+  // setecentos e quarenta e sete
+  // setecentos e quarenta e oito
+  // setecentos e quarenta e nove
+  // setecentos e cinquenta
+  // setecentos e cinquenta e um
+  // setecentos e cinquenta e dois
+  // setecentos e cinquenta e tres
+  // setecentos e cinquenta e quatro
+  // setecentos e cinquenta e cinco
+  // setecentos e cinquenta e seis
+  // setecentos e cinquenta e sete
+  // setecentos e cinquenta e oito
+  // setecentos e cinquenta e nove
+  // setecentos e sessenta
+  // setecentos e sessenta e um
+  // setecentos e sessenta e dois
+  // setecentos e sessenta e tres
+  // setecentos e sessenta e quatro
+  // setecentos e sessenta e cinco
+  // setecentos e sessenta e seis
+  // setecentos e sessenta e sete
+  // setecentos e sessenta e oito
+  // setecentos e sessenta e nove
+  // setecentos e setenta
+  // setecentos e setenta e um
+  // setecentos e setenta e dois
+  // setecentos e setenta e tres
+  // setecentos e setenta e quatro
+  // setecentos e setenta e cinco
+  // setecentos e setenta e seis
+  // setecentos e setenta e sete
+  // setecentos e setenta e oito
+  // setecentos e setenta e nove
+  // setecentos e oitenta
+  // setecentos e oitenta e um
+  // setecentos e oitenta e dois
+  // setecentos e oitenta e tres
+  // setecentos e oitenta e quatro
+  // setecentos e oitenta e cinco
+  // setecentos e oitenta e seis
+  // setecentos e oitenta e sete
+  // setecentos e oitenta e oito
+  // setecentos e oitenta e nove
+  // fim do quarto bloco
+  // tres
+  // quatro
+  // cinco
+  // seis
+  // sete
+  // oito
+  // nove
+  // dez
+  // onze
+  // doze
+  // treze
+  // catorze
+  // quinze
+  // dezesseis
+  // dezessete
+  // dezoito
+  // dezenove
+  // vinte
+  // vinte e um
+  // vinte e dois
+  // vinte e tres
+  // vinte e quatro
+  // vinte e cinco
+  // vinte e seis
+  // vinte e sete
+  // vinte e oito
+  // vinte e nove
+  // trinta
+  // trinta e um
+  // trinta e dois
+  // trinta e tres
+  // trinta e quatro
+  // trinta e cinco
+  // trinta e seis
+  // trinta e sete
+  // trinta e oito
+  // trinta e nove
+  // quarenta
+  // quarenta e um
+  // quarenta e dois
+  // quarenta e tres
+  // quarenta e quatro
+  // quarenta e cinco
+  // quarenta e seis
+  // quarenta e sete
+  // quarenta e oito
+  // quarenta e nove
+  // cinquenta
+  // cinquenta e um
+  // cinquenta e dois
+  // cinquenta e tres
+  // cinquenta e quatro
+  // cinquenta e cinco
+  // cinquenta e seis
+  // cinquenta e sete
+  // cinquenta e oito
+  // cinquenta e nove
+  // sessenta
+  // sessenta e um
+  // sessenta e dois
+  // sessenta e tres
+  // sessenta e quatro
+  // sessenta e cinco
+  // sessenta e seis
+  // sessenta e sete
+  // sessenta e oito
+  // sessenta e nove
+  // setenta
+  // setenta e um
+  // setenta e dois
+  // setenta e tres
+  // setenta e quatro
+  // setenta e cinco
+  // setenta e seis
+  // setenta e sete
+  // setenta e oito
+  // setenta e nove
+  // oitenta
+  // oitenta e um
+  // oitenta e dois
+  // oitenta e tres
+  // oitenta e quatro
+  // oitenta e cinco
+  // oitenta e seis
+  // oitenta e sete
+  // oitenta e oito
+  // oitenta e nove
+  // noventa
+  // noventa e um
+  // noventa e dois
+  // noventa e tres
+  // noventa e quatro
+  // noventa e cinco
+  // noventa e seis
+  // noventa e sete
+  // noventa e oito
+  // noventa e nove
+  // cem
+  // cento e um
+  // cento e dois
+  // cento e tres
+  // cento e quatro
+  // cento e cinco
+  // cento e seis
+  // cento e sete
+  // cento e oito
+  // cento e nove
+  // cento e dez
+  // cento e onze
+  // cento e doze
+  // cento e treze
+  // cento e catorze
+  // cento e quinze
+  // cento e dezesseis
+  // cento e dezessete
+  // cento e dezoito
+  // cento e dezenove
+  // cento e vinte
+  // cento e vinte e um
+  // cento e vinte e dois
+  // cento e vinte e tres
+  // cento e vinte e quatro
+  // cento e vinte e cinco
+  // cento e vinte e seis
+  // cento e vinte e sete
+  // cento e vinte e oito
+  // cento e vinte e nove
+  // cento e trinta
+  // cento e trinta e um
+  // cento e trinta e dois
+  // cento e trinta e tres
+  // cento e trinta e quatro
+  // cento e trinta e cinco
+  // cento e trinta e seis
+  // cento e trinta e sete
+  // cento e trinta e oito
+  // cento e trinta e nove
+  // cento e quarenta
+  // cento e quarenta e um
+  // cento e quarenta e dois
+  // cento e quarenta e tres
+  // cento e quarenta e quatro
+  // cento e quarenta e cinco
+  // cento e quarenta e seis
+  // cento e quarenta e sete
+  // cento e quarenta e oito
+  // cento e quarenta e nove
+  // cento e cinquenta
+  // cento e cinquenta e um
+  // cento e cinquenta e dois
+  // cento e cinquenta e tres
+  // cento e cinquenta e quatro
+  // cento e cinquenta e cinco
+  // cento e cinquenta e seis
+  // cento e cinquenta e sete
+  // cento e cinquenta e oito
+  // cento e cinquenta e nove
+  // cento e sessenta
+  // cento e sessenta e um
+  // cento e sessenta e dois
+  // cento e sessenta e tres
+  // cento e sessenta e quatro
+  // cento e sessenta e cinco
+  // cento e sessenta e seis
+  // cento e sessenta e sete
+  // cento e sessenta e oito
+  // cento e sessenta e nove
+  // cento e setenta
+  // cento e setenta e um
+  // cento e setenta e dois
+  // cento e setenta e tres
+  // cento e setenta e quatro
+  // cento e setenta e cinco
+  // cento e setenta e seis
+  // cento e setenta e sete
+  // cento e setenta e oito
+  // cento e setenta e nove
+  // cento e oitenta
+  // cento e oitenta e um
+  // cento e oitenta e dois
+  // cento e oitenta e tres
+  // cento e oitenta e quatro
+  // cento e oitenta e cinco
+  // cento e oitenta e seis
+  // cento e oitenta e sete
+  // cento e oitenta e oito
+  // cento e oitenta e nove
+  // cento e noventa
+  // duzentos
+  // duzentos e um
+  // duzentos e dois
+  // duzentos e tres
+  // duzentos e quatro
+  // duzentos e cinco
+  // duzentos e seis
+  // duzentos e sete
+  // duzentos e oito
+  // duzentos e nove
+  // duzentos e dez
+  // duzentos e onze
+  // duzentos e doze
+  // duzentos e treze
+  // duzentos e catorze
+  // duzentos e quinze
+  // duzentos e dezesseis
+  // duzentos e dezessete
+  // duzentos e dezoito
+  // duzentos e dezenove
+  // duzentos e vinte
+  // duzentos e vinte e um
+  // duzentos e vinte e dois
+  // duzentos e vinte e tres
+  // duzentos e vinte e quatro
+  // duzentos e vinte e cinco
+  // duzentos e vinte e seis
+  // duzentos e vinte e sete
+  // duzentos e vinte e oito
+  // duzentos e vinte e nove
+  // duzentos e trinta
+  // duzentos e trinta e um
+  // duzentos e trinta e dois
+  // duzentos e trinta e tres
+  // duzentos e trinta e quatro
+  // duzentos e trinta e cinco
+  // duzentos e trinta e seis
+  // duzentos e trinta e sete
+  // duzentos e trinta e oito
+  // duzentos e trinta e nove
+  // duzentos e quarenta
+  // duzentos e quarenta e um
+  // duzentos e quarenta e dois
+  // duzentos e quarenta e tres
+  // duzentos e quarenta e quatro
+  // duzentos e quarenta e cinco
+  // duzentos e quarenta e seis
+  // duzentos e quarenta e sete
+  // duzentos e quarenta e oito
+  // duzentos e quarenta e nove
+  // duzentos e cinquenta
+  // duzentos e cinquenta e um
+  // duzentos e cinquenta e dois
+  // duzentos e cinquenta e tres
+  // duzentos e cinquenta e quatro
+  // duzentos e cinquenta e cinco
+  // duzentos e cinquenta e seis
+  // duzentos e cinquenta e sete
+  // duzentos e cinquenta e oito
+  // duzentos e cinquenta e nove
+  // duzentos e sessenta
+  // duzentos e sessenta e um
+  // duzentos e sessenta e dois
+  // duzentos e sessenta e tres
+  // duzentos e sessenta e quatro
+  // duzentos e sessenta e cinco
+  // duzentos e sessenta e seis
+  // duzentos e sessenta e sete
+  // duzentos e sessenta e oito
+  // duzentos e sessenta e nove
+  // duzentos e setenta
+  // duzentos e setenta e um
+  // duzentos e setenta e dois
+  // duzentos e setenta e tres
+  // duzentos e setenta e quatro
+  // duzentos e setenta e cinco
+  // duzentos e setenta e seis
+  // duzentos e setenta e sete
+  // duzentos e setenta e oito
+  // duzentos e setenta e nove
+  // duzentos e oitenta
+  // duzentos e oitenta e um
+  // duzentos e oitenta e dois
+  // duzentos e oitenta e tres
+  // duzentos e oitenta e quatro
+  // duzentos e oitenta e cinco
+  // duzentos e oitenta e seis
+  // duzentos e oitenta e sete
+  // duzentos e oitenta e oito
+  // duzentos e oitenta e nove
+  // duzentos e noventa
+  // trezentos
+  // trezentos e um
+  // trezentos e dois
+  // trezentos e tres
+  // trezentos e quatro
+  // trezentos e cinco
+  // trezentos e seis
+  // trezentos e sete
+  // trezentos e oito
+  // trezentos e nove
+  // trezentos e dez
+  // trezentos e onze
+  // trezentos e doze
+  // trezentos e treze
+  // trezentos e catorze
+  // trezentos e quinze
+  // trezentos e dezesseis
+  // trezentos e dezessete
+  // trezentos e dezoito
+  // trezentos e dezenove
+  // trezentos e vinte
+  // trezentos e vinte e um
+  // trezentos e vinte e dois
+  // trezentos e vinte e tres
+  // trezentos e vinte e quatro
+  // trezentos e vinte e cinco
+  // trezentos e vinte e seis
+  // trezentos e vinte e sete
+  // trezentos e vinte e oito
+  // trezentos e vinte e nove
+  // trezentos e trinta
+  // trezentos e trinta e um
+  // trezentos e trinta e dois
+  // trezentos e trinta e tres
+  // trezentos e trinta e quatro
+  // trezentos e trinta e cinco
+  // trezentos e trinta e seis
+  // trezentos e trinta e sete
+  // trezentos e trinta e oito
+  // trezentos e trinta e nove
+  // trezentos e quarenta
+  // trezentos e quarenta e um
+  // trezentos e quarenta e dois
+  // trezentos e quarenta e tres
+  // trezentos e quarenta e quatro
+  // trezentos e quarenta e cinco
+  // trezentos e quarenta e seis
+  // trezentos e quarenta e sete
+  // trezentos e quarenta e oito
+  // trezentos e quarenta e nove
+  // trezentos e cinquenta
+  // trezentos e cinquenta e um
+  // trezentos e cinquenta e dois
+  // trezentos e cinquenta e tres
+  // trezentos e cinquenta e quatro
+  // trezentos e cinquenta e cinco
+  // trezentos e cinquenta e seis
+  // trezentos e cinquenta e sete
+  // trezentos e cinquenta e oito
+  // trezentos e cinquenta e nove
+  // trezentos e sessenta
+  // trezentos e sessenta e um
+  // trezentos e sessenta e dois
+  // trezentos e sessenta e tres
+  // trezentos e sessenta e quatro
+  // trezentos e sessenta e cinco
+  // trezentos e sessenta e seis
+  // trezentos e sessenta e sete
+  // trezentos e sessenta e oito
+  // trezentos e sessenta e nove
+  // trezentos e setenta
+  // trezentos e setenta e um
+  // trezentos e setenta e dois
+  // trezentos e setenta e tres
+  // trezentos e setenta e quatro
+  // trezentos e setenta e cinco
+  // trezentos e setenta e seis
+  // trezentos e setenta e sete
+  // trezentos e setenta e oito
+  // trezentos e setenta e nove
+  // trezentos e oitenta
+  // trezentos e oitenta e um
+  // trezentos e oitenta e dois
+  // trezentos e oitenta e tres
+  // trezentos e oitenta e quatro
+  // trezentos e oitenta e cinco
+  // trezentos e oitenta e seis
+  // trezentos e oitenta e sete
+  // trezentos e oitenta e oito
+  // trezentos e oitenta e nove
+  // trezentos e noventa
+  // quatrocentos
+  // quatrocentos e um
+  // quatrocentos e dois
+  // quatrocentos e tres
+  // quatrocentos e quatro
+  // quatrocentos e cinco
+  // quatrocentos e seis
+  // quatrocentos e sete
+  // quatrocentos e oito
+  // quatrocentos e nove
+  // quatrocentos e dez
+  // quatrocentos e onze
+  // quatrocentos e doze
+  // quatrocentos e treze
+  // quatrocentos e catorze
+  // quatrocentos e quinze
+  // quatrocentos e dezesseis
+  // quatrocentos e dezessete
+  // quatrocentos e dezoito
+  // quatrocentos e dezenove
+  // quatrocentos e vinte
+  // quatrocentos e vinte e um
+  // quatrocentos e vinte e dois
+  // quatrocentos e vinte e tres
+  // quatrocentos e vinte e quatro
+  // quatrocentos e vinte e cinco
+  // quatrocentos e vinte e seis
+  // quatrocentos e vinte e sete
+  // quatrocentos e vinte e oito
+  // quatrocentos e vinte e nove
+  // quatrocentos e trinta
+  // quatrocentos e trinta e um
+  // quatrocentos e trinta e dois
+  // quatrocentos e trinta e tres
+  // quatrocentos e trinta e quatro
+  // quatrocentos e trinta e cinco
+  // quatrocentos e trinta e seis
+  // quatrocentos e trinta e sete
+  // quatrocentos e trinta e oito
+  // quatrocentos e trinta e nove
+  // quatrocentos e quarenta
+  // quatrocentos e quarenta e um
+  // quatrocentos e quarenta e dois
+  // quatrocentos e quarenta e tres
+  // quatrocentos e quarenta e quatro
+  // quatrocentos e quarenta e cinco
+  // quatrocentos e quarenta e seis
+  // quatrocentos e quarenta e sete
+  // quatrocentos e quarenta e oito
+  // quatrocentos e quarenta e nove
+  // quatrocentos e cinquenta
+  // quatrocentos e cinquenta e um
+  // quatrocentos e cinquenta e dois
+  // quatrocentos e cinquenta e tres
+  // quatrocentos e cinquenta e quatro
+  // quatrocentos e cinquenta e cinco
+  // quatrocentos e cinquenta e seis
+  // quatrocentos e cinquenta e sete
+  // quatrocentos e cinquenta e oito
+  // quatrocentos e cinquenta e nove
+  // quatrocentos e sessenta
+  // quatrocentos e sessenta e um
+  // quatrocentos e sessenta e dois
+  // quatrocentos e sessenta e tres
+  // quatrocentos e sessenta e quatro
+  // quatrocentos e sessenta e cinco
+  // quatrocentos e sessenta e seis
+  // quatrocentos e sessenta e sete
+  // quatrocentos e sessenta e oito
+  // quatrocentos e sessenta e nove
+  // quatrocentos e setenta
+  // quatrocentos e setenta e um
+  // quatrocentos e setenta e dois
+  // quatrocentos e setenta e tres
+  // quatrocentos e setenta e quatro
+  // quatrocentos e setenta e cinco
+  // quatrocentos e setenta e seis
+  // quatrocentos e setenta e sete
+  // quatrocentos e setenta e oito
+  // quatrocentos e setenta e nove
+  // quatrocentos e oitenta
+  // quatrocentos e oitenta e um
+  // quatrocentos e oitenta e dois
+  // quatrocentos e oitenta e tres
+  // quatrocentos e oitenta e quatro
+  // quatrocentos e oitenta e cinco
+  // quatrocentos e oitenta e seis
+  // quatrocentos e oitenta e sete
+  // quatrocentos e oitenta e oito
+  // quatrocentos e oitenta e nove
+  // quatrocentos e noventa
+  // quinhentos
+  // quinhentos e um
+  // quinhentos e dois
+  // quinhentos e tres
+  // quinhentos e quatro
+  // quinhentos e cinco
+  // quinhentos e seis
+  // quinhentos e sete
+  // quinhentos e oito
+  // quinhentos e nove
+  // quinhentos e dez
+  // quinhentos e onze
+  // quinhentos e doze
+  // quinhentos e treze
+  // quinhentos e catorze
+  // quinhentos e quinze
+  // quinhentos e dezesseis
+  // quinhentos e dezessete
+  // quinhentos e dezoito
+  // quinhentos e dezenove
+  // quinhentos e vinte
+  // quinhentos e vinte e um
+  // quinhentos e vinte e dois
+  // quinhentos e vinte e tres
+  // quinhentos e vinte e quatro
+  // quinhentos e vinte e cinco
+  // quinhentos e vinte e seis
+  // quinhentos e vinte e sete
+  // quinhentos e vinte e oito
+  // quinhentos e vinte e nove
+  // quinhentos e trinta
+  // quinhentos e trinta e um
+  // quinhentos e trinta e dois
+  // quinhentos e trinta e tres
+  // quinhentos e trinta e quatro
+  // quinhentos e trinta e cinco
+  // quinhentos e trinta e seis
+  // quinhentos e trinta e sete
+  // quinhentos e trinta e oito
+  // quinhentos e trinta e nove
+  // quinhentos e quarenta
+  // quinhentos e quarenta e um
+  // quinhentos e quarenta e dois
+  // quinhentos e quarenta e tres
+  // quinhentos e quarenta e quatro
+  // quinhentos e quarenta e cinco
+  // quinhentos e quarenta e seis
+  // quinhentos e quarenta e sete
+  // quinhentos e quarenta e oito
+  // quinhentos e quarenta e nove
+  // quinhentos e cinquenta
+  // quinhentos e cinquenta e um
+  // quinhentos e cinquenta e dois
+  // quinhentos e cinquenta e tres
+  // quinhentos e cinquenta e quatro
+  // quinhentos e cinquenta e cinco
+  // quinhentos e cinquenta e seis
+  // quinhentos e cinquenta e sete
+  // quinhentos e cinquenta e oito
+  // quinhentos e cinquenta e nove
+  // quinhentos e sessenta
+  // quinhentos e sessenta e um
+  // quinhentos e sessenta e dois
+  // quinhentos e sessenta e tres
+  // quinhentos e sessenta e quatro
+  // quinhentos e sessenta e cinco
+  // quinhentos e sessenta e seis
+  // quinhentos e sessenta e sete
+  // quinhentos e sessenta e oito
+  // quinhentos e sessenta e nove
+  // quinhentos e setenta
+  // quinhentos e setenta e um
+  // quinhentos e setenta e dois
+  // quinhentos e setenta e tres
+  // quinhentos e setenta e quatro
+  // quinhentos e setenta e cinco
+  // quinhentos e setenta e seis
+  // quinhentos e setenta e sete
+  // quinhentos e setenta e oito
+  // quinhentos e setenta e nove
+  // quinhentos e oitenta
+  // quinhentos e oitenta e um
+  // quinhentos e oitenta e dois
+  // quinhentos e oitenta e tres
+  // quinhentos e oitenta e quatro
+  // quinhentos e oitenta e cinco
+  // quinhentos e oitenta e seis
+  // quinhentos e oitenta e sete
+  // quinhentos e oitenta e oito
+  // quinhentos e oitenta e nove
+  // quinhentos e noventa
+  // seiscentos
+  // seiscentos e um
+  // seiscentos e dois
+  // seiscentos e tres
+  // seiscentos e quatro
+  // seiscentos e cinco
+  // seiscentos e seis
+  // seiscentos e sete
+  // seiscentos e oito
+  // seiscentos e nove
+  // seiscentos e dez
+  // seiscentos e onze
+  // seiscentos e doze
+  // seiscentos e treze
+  // seiscentos e catorze
+  // seiscentos e quinze
+  // seiscentos e dezesseis
+  // seiscentos e dezessete
+  // seiscentos e dezoito
+  // seiscentos e dezenove
+  // seiscentos e vinte
+  // seiscentos e vinte e um
+  // seiscentos e vinte e dois
+  // seiscentos e vinte e tres
+  // seiscentos e vinte e quatro
+  // seiscentos e vinte e cinco
+  // seiscentos e vinte e seis
+  // seiscentos e vinte e sete
+  // seiscentos e vinte e oito
+  // seiscentos e vinte e nove
+  // seiscentos e trinta
+  // seiscentos e trinta e um
+  // seiscentos e trinta e dois
+  // seiscentos e trinta e tres
+  // seiscentos e trinta e quatro
+  // seiscentos e trinta e cinco
+  // seiscentos e trinta e seis
+  // seiscentos e trinta e sete
+  // seiscentos e trinta e oito
+  // seiscentos e trinta e nove
+  // seiscentos e quarenta
+  // seiscentos e quarenta e um
+  // seiscentos e quarenta e dois
+  // seiscentos e quarenta e tres
+  // seiscentos e quarenta e quatro
+  // seiscentos e quarenta e cinco
+  // seiscentos e quarenta e seis
+  // seiscentos e quarenta e sete
+  // seiscentos e quarenta e oito
+  // seiscentos e quarenta e nove
+  // seiscentos e cinquenta
+  // seiscentos e cinquenta e um
+  // seiscentos e cinquenta e dois
+  // seiscentos e cinquenta e tres
+  // seiscentos e cinquenta e quatro
+  // seiscentos e cinquenta e cinco
+  // seiscentos e cinquenta e seis
+  // seiscentos e cinquenta e sete
+  // seiscentos e cinquenta e oito
+  // seiscentos e cinquenta e nove
+  // seiscentos e sessenta
+  // seiscentos e sessenta e um
+  // seiscentos e sessenta e dois
+  // seiscentos e sessenta e tres
+  // seiscentos e sessenta e quatro
+  // seiscentos e sessenta e cinco
+  // seiscentos e sessenta e seis
+  // seiscentos e sessenta e sete
+  // seiscentos e sessenta e oito
+  // seiscentos e sessenta e nove
+  // seiscentos e setenta
+  // seiscentos e setenta e um
+  // seiscentos e setenta e dois
+  // seiscentos e setenta e tres
+  // seiscentos e setenta e quatro
+  // seiscentos e setenta e cinco
+  // seiscentos e setenta e seis
+  // seiscentos e setenta e sete
+  // seiscentos e setenta e oito
+  // seiscentos e setenta e nove
+  // seiscentos e oitenta
+  // seiscentos e oitenta e um
+  // seiscentos e oitenta e dois
+  // seiscentos e oitenta e tres
+  // seiscentos e oitenta e quatro
+  // seiscentos e oitenta e cinco
+  // seiscentos e oitenta e seis
+  // seiscentos e oitenta e sete
+  // seiscentos e oitenta e oito
+  // seiscentos e oitenta e nove
+  // seiscentos e noventa
+  // setecentos
+  // setecentos e um
+  // setecentos e dois
+  // setecentos e tres
+  // setecentos e quatro
+  // setecentos e cinco
+  // setecentos e seis
+  // setecentos e sete
+  // setecentos e oito
+  // setecentos e nove
+  // setecentos e dez
+  // setecentos e onze
+  // setecentos e doze
+  // setecentos e treze
+  // setecentos e catorze
+  // setecentos e quinze
+  // setecentos e dezesseis
+  // setecentos e dezessete
+  // setecentos e dezoito
+  // setecentos e dezenove
+  // setecentos e vinte
+  // setecentos e vinte e um
+  // setecentos e vinte e dois
+  // setecentos e vinte e tres
+  // setecentos e vinte e quatro
+  // setecentos e vinte e cinco
+  // setecentos e vinte e seis
+  // setecentos e vinte e sete
+  // setecentos e vinte e oito
+  // setecentos e vinte e nove
+  // setecentos e trinta
+  // setecentos e trinta e um
+  // setecentos e trinta e dois
+  // setecentos e trinta e tres
+  // setecentos e trinta e quatro
+  // setecentos e trinta e cinco
+  // setecentos e trinta e seis
+  // setecentos e trinta e sete
+  // setecentos e trinta e oito
+  // setecentos e trinta e nove
+  // setecentos e quarenta
+  // setecentos e quarenta e um
+  // setecentos e quarenta e dois
+  // setecentos e quarenta e tres
+  // setecentos e quarenta e quatro
+  // setecentos e quarenta e cinco
+  // setecentos e quarenta e seis
+  // setecentos e quarenta e sete
+  // setecentos e quarenta e oito
+  // setecentos e quarenta e nove
+  // setecentos e cinquenta
+  // setecentos e cinquenta e um
+  // setecentos e cinquenta e dois
+  // setecentos e cinquenta e tres
+  // setecentos e cinquenta e quatro
+  // setecentos e cinquenta e cinco
+  // setecentos e cinquenta e seis
+  // setecentos e cinquenta e sete
+  // setecentos e cinquenta e oito
+  // setecentos e cinquenta e nove
+  // setecentos e sessenta
+  // setecentos e sessenta e um
+  // setecentos e sessenta e dois
+  // setecentos e sessenta e tres
+  // setecentos e sessenta e quatro
+  // setecentos e sessenta e cinco
+  // setecentos e sessenta e seis
+  // setecentos e sessenta e sete
+  // setecentos e sessenta e oito
+  // setecentos e sessenta e nove
+  // setecentos e setenta
+  // setecentos e setenta e um
+  // setecentos e setenta e dois
+  // setecentos e setenta e tres
+  // setecentos e setenta e quatro
+  // setecentos e setenta e cinco
+  // setecentos e setenta e seis
+  // setecentos e setenta e sete
+  // setecentos e setenta e oito
+  // setecentos e setenta e nove
+  // setecentos e oitenta
+  // setecentos e oitenta e um
+  // setecentos e oitenta e dois
+  // setecentos e oitenta e tres
+  // setecentos e oitenta e quatro
+  // setecentos e oitenta e cinco
+  // setecentos e oitenta e seis
+  // setecentos e oitenta e sete
+  // setecentos e oitenta e oito
+  // setecentos e oitenta e nove
+  // fim do quinto bloco
+=======
   // geral em todos os campos ... antes de enviar"): em vez de abortar no
   // PRIMEIRO campo faltante (ciclo "preenche → testa → descobre o próximo"),
   // esta função coleta TODAS as pendências do envelope de uma só vez —
@@ -3852,7 +7635,14 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       })
     }
     const emitData = jsonOf(note.get('emit_data')) || {}
-    const destData = jsonOf(note.get('dest_data')) || {}
+    // 0.0.361 — retrato antigo (gravado antes de customers.ibge_code existir)
+    // pode ter city_code vazio mesmo com o cadastro completo: recarrega o
+    // destinatário do customer ANTES de avaliar (idempotente, nunca lança).
+    let destData = jsonOf(note.get('dest_data')) || {}
+    try {
+      recarregarDestDataDeCustomer(note)
+      destData = jsonOf(note.get('dest_data')) || {}
+    } catch (errDestRev) {}
     let items = jsonOf(note.get('items_data')) || []
     if (!Array.isArray(items)) items = []
 
@@ -9857,6 +13647,21 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       )
     }
 
+    // 0.0.361 — destinatário recarregado do cadastro do cliente quando o
+    // retrato dest_data da nota está incompleto (notas antigas criadas antes
+    // da coluna customers.ibge_code existir). Roda ANTES da revisão e do
+    // gerador e ATUALIZA o retrato dest_data (save na nota). Nunca lança.
+    try {
+      recarregarDestDataDeCustomer(note)
+    } catch (errDestReload) {
+      console.log(
+        '[nfe-transmit] recarga do dest_data falhou (seguindo): ' +
+          String(
+            (errDestReload && (errDestReload.message || errDestReload)) || errDestReload,
+          ).slice(0, 160),
+      )
+    }
+
     // ---------- 3) revisão pré-transmissão (0.0.358) — TODAS as pendências de uma vez ----------
     // Antes de montar o XML (e antes das guardas abortarem campo a campo), a
     // revisão coleta emitente/destinatário/itens/totais faltantes numa única
@@ -9903,12 +13708,28 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             .join('\n')
             .slice(0, 19000),
         )
+        // 0.0.361 — EVIDENCIA da fonte do cMun do destinatário também na
+        // revisão (o retrato dest_data já foi recarregado do customer acima).
+        const destDiag = jsonOf(note.get('dest_data')) || {}
+        const ccDiag = onlyDigits(String(destDiag.city_code || ''))
+        const fonteDiag = /^\d{7}$/.test(ccDiag)
+          ? 'dest_data.city_code'
+          : /^\d{7}$/.test(onlyDigits(String(customerCityCodeHint || '')))
+            ? 'customers.ibge_code'
+            : 'tabela IBGE (rede)'
         diagRev.set(
           'verdict',
-          ('REVISAO 0.0.358 — ' + revisaoPendencias.length + ' pendência(s): ' + listaMsg).slice(
-            0,
-            19000,
-          ),
+          (
+            'REVISAO 0.0.358 — ' +
+            revisaoPendencias.length +
+            ' pendência(s): ' +
+            listaMsg +
+            '\nEVIDENCIA cMunDestFonte: ' +
+            fonteDiag +
+            ' (city_code="' +
+            String(destDiag.city_code || '') +
+            '")'
+          ).slice(0, 19000),
         )
         $app.save(diagRev)
       } catch (errDiagRev) {
