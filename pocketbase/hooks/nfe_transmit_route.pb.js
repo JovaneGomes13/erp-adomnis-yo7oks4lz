@@ -3383,9 +3383,14 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // resposta=0' → aborte em FORTALEZA/CE). Cascata completa:
       // city_code do cadastro → ibge_code do cadastro do cliente (hint) →
       // tabela IBGE por UF+nome (2 fontes de rede) → aborta com msg clara.
+      // 0.0.360 — fonte do cMun do destinatário registrada na EVIDENCIA:
+      // 'customers.ibge_code' (seletor IBGE do cadastro do cliente, sem rede),
+      // 'dest_data.city_code' (já vinha no rascunho) ou 'tabela IBGE (rede)'.
+      let cMunDestFonte = 'dest_data.city_code'
       cMunDestBruto = String(destData.city_code || '').trim()
       if (!/^\d{7}$/.test(onlyDigits(cMunDestBruto)) && destIbgeHint) {
         cMunDestBruto = destIbgeHint
+        cMunDestFonte = 'customers.ibge_code'
         console.log(
           '[nfe-transmit] cMun dest: city_code vazio/inválido — usando ibge_code do cadastro do cliente (' +
             destIbgeHint +
@@ -3509,6 +3514,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       cMunDestCity: String(destData.city || '').trim(),
       cMunDestNormalizada: ibgeDeacc(String(destData.city || '')),
       cMunDestEmitida: cMunDest,
+      // 0.0.360 — fonte do cMun do destinatário (EVIDENCIA): 'dest_data.city_code'
+      // (rascunho), 'customers.ibge_code' (seletor IBGE do cadastro do cliente)
+      // ou 'tabela IBGE (rede)' quando só a busca UF+nome resolveu.
+      cMunDestFonte: /^\d{7}$/.test(onlyDigits(cMunDestBruto))
+        ? cMunDestFonte
+        : 'tabela IBGE (rede)',
       // 0.0.356 — evidências do tpAmb (bruto do emissor → emitido na tag) e
       // do cDV inserido na sequence do ide
       tpAmbBruto: tpAmbBruto,
@@ -4003,10 +4014,14 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         !/^\d{7}$/.test(onlyDigits(String(destData.city_code || ''))) &&
         !/^\d{7}$/.test(onlyDigits(String(destIbgeHint || '')))
       ) {
+        // 0.0.360 — o cadastro do cliente agora tem o SELETOR IBGE (UF +
+        // município pesquisável, mesma tabela de Minha Empresa): o código
+        // escolhido salva em customers.ibge_code e entra como city_code na
+        // dest_data do rascunho (linha "carrega o ibge_code do cliente").
         aviso(
           'dest.cMun',
           'Cadastro do cliente',
-          'Destinatário: município sem código IBGE — confira a grafia da cidade/UF e o código IBGE no cadastro do cliente.',
+          'Destinatário: município sem código IBGE — no cadastro do cliente, escolha a UF e o Município no seletor pesquisável (o código IBGE aparece ao escolher e fica salvo).',
         )
       }
       if (onlyDigits(String(destData.cep || '')).length !== 8) {
@@ -10455,7 +10470,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               '" → emitida <cMun>' +
               (String((xmlOut && xmlOut.cMunDestEmitida) || '') || cmDVal) +
               '</cMun>' +
-              (cmDOk ? ' (OK, IBGE 7 dígitos)' : ' (MAL FORMADO, ≠ 7 dígitos)')
+              (cmDOk ? ' (OK, IBGE 7 dígitos)' : ' (MAL FORMADO, ≠ 7 dígitos)') +
+              ' || fonte: ' +
+              String((xmlOut && xmlOut.cMunDestFonte) || 'desconhecida')
           }
         } catch (errCmunDEv) {
           cmunDestEvid = 'EVIDENCIA cMun dest: leitura falhou — ' + String(errCmunDEv).slice(0, 80)

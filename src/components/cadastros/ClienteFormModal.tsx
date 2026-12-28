@@ -23,6 +23,7 @@ import { createCustomer, updateCustomer, CustomerRecord } from '@/services/custo
 import { extractFieldErrors } from '@/lib/pocketbase/errors'
 import { formatBrazilianField, formatCep, formatPhone, withBrMasks } from '@/lib/br-format'
 import { lookupCnpj, lookupCep } from '@/lib/cnpj-cep-lookup'
+import { MunicipioSelector } from '@/components/shared/MunicipioSelector'
 
 type Props = {
   customer?: CustomerRecord
@@ -45,6 +46,7 @@ const emptyForm: Partial<CustomerRecord> = {
   neighborhood: '',
   city: '',
   state: '',
+  ibge_code: '',
   status: 'Ativo',
 }
 
@@ -127,6 +129,9 @@ export function ClienteFormModal({
           neighborhood: data.neighborhood || prev.neighborhood,
           city: data.city || prev.city,
           state: data.state || prev.state,
+          // Cidade veio do CNPJ: o ibge_code anterior (se houver) pode não
+          // corresponder — limpa para o combo IBGE resolver de novo.
+          ibge_code: data.city && data.city !== prev.city ? '' : prev.ibge_code,
           phone: formatPhone(data.phone) || prev.phone,
           email: data.email || prev.email,
         }))
@@ -170,6 +175,7 @@ export function ClienteFormModal({
         neighborhood: data.neighborhood || prev.neighborhood,
         city: data.city || prev.city,
         state: data.state || prev.state,
+        ibge_code: data.city && data.city !== prev.city ? '' : prev.ibge_code,
       }))
       toast({ title: 'Endereço preenchido', description: `Fonte: ${data.source}.` })
     } finally {
@@ -385,26 +391,28 @@ export function ClienteFormModal({
               />
             </div>
 
-            <div className="col-span-2 sm:col-span-1 space-y-2">
-              <Label htmlFor="cliente-city">Cidade</Label>
-              <Input
-                id="cliente-city"
-                name="city"
-                value={formData.city || ''}
-                onChange={handleChange}
-                placeholder="Ex: São Paulo"
-              />
-            </div>
-
-            <div className="col-span-2 sm:col-span-1 space-y-2">
-              <Label htmlFor="cliente-state">Estado</Label>
-              <Input
-                id="cliente-state"
-                name="state"
-                value={formData.state || ''}
-                onChange={handleChange}
-                placeholder="SP"
-                maxLength={2}
+            {/* 0.0.360 — UF + Município pesquisável (MESMO combo de Minha
+                Empresa): escolhe na tabela IBGE e salva customers.ibge_code —
+                o código que a NFe usa no <cMun> do destinatário (a pendência
+                "município sem código IBGE" do checklist some com ele). */}
+            <div className="col-span-2 space-y-2">
+              <MunicipioSelector
+                uf={formData.state || ''}
+                cidade={formData.city || ''}
+                ibgeCode={formData.ibge_code || ''}
+                ufId="cliente-state"
+                cidadeId="cliente-city"
+                ufAriaLabel="UF do cliente"
+                cidadeAriaLabel="Município do cliente (busca na tabela IBGE)"
+                onChange={(v) => {
+                  setFormData((prev) => ({
+                    ...prev,
+                    state: v.uf,
+                    city: v.cidade,
+                    ibge_code: v.ibgeCode,
+                  }))
+                  setFieldErrors((prev) => ({ ...prev, city: '', state: '' }))
+                }}
               />
             </div>
 

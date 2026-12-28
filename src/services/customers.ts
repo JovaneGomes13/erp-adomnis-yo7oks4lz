@@ -15,6 +15,8 @@ export type CustomerRecord = {
   neighborhood: string
   city: string
   state: string
+  /** Código IBGE do município (7 dígitos) — usado pela NFe no cMun do destinatário. */
+  ibge_code?: string
   status: 'Ativo' | 'Inativo'
   created: string
   updated: string

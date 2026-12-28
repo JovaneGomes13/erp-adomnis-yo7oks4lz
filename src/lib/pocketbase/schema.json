@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-28T12:55:17.222Z",
+  "generatedAt": "2026-12-28T13:38:46.800Z",
   "collections": [
     {
       "name": "users",
@@ -177,6 +177,12 @@
         },
         {
           "name": "notes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ibge_code",
           "type": "text",
           "required": false,
           "system": false

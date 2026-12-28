@@ -1,30 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAuth } from '@/hooks/use-auth'
 import { getMyCompany, updateMyCompany } from '@/services/companies'
 import type { CompanyInfo } from '@/hooks/use-auth'
-import { getMunicipios, UF_OPTIONS, type MunicipioIBGE } from '@/services/ibge-municipios'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from '@/components/ui/command'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Check, ChevronsUpDown, Search, Loader2 } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { Loader2 } from 'lucide-react'
+import { MunicipioSelector } from '@/components/shared/MunicipioSelector'
 import { useToast } from '@/hooks/use-toast'
 import { lookupCep } from '@/lib/cnpj-cep-lookup'
 import { formatCep } from '@/lib/br-format'
@@ -59,11 +42,6 @@ export default function MinhaEmpresa() {
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [retry, setRetry] = useState(0)
-  // MUNICÍPIO DO EMITENTE — lista IBGE da UF escolhida (BrasilAPI, mesma fonte
-  // do hook NFe); estado do combobox pesquisável abaixo.
-  const [municipios, setMunicipios] = useState<MunicipioIBGE[]>([])
-  const [municipiosLoading, setMunicipiosLoading] = useState(false)
-  const [cidadeOpen, setCidadeOpen] = useState(false)
   const ufSelecionada = (form?.state || '').trim().toUpperCase()
   // CEP DO EMITENTE (NFe enderEmit/CEP) — mesmo padrão do ClienteFormModal:
   // digitar o CEP (máscara 00000-000) e sair do campo preenche logradouro,
@@ -108,28 +86,6 @@ export default function MinhaEmpresa() {
       setCepLookingUp(false)
     }
   }
-
-  useEffect(() => {
-    if (!ufSelecionada) {
-      setMunicipios([])
-      return
-    }
-    let cancelled = false
-    setMunicipiosLoading(true)
-    getMunicipios(ufSelecionada)
-      .then((list) => {
-        if (!cancelled) setMunicipios(list)
-      })
-      .catch(() => {
-        if (!cancelled) setMunicipios([])
-      })
-      .finally(() => {
-        if (!cancelled) setMunicipiosLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [ufSelecionada])
 
   useEffect(() => {
     if (authLoading) return // aguarda o auto-login terminar
@@ -377,101 +333,20 @@ export default function MinhaEmpresa() {
               </div>
               {/* MUNICÍPIO DO EMITENTE (NFe cMunFG/cMun): UF + município com
                   busca na tabela IBGE; salvos em companies.city/state/ibge_code.
-                  Sem UF (ou falha de rede) o campo vira digitação livre — nunca
-                  bloqueia o cadastro. */}
-              <div className="grid grid-cols-[100px_1fr] gap-2">
-                <div className="space-y-2">
-                  <Label htmlFor="company-uf">UF</Label>
-                  <Select
-                    value={ufSelecionada}
-                    onValueChange={(v) => {
-                      // Trocou a UF: o município pertence à lista nova — limpa
-                      // cidade e código IBGE, exceto se já batem na lista nova.
-                      setForm({ ...form, state: v, city: '', ibge_code: '' })
-                    }}
-                  >
-                    <SelectTrigger id="company-uf" aria-label="UF da empresa">
-                      <SelectValue placeholder="—" />
-                    </SelectTrigger>
-                    <SelectContent className="max-h-64">
-                      {UF_OPTIONS.map((uf) => (
-                        <SelectItem key={uf.value} value={uf.value}>
-                          {uf.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="company-city">Município</Label>
-                  <Popover open={cidadeOpen} onOpenChange={setCidadeOpen}>
-                    <PopoverTrigger asChild>
-                      <Button
-                        variant="outline"
-                        role="combobox"
-                        aria-expanded={cidadeOpen}
-                        aria-label="Município da empresa (busca na tabela IBGE)"
-                        className="w-full justify-between font-normal bg-background"
-                      >
-                        <span className="truncate">
-                          {form.city?.trim() ? form.city : 'Selecione o município...'}
-                        </span>
-                        <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent
-                      className="min-w-[260px] w-[min(24rem,calc(100vw-2rem))] p-0"
-                      align="start"
-                    >
-                      <Command>
-                        <CommandInput placeholder="Buscar município..." />
-                        <CommandList>
-                          <CommandEmpty>
-                            {municipiosLoading
-                              ? 'Carregando municípios...'
-                              : ufSelecionada
-                                ? 'Nenhum município encontrado.'
-                                : 'Selecione a UF primeiro.'}
-                          </CommandEmpty>
-                          <CommandGroup>
-                            {municipios.map((m) => (
-                              <CommandItem
-                                key={m.codigo_ibge}
-                                value={m.nome}
-                                onSelect={() => {
-                                  // 0.0.352 — cmdk >= 1.0: onSelect vem
-                                  // case-sensitive/normalizado; fecha sobre a
-                                  // OPTION do map (nome + código IBGE reais).
-                                  setForm({ ...form, city: m.nome, ibge_code: m.codigo_ibge })
-                                  setCidadeOpen(false)
-                                }}
-                              >
-                                <Check
-                                  className={cn(
-                                    'mr-2 h-4 w-4',
-                                    form.city === m.nome ? 'opacity-100' : 'opacity-0',
-                                  )}
-                                />
-                                {m.nome}
-                                <span className="ml-auto text-xs text-muted-foreground">
-                                  {m.codigo_ibge}
-                                </span>
-                              </CommandItem>
-                            ))}
-                          </CommandGroup>
-                        </CommandList>
-                      </Command>
-                    </PopoverContent>
-                  </Popover>
-                  {form.city?.trim() && (
-                    <p className="text-xs text-muted-foreground">
-                      {form.ibge_code?.trim()
-                        ? `Código IBGE: ${form.ibge_code}`
-                        : 'Código IBGE será resolvido na emissão da NFe.'}
-                    </p>
-                  )}
-                </div>
-              </div>
+                  0.0.360 — mesmo componente compartilhado do cadastro de
+                  clientes (MunicipioSelector). */}
+              <MunicipioSelector
+                uf={ufSelecionada}
+                cidade={form.city ?? ''}
+                ibgeCode={form.ibge_code ?? ''}
+                ufId="company-uf"
+                cidadeId="company-city"
+                ufAriaLabel="UF da empresa"
+                cidadeAriaLabel="Município da empresa (busca na tabela IBGE)"
+                onChange={(v) =>
+                  setForm({ ...form, state: v.uf, city: v.cidade, ibge_code: v.ibgeCode })
+                }
+              />
               <Button type="submit" disabled={saving}>
                 {saving ? 'Salvando...' : 'Salvar alterações'}
               </Button>
