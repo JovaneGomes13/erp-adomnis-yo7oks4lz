@@ -2541,6 +2541,40 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           }
         }
       }
+      // --- 6e) <tpAmb> (ide): TAmb do XSD 4.00 = exatamente "1" ou "2", UM
+      // dígito, sem espaço/quebra de linha — cStat 225 nomeando ide/tpAmb
+      // (print da venda nº 1 2026-12-28 08:28, verAplic SVRS2612221403).
+      // Mesmo estilo dos itens da <serie>/<nNF>/<cMunFG>.
+      const tpambM = serieTagM[0].match(/<tpAmb>([^<]*)<\/tpAmb>/)
+      if (!tpambM) {
+        violations.push('tag obrigatória ausente em <ide>: <tpAmb>')
+      } else {
+        const tav = String(tpambM[1] || '')
+        if (!/^[12]$/.test(tav)) {
+          violations.push(
+            'valor mal formado em <ide>: <tpAmb>="' +
+              tav +
+              '" não é "1" (produção) nem "2" (homologação) — TAmb 4.00 exige exatamente um dígito 1|2, sem espaços',
+          )
+        }
+      }
+      // --- 6f) <cDV> (ide): dígito verificador da chave, pattern [0-9]{1} —
+      // elemento OBRIGATÓRIO da sequence ide (entre tpEmis e tpAmb) que o
+      // gerador antigo NUNCA emitia: com ele faltando, o validador encontra
+      // <tpAmb> onde esperava <cDV> e a 225 aponta ide/tpAmb MESMO com o
+      // tpAmb válido.
+      const cdvM = serieTagM[0].match(/<cDV>([^<]*)<\/cDV>/)
+      if (!cdvM) {
+        violations.push(
+          'tag obrigatória ausente em <ide>: <cDV> (dígito verificador — sequence ide: tpEmis, cDV, tpAmb)',
+        )
+      } else if (!/^\d$/.test(String(cdvM[1] || ''))) {
+        violations.push(
+          'valor mal formado em <ide>: <cDV>="' +
+            String(cdvM[1] || '') +
+            '" não é um único dígito (pattern [0-9]{1} do XSD 4.00)',
+        )
+      }
       const enders = [
         { tag: 'enderEmit', papel: 'emitente' },
         { tag: 'enderDest', papel: 'destinatário' },
@@ -2911,7 +2945,40 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       pad(agora.getUTCSeconds(), 2) +
       '-03:00'
 
-    const tpAmb = ambiente === 'producao' ? '1' : '2'
+    // 0.0.356 — tpAmb (cStat 225 em envNFe/NFe[1]/infNFe/ide/tpAmb, print da
+    // venda nº 1 2026-12-28 08:28, verAplic SVRS2612221403): sanitização
+    // EXPLÍCITA com log bruto→emitido — TAmb do XSD 4.00 é exatamente "1"
+    // (produção) ou "2" (homologação), um dígito, sem espaço/quebra de linha.
+    // Fonte = campo ambiente salvo no emissor; default seguro "2"
+    // (homologação). Bruto não reconhecido (vazio, "2 " com espaço, texto
+    // qualquer) → normaliza para 2 e LOGA o ajuste. Guarda logo abaixo
+    // aborta ANTES de transmitir se mesmo assim não for 1 nem 2 (mesmo
+    // padrão da guarda do cMunFG da 0.0.351).
+    const tpAmbBruto = String(ambiente || '').trim()
+    const tpAmbKey = tpAmbBruto.toLowerCase()
+    const tpAmb = tpAmbKey === 'producao' || tpAmbKey === '1' ? '1' : '2'
+    console.log(
+      '[nfe-transmit] tpAmb do emissor: bruto="' +
+        tpAmbBruto +
+        '" → emitida <tpAmb>' +
+        tpAmb +
+        '</tpAmb> (TAmb 4.00: 1=produção, 2=homologação; default 2)',
+    )
+    if (tpAmbBruto && tpAmbBruto.toLowerCase() !== (tpAmb === '1' ? 'producao' : 'homologacao')) {
+      console.log(
+        '[nfe-transmit] tpAmb ajustado (valor do emissor não reconhecido como producao/homologacao/1/2): "' +
+          tpAmbBruto +
+          '" → ' +
+          tpAmb,
+      )
+    }
+    if (tpAmb !== '1' && tpAmb !== '2') {
+      throw new Error(
+        'tpAmb não resolveu para "1" (produção) nem "2" (homologação) a partir do ambiente configurado no emissor (bruto="' +
+          tpAmbBruto +
+          '") — emissão ABORTADA antes de transmitir (TAmb do leiaute 4.00 exige exatamente um dígito 1|2).',
+      )
+    }
 
     // ---------- itens ----------
     const dets = []
@@ -2971,7 +3038,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         serieChave +
         ' nNF=' +
         pad(numero, 9) +
-        ' tpEmis=' +
+        ' tpAmb=' +
         tpAmb +
         ' cNF=' +
         cNF +
@@ -3055,7 +3122,16 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         '</cMunFG> (IBGE 7 dígitos)',
     )
     xml += '<cMunFG>' + xmlEsc(cMunEmit) + '</cMunFG>'
-    xml += '<tpImp>1</tpImp><tpEmis>1</tpEmis><tpAmb>' + tpAmb + '</tpAmb>'
+    // 0.0.356 — CAUSA RAIZ da rejeição 225 em ide/tpAmb: o XSD do leiaute 4.00
+    // exige a SEQUENCE ide = ... cMunFG, tpImp, tpEmis, cDV, tpAmb ... — e o
+    // gerador NUNCA emitia <cDV> (o DV da chave existia só no atributo Id do
+    // <infNFe>). Com o cDV faltando, o validador encontra <tpAmb> onde
+    // esperava <cDV> e nomeia ide/tpAmb — mesmo com o valor do tpAmb válido
+    // ("2" limpo no retEnviNFe do print). O cDV entra aqui, com o MESMO dígito
+    // já calculado para a chave de acesso (nfeAccessKeyDV), antes do tpAmb.
+    xml += '<tpImp>1</tpImp><tpEmis>1</tpEmis>'
+    xml += '<cDV>' + dv + '</cDV>'
+    xml += '<tpAmb>' + tpAmb + '</tpAmb>'
     xml += '<finNFe>1</finNFe><indFinal>1</indFinal><indPres>1</indPres>'
     xml += '<procEmi>0</procEmi><verProc>Adomnis-1.0</verProc>'
     xml += '</ide>'
@@ -3278,6 +3354,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       cMunDestCity: String(destData.city || '').trim(),
       cMunDestNormalizada: ibgeDeacc(String(destData.city || '')),
       cMunDestEmitida: cMunDest,
+      // 0.0.356 — evidências do tpAmb (bruto do emissor → emitido na tag) e
+      // do cDV inserido na sequence do ide
+      tpAmbBruto: tpAmbBruto,
+      tpAmbEmitido: tpAmb,
+      cDVEmitido: dv,
     }
   }
 
@@ -9816,6 +9897,40 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         } catch (errCmunDEv) {
           cmunDestEvid = 'EVIDENCIA cMun dest: leitura falhou — ' + String(errCmunDEv).slice(0, 80)
         }
+        // 0.0.356 — EVIDENCIA tpAmb/cDV (bruto → emitido): o valor EXATO que
+        // saiu nas tags <tpAmb>/<cDV> do XML gerado, com o bruto lido do
+        // emissor — prova que o tpAmb saiu como dígito 1|2 puro e que o cDV
+        // (antes AUSENTE — causa raiz da 225 nomeando ide/tpAmb) entrou na
+        // sequence do ide.
+        let tpambEvid = ''
+        try {
+          const tpTagM = String(xmlOut && xmlOut.xml ? xmlOut.xml : '').match(
+            /<tpAmb>([^<]*)<\/tpAmb>/,
+          )
+          const tpVal = tpTagM ? String(tpTagM[1] || '') : ''
+          const cdTagM = String(xmlOut && xmlOut.xml ? xmlOut.xml : '').match(/<cDV>([^<]*)<\/cDV>/)
+          const cdVal = cdTagM ? String(cdTagM[1] || '') : ''
+          if (!tpTagM) {
+            tpambEvid = 'EVIDENCIA tpAmb: tag <tpAmb> AUSENTE no XML gerado'
+          } else {
+            const tpOk = /^[12]$/.test(tpVal)
+            tpambEvid =
+              'EVIDENCIA tpAmb: bruto ambiente="' +
+              String((xmlOut && xmlOut.tpAmbBruto) || '') +
+              '" → emitida <tpAmb>' +
+              tpVal +
+              '</tpAmb>' +
+              (tpOk ? ' (OK, TAmb 1|2)' : ' (MAL FORMADO, ≠ dígito 1|2)') +
+              ' || EVIDENCIA cDV: emitida <cDV>' +
+              (cdVal || '(AUSENTE)') +
+              '</cDV>' +
+              (/^\d$/.test(cdVal)
+                ? ' (OK, 1 dígito — presente na sequence ide)'
+                : ' (AUSENTE/MAL FORMADO)')
+          }
+        } catch (errTpEv) {
+          tpambEvid = 'EVIDENCIA tpAmb: leitura falhou — ' + String(errTpEv).slice(0, 80)
+        }
         const diagRec = new Record(diagCol)
         diagRec.set('company', String(note.get('company') || companyId || ''))
         diagRec.set('test', 'REJEICAO-SEFAZ (0.0.344 captura integral do retorno)')
@@ -9842,6 +9957,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             cmunEvid +
             ' || ' +
             cmunDestEvid +
+            ' || ' +
+            tpambEvid +
             ' || Lint leiaute 4.00: ' +
             lintStr +
             ' || ' +
@@ -9903,7 +10020,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 // pb_hooks): aparece no stream 'hooks' a cada load/deploy e prova que este
 // arquivo compilou na JSVM com a rota registrada (ausência de 'Invalid module').
 console.log(
-  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.354: DESTINATÁRIO na MESMA cascata do emitente (city_code do dest_data → hint customers.ibge_code (se a coluna existir) → tabela IBGE UF+nome com ibgeDeacc dos 2 lados em DUAS fontes de rede (BrasilAPI + servicodados.ibge.gov.br); resposta IBGE lida como TEXTO e JSON.parse — $http.send devolve body como slice de bytes do Go e o round-trip podia virar {} com corpo grande, causando "municipios na resposta=0" e aborte em FORTALEZA/CE) + EVIDENCIA cMun dest (bruto→normalizada→emitida) no verdict do nfe_diag, distinguindo cidade/UF vazia de grafia não encontrada; 0.0.351: cMunFG/cMun SEMPRE com o código IBGE de EXATAMENTE 7 dígitos (TCodMunIBGE: city_code válido → tabela IBGE por UF+nome; NÃO resolveu → emissão ABORTA antes de transmitir com "município X/UF Y não encontrado na tabela IBGE" — caso real: emit_data com city="" gravava <cMunFG></cMunFG> vazio → cStat 225 em ide/cMunFG) + lint do <cMunFG>/<cMun> (7 dígitos, 2 primeiros = cUF) + EVIDENCIA cMunFG (bruto→emitida) no verdict do nfe_diag; 0.0.350: nNF na TAG <nNF> como INTEIRO sem zeros à esquerda (pad(numero,9)="000000001" era cStat 225 em ide/nNF — TNF 4.00 exige 0|[1-9][0-9]{0,8}, faixa 1-999999999; a CHAVE mantém 9 dígitos fixos e usa cNF aleatório, não o nNF) + lint do <nNF> + EVIDENCIA nNF (bruto→emitido) no verdict do nfe_diag; 0.0.349: ID do <infNFe> corrigido (cStat 215 genérico + lint "Id não é NFe+44 dígitos": a 0.0.348 tirou o zero à esquerda da TAG <serie> mas a chave de acesso seguia o mesmo valor → chave de 43 dígitos → chave volta a pad(serie,3), tag <serie> continua sem máscara) + guarda de 44 dígitos antes de transmitir + EVIDENCIA Id (bruto→emitido) no verdict do nfe_diag; 0.0.348: SÉRIE na tag sem zeros à esquerda + lint do <serie>; 0.0.347: lint CORRIGIDO (childrenOf); 0.0.346: LINT do leiaute 4.00 antes da transmissão; 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
+  'nfe_transmit_route.pb.js carregada — rota POST /backend/v1/nfe/transmit registrada (parser PKCS#12 embutido) — 0.0.356: CAUSA RAIZ da 225 em ide/tpAmb CORRIGIDA — o XSD exige a sequence ide = ... tpEmis, cDV, tpAmb ... e o gerador NUNCA emitia <cDV> (DV existia só no Id da chave); com o cDV faltando o validador achava <tpAmb> onde esperava <cDV> e nomeava ide/tpAmb mesmo com o valor válido — agora <cDV>' +
+    ' entra com o dígito da chave (nfeAccessKeyDV) + tpAmb SANITIZADO (bruto do emissor → inteiro 1|2, default 2, log bruto→emitido) + guarda ABORTA antes de transmitir se não resolver 1|2 + lint 6e/6f valida <tpAmb> (só 1|2) e <cDV> (1 dígito, obrigatório na sequence) + EVIDENCIA tpAmb/cDV (bruto→emitida) no verdict do nfe_diag; 0.0.354: DESTINATÁRIO na MESMA cascata do emitente (city_code do dest_data → hint customers.ibge_code (se a coluna existir) → tabela IBGE UF+nome com ibgeDeacc dos 2 lados em DUAS fontes de rede (BrasilAPI + servicodados.ibge.gov.br); resposta IBGE lida como TEXTO e JSON.parse — $http.send devolve body como slice de bytes do Go e o round-trip podia virar {} com corpo grande, causando "municipios na resposta=0" e aborte em FORTALEZA/CE) + EVIDENCIA cMun dest (bruto→normalizada→emitida) no verdict do nfe_diag, distinguindo cidade/UF vazia de grafia não encontrada; 0.0.351: cMunFG/cMun SEMPRE com o código IBGE de EXATAMENTE 7 dígitos (TCodMunIBGE: city_code válido → tabela IBGE por UF+nome; NÃO resolveu → emissão ABORTA antes de transmitir com "município X/UF Y não encontrado na tabela IBGE" — caso real: emit_data com city="" gravava <cMunFG></cMunFG> vazio → cStat 225 em ide/cMunFG) + lint do <cMunFG>/<cMun> (7 dígitos, 2 primeiros = cUF) + EVIDENCIA cMunFG (bruto→emitida) no verdict do nfe_diag; 0.0.350: nNF na TAG <nNF> como INTEIRO sem zeros à esquerda (pad(numero,9)="000000001" era cStat 225 em ide/nNF — TNF 4.00 exige 0|[1-9][0-9]{0,8}, faixa 1-999999999; a CHAVE mantém 9 dígitos fixos e usa cNF aleatório, não o nNF) + lint do <nNF> + EVIDENCIA nNF (bruto→emitido) no verdict do nfe_diag; 0.0.349: ID do <infNFe> corrigido (cStat 215 genérico + lint "Id não é NFe+44 dígitos": a 0.0.348 tirou o zero à esquerda da TAG <serie> mas a chave de acesso seguia o mesmo valor → chave de 43 dígitos → chave volta a pad(serie,3), tag <serie> continua sem máscara) + guarda de 44 dígitos antes de transmitir + EVIDENCIA Id (bruto→emitido) no verdict do nfe_diag; 0.0.348: SÉRIE na tag sem zeros à esquerda + lint do <serie>; 0.0.347: lint CORRIGIDO (childrenOf); 0.0.346: LINT do leiaute 4.00 antes da transmissão; 0.0.344: captura integral da resposta da SEFAZ em rejeição, cMunFG/cMun por IBGE, infRespTec obrigatório',
 )
 
 // Selftest do KDF PKCS#12 (RFC 7292 §B.2) em CARGA do módulo (top-level):
