@@ -1,4 +1,3 @@
-  /* fim do trecho inativo 0.0.361-reparo */
   // geral em todos os campos ... antes de enviar"): em vez de abortar no
   // PRIMEIRO campo faltante (ciclo "preenche → testa → descobre o próximo"),
   // esta função coleta TODAS as pendências do envelope de uma só vez —
