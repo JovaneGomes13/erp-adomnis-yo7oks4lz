@@ -95,6 +95,7 @@ export function EditarProdutoModal({
         price: Number(fd.get('preco')) || 0,
         stock: isServico ? 0 : Number(fd.get('estoque')) || 0,
         ncm: String(fd.get('ncm') || ''),
+        nfe_cfop: String(fd.get('cfop') || '').trim(),
         item_kind: fixedKind ?? itemKind,
         ...(isServico ? fiscalFieldsOf(fiscal) : {}),
       })
@@ -222,6 +223,30 @@ export function EditarProdutoModal({
                 <Label htmlFor="edit-ncm">Código NCM</Label>
                 <Input id="edit-ncm" name="ncm" defaultValue={produto.ncm || ''} />
               </div>
+            </div>
+          )}
+
+          {isServico ? null : (
+            <div className="space-y-2">
+              <Label htmlFor="edit-cfop">CFOP Padrão (Venda)</Label>
+              <Input
+                id="edit-cfop"
+                name="cfop"
+                inputMode="numeric"
+                maxLength={4}
+                placeholder="Ex: 5102"
+                defaultValue={produto.nfe_cfop || ''}
+                onInput={(e) => {
+                  // Máscara: só dígitos, máximo 4 (CFOP tem sempre 4).
+                  const el = e.currentTarget
+                  const digits = el.value.replace(/\D/g, '').slice(0, 4)
+                  if (el.value !== digits) el.value = digits
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                4 dígitos. Ex.: 5102 — Venda de mercadoria adquirida ou recebida de terceiro; 5405 —
+                Venda de produção do estabelecimento.
+              </p>
             </div>
           )}
 

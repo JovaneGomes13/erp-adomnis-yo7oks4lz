@@ -282,8 +282,25 @@ export function NovoProdutoModal({
                     <Input name="ncm" placeholder="0000.00.00" required />
                   </div>
                   <div className="space-y-2">
-                    <Label>CFOP Padrão (Venda)</Label>
-                    <Input name="cfop" placeholder="Ex: 5102" defaultValue="5102" />
+                    <Label htmlFor="novo-cfop">CFOP Padrão (Venda)</Label>
+                    <Input
+                      id="novo-cfop"
+                      name="cfop"
+                      inputMode="numeric"
+                      maxLength={4}
+                      placeholder="Ex: 5102"
+                      defaultValue="5102"
+                      onInput={(e) => {
+                        // Máscara: só dígitos, máximo 4 (CFOP tem sempre 4).
+                        const el = e.currentTarget
+                        const digits = el.value.replace(/\D/g, '').slice(0, 4)
+                        if (el.value !== digits) el.value = digits
+                      }}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      4 dígitos. Ex.: 5102 — Venda de mercadoria adquirida ou recebida de terceiro;
+                      5405 — Venda de produção do estabelecimento.
+                    </p>
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-4">

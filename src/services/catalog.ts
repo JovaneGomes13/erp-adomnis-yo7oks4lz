@@ -183,6 +183,8 @@ export type ProductRecord = {
   unit_of_measure: string
   status: 'Ativo' | 'Inativo'
   item_kind?: 'produto' | 'servico'
+  /** CFOP padrão de venda (4 dígitos), usado pela revisão pré-transmissão da NFe. */
+  nfe_cfop?: string
   created: string
   updated: string
 }

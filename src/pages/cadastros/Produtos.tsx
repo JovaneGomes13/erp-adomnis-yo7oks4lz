@@ -103,6 +103,9 @@ export default function Produtos() {
           cost_price: data.costPrice || 0,
           price: data.preco || 0,
           ncm: data.ncm || '0000.00.00',
+          nfe_cfop: String(data.cfop || '')
+            .replace(/\D/g, '')
+            .slice(0, 4),
           description: data.ean || '',
           unit_of_measure: data.um || 'UN',
           status: data.status || 'Ativo',
@@ -152,6 +155,7 @@ export default function Produtos() {
           cost_price: prod.cost_price,
           price: prod.price,
           ncm: prod.ncm,
+          nfe_cfop: prod.nfe_cfop || '',
           description: prod.description,
           unit_of_measure: prod.unit_of_measure,
           status: 'Ativo',
