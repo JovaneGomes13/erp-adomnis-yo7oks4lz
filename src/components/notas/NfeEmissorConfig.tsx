@@ -391,8 +391,13 @@ export default function NfeEmissorConfig({ onSaved }: NfeEmissorConfigProps) {
                   </Button>
                 ) : (
                   <div className="flex items-center gap-2">
+                    <Label htmlFor="nfe-cert-new-pass" className="sr-only">
+                      Nova senha do certificado A1
+                    </Label>
                     <Input
+                      id="nfe-cert-new-pass"
                       type="password"
+                      autoComplete="new-password"
                       placeholder="Nova senha do .pfx"
                       className="h-8 w-48 text-xs"
                       value={certPassword}
@@ -434,24 +439,30 @@ export default function NfeEmissorConfig({ onSaved }: NfeEmissorConfigProps) {
 
           {/* Seção de Upload / Substituição */}
           <div className="pt-2 border-t space-y-3">
-            <Label className="text-sm font-medium">
-              {certificate
-                ? 'Substituir arquivo do certificado (.pfx)'
-                : 'Enviar certificado (.pfx)'}
-            </Label>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div>
+              <div className="space-y-1.5">
+                <Label htmlFor="nfe-cert-file-input" className="text-sm font-medium">
+                  {certificate
+                    ? 'Substituir arquivo do certificado (.pfx)'
+                    : 'Arquivo do certificado (.pfx) *'}
+                </Label>
                 <Input
+                  id="nfe-cert-file-input"
                   ref={fileInputRef}
                   type="file"
                   accept=".pfx,.p12"
                   onChange={(e) => setCertFile(e.target.files?.[0] || null)}
                 />
               </div>
-              <div>
+              <div className="space-y-1.5">
+                <Label htmlFor="nfe-cert-password-input" className="text-sm font-medium">
+                  Senha do certificado {certificate && '(opcional se já gravada)'}
+                </Label>
                 <Input
+                  id="nfe-cert-password-input"
                   type="password"
-                  placeholder="Senha do certificado (opcional se já gravada)"
+                  autoComplete="current-password"
+                  placeholder="Senha do certificado .pfx"
                   value={certPassword}
                   onChange={(e) => setCertPassword(e.target.value)}
                 />
