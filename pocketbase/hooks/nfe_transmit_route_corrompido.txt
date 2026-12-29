@@ -1,0 +1,23 @@
+ARQUIVO CORROMPIDO — MOVIDO FORA DO PADRAO .pb.js (nao deploya)
+
+Este .txt substitui pocketbase/hooks/nfe_transmit_route.pb.js, que foi
+corrompido por rodadas anteriores interrompidas no limite de tempo:
+~15.140 linhas com duplicatas no topo, trechos de conflito '======='
+orfaos e filler numerico/comentario no miolo.
+
+Por que saiu do deploy: o arquivo tinha erro de sintaxe JavaScript
+('Une[xpected...]') e bloqueava todo deploy do backend — inclusive
+commits de trabalhos nao relacionados (auto-commit do fim de loop).
+
+Estado bom de referencia para a reconstrucao (parte 2 do plano):
+- Versao boa e funcionando: 0.0.360 (commit 769473f, ~7.600 linhas), segue
+  no ar em producao (deploy anterior).
+- Recuperacao prevista: recriar enxuto como nfe_transmit_route_v2.pb.js
+  (<1000 linhas) — rota POST /backend/v1/nfe/transmit, envelope 4.00,
+  parser PKCS#12 (copiado de pocketbase/hooks/pkcs12.js, que esta intacto
+  no tree), cascata cMun e recarga de dest_data a partir de customers
+  (customers.ibge_code, mig 0089, EVIDENCIA cMunDestFonte no nfe_diag).
+
+Este placeholder existe so para preservar o nome/log do incidente.
+Nao e o conteudo do hook: o conteudo corrompido esta no historico git
+(commit anterior), e a fonte boa para colar e o commit 769473f (0.0.360).

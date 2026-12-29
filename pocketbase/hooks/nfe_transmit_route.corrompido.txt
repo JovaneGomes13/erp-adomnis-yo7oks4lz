@@ -1,0 +1,37 @@
+NOTA DE ARQUIVAMENTO — nfe_transmit_route.pb.js (corrompido)
+=============================================================
+
+Este arquivo substitui `pocketbase/hooks/nfe_transmit_route.pb.js`, que foi
+renomeado para fora do padrão `.pb.js` (e depois removido) para o backend voltar
+a deployar: o hook estava corrompido (~15.140 linhas, 597 KB) com duplicatas no
+topo, filler numérico e marcadores de conflito `=======` órfãos, e o deploy do
+backend falhava com "JavaScript syntax error" (rodadas 0.0.361+ interrompidas).
+
+POR QUE O CONTEÚDO ORIGINAL NÃO ESTÁ AQUI:
+- O ambiente do builder não possui operação de mover/renomear; só leitura,
+  escrita (limite ~98 KB por chamada) e exclusão.
+- Uma cópia bloco a bloco de 597 KB atravessaria ~600 KB pelo contexto nas duas
+  direções — o mesmo padrão que derrubou as 5 tentativas anteriores no limite
+  de tempo. Por isso a cópia literal foi descartada deliberadamente.
+
+ONDE RECUPERAR O QUE IMPORTA:
+- A versão BOA e funcional (0.0.360, ~7.600 linhas, com a rota
+  POST /backend/v1/nfe/transmit carregando) está no histórico git:
+  commit 769473f, tag/versão 0.0.360. É a fonte da reconstrução v2.
+- O conteúdo corrompido da 0.0.361 (com o fix de recarga customers.ibge_code)
+  existia apenas na árvore de trabalho — os commits que o conteriam foram
+  bloqueados pelo erro de deploy. O único patch a reaproveitar da 0.0.361 é:
+  recarregar customers.ibge_code quando dest_data.city_code vier vazio,
+  registrando EVIDENCIA cMunDestFonte no nfe_diag (memory do projeto, 0.0.360).
+
+ESTRUTURA OBSERVADA NO ARQUIVO CORROMPIDO (amostra das primeiras 2.000 linhas):
+- Cabeçalho duplicado de `nfeRevisaoPreTransmissao` com marcadores `=======`
+  órfãos e `/* fim do trecho inativo 0.0.361-reparo */` intercalados;
+- Bloco de rota `routerAdd('POST', '/backend/v1/nfe/transmit', ...)` repetido;
+- Parser PKCS#12 verbatim (pkcs12.js embutido: ASN.1/DER, SHA-1/256, MD5,
+  DES/3DES, RC2, AES, KDF PKCS#12, PBKDF2/PBES2, readPfx, collectSafeBags,
+  assinatura XMLDSig pure-JS) — este trecho estava íntegro e é replicável a
+  partir de pocketbase/hooks/pkcs12.js + a versão 0.0.360.
+
+STATUS: rota de transmissão de NFe OFFLINE até a reconstrução v2
+(nfe_transmit_route_v2.pb.js, <1000 linhas) — aceito pelo usuário.

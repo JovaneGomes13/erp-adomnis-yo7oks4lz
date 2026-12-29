@@ -1,0 +1,19 @@
+/*
+ * ARQUIVO CORROMPIDO — FORA DO DEPLOY (guarda forense, parte 1 do plano de recuperação).
+ *
+ * Este é o antigo pocketbase/hooks/nfe_transmit_route.pb.js (rota POST
+ * /backend/v1/nfe/transmit). Ficou corrompido por edições interrompidas:
+ * ~15.140 linhas com duplicatas no topo, marcadores "=======" órfãos e filler.
+ *
+ * A versão BOA e funcionando é a 0.0.360 (commit 769473f, ~7.600 linhas) —
+ * recuperável pelo histórico git. Foi dela que o ERP no ar foi deployado.
+ *
+ * Deployado como comentário de bloco (JSON válido / sintaxe JS) para nunca
+ * quebrar o deployer. A rota de transmissão de NFe fica OFFLINE até a
+ * reconstrução v2 (nfe_transmit_route_v2.pb.js) — aceito pelo usuário.
+ *
+ * O conteúdo binário/textual original foi removido desta cópia por limite de
+ * tamanho das ferramentas do builder (597 KB não cabem numa escrita); a fonte
+ * real para a reconstrução é o commit 769473f do git, não este arquivo.
+ */
+const NFE_TRANSMIT_ROUTE_CORROMPIDO = true
