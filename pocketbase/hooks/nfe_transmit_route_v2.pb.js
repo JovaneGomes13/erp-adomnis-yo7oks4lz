@@ -187,11 +187,40 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       { s: saleId, c: companyId },
     )
     if (notes.length > 0) existing = notes[0]
+    // 0.0.368 — a coleção sales NÃO tem campo de cliente: o vínculo
+    // venda → cliente vive nos títulos a receber (accounts_receivable tem
+    // customer_id + sale_id). Recarregar SEMPRE o cadastro ATUAL do cliente
+    // (o dest_data da nota é um retrato de 21/12, pode estar vazio/defasado).
     try {
       const custId = txt(sale.get('customer_id'))
       if (custId) customer = $app.findRecordById('customers', custId)
     } catch (_) {
       customer = null
+    }
+    if (!customer) {
+      try {
+        const ars = $app.findRecordsByFilter(
+          'accounts_receivable',
+          'sale_id = {:s} && company = {:c}',
+          '-created',
+          5,
+          0,
+          { s: saleId, c: companyId },
+        )
+        for (let i = 0; i < ars.length && !customer; i++) {
+          const arCust = txt(ars[i].get('customer_id'))
+          if (arCust) {
+            try {
+              customer = $app.findRecordById('customers', arCust)
+            } catch (_) {
+              customer = null
+            }
+          }
+        }
+      } catch (errAr) {
+        console.warn('[nfe v2] recarga do cliente via accounts_receivable falhou: ' + String(errAr))
+        customer = null
+      }
     }
   } catch (err) {
     return e.json(200, { ok: false, motivo: 'Falha ao ler venda/empresa: ' + String(err) })
@@ -348,8 +377,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   }
 
   // ---------- CASCATA 2 — cMun do destinatário ----------
-  // O retrato legado (nfe_notes.dest_data.city_code) fica vazio em notas
-  // antigas: resolver pelo CADASTRO do cliente (customers), não pelo retrato.
+  // 0.0.368 — a cidade/UF/código do destinatário vêm SEMPRE do CADASTRO ATUAL
+  // do cliente (recarregado acima por accounts_receivable.customer_id); o
+  // dest_data da nota é um retrato antigo (21/12, com cidade/UF vazios) e só
+  // serve de ÚLTIMO fallback por campo quando o cadastro não tem o dado.
   let cMunDest = ''
   let fonteDest = ''
   let cidadeDest = ''
@@ -365,13 +396,15 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         return {}
       }
     })()
-    cidadeDest = txt(customer ? customer.get('city') : txt(dd.city)).trim()
-    ufDest = txt(customer ? customer.get('state') : txt(dd.state))
-      .trim()
-      .toUpperCase()
-    cMunDest = onlyDigits(customer ? customer.get('ibge_code') : '')
+    // Fallback POR CAMPO: cadastro do cliente → dest_data (retrato) → vazio.
+    const custCity = customer ? txt(customer.get('city')).trim() : ''
+    const custUf = customer ? txt(customer.get('state')).trim().toUpperCase() : ''
+    const custIbge = customer ? onlyDigits(customer.get('ibge_code')) : ''
+    cidadeDest = custCity || txt(dd.city).trim()
+    ufDest = (custUf || txt(dd.state).trim()).toUpperCase()
+    cMunDest = custIbge
     if (cMunDest) {
-      fonteDest = 'customers.ibge_code'
+      fonteDest = 'cadastro do cliente'
     } else if (txt(dd.city_code)) {
       cMunDest = onlyDigits(dd.city_code)
       if (cMunDest) fonteDest = 'dest_data.city_code (retrato)'
@@ -507,6 +540,25 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         return ''
       }
     })(),
+    bruto_retrato_cidade: (() => {
+      try {
+        const rr3 = existing ? existing.get('dest_data') : null
+        return typeof rr3 === 'object' && rr3 ? txt(rr3.city) : ''
+      } catch (_) {
+        return ''
+      }
+    })(),
+    bruto_retrato_uf: (() => {
+      try {
+        const rr4 = existing ? existing.get('dest_data') : null
+        return typeof rr4 === 'object' && rr4 ? txt(rr4.state) : ''
+      } catch (_) {
+        return ''
+      }
+    })(),
+    customer_id_usado: customer ? txt(customer.id) : '',
+    customer_city: customer ? txt(customer.get('city')) : '',
+    customer_state: customer ? txt(customer.get('state')) : '',
     customer_ibge_code: customer ? txt(customer.get('ibge_code')) : '',
     cidade: cidadeDest,
     uf: ufDest,
