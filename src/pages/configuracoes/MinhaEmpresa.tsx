@@ -14,7 +14,7 @@ import { formatCep } from '@/lib/br-format'
 import NfseCertificadoA1Section from '@/components/configuracoes/NfseCertificadoA1Section'
 import MeiInvitesSection from '@/components/configuracoes/MeiInvitesSection'
 import { companyProfileOf } from '@/services/mei'
-import { Building2, AlertTriangle } from 'lucide-react'
+import { Building2, AlertTriangle, Search } from 'lucide-react'
 
 const fmtCnpj = (v: string) => {
   const d = v.replace(/\D/g, '').slice(0, 14)

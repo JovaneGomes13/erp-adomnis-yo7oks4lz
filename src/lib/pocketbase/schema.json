@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-29T03:11:07.181Z",
+  "generatedAt": "2026-12-29T09:06:39.482Z",
   "collections": [
     {
       "name": "users",
@@ -3055,6 +3055,55 @@
         }
       ],
       "indexes": []
+    },
+    {
+      "name": "ibge_municipios",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": null,
+        "update": null,
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "uf",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "nome",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "codigo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX `idx_ibge_municipios_uf` ON `ibge_municipios` (uf)",
+        "CREATE UNIQUE INDEX `idx_ibge_municipios_codigo` ON `ibge_municipios` (codigo)"
+      ]
     }
   ]
 }

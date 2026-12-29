@@ -84,6 +84,45 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     return s
   }
 
+  // A resposta de rede chega como TEXTO: procurar o par (codigo_ibge, nome)
+  // nas DUAS ordens (BrasilAPI) e o formato id/nome da API oficial do IBGE.
+  var achaCodigoIbgeNaLista = function (body, nomeNorm) {
+    try {
+      var s = String(body || '')
+      var m
+      var reA = /"codigo_ibge"\s*:\s*"?(\d{7})"?\s*,\s*"nome"\s*:\s*"((?:[^"\\]|\\.)*)"/g
+      while ((m = reA.exec(s)) !== null) {
+        if (normalizaCidade(txt(m[2])) === nomeNorm) return m[1]
+      }
+      var reB = /"nome"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"codigo_ibge"\s*:\s*"?(\d{7})"?/g
+      while ((m = reB.exec(s)) !== null) {
+        if (normalizaCidade(txt(m[1])) === nomeNorm) return m[2]
+      }
+      var reC = /"id"\s*:\s*(\d{7})\s*,\s*"nome"\s*:\s*"((?:[^"\\]|\\.)*)"/g
+      while ((m = reC.exec(s)) !== null) {
+        if (normalizaCidade(txt(m[2])) === nomeNorm) return m[1]
+      }
+    } catch (_) {}
+    return ''
+  }
+
+  // Popula a tabela IBGE local com o município resolvido na rede (as próximas
+  // emissões resolvem SEM rede). Idempotente: ignora se o código já existe.
+  var gravaMunicipioLocal = function (ufSigla, nome, codigo) {
+    try {
+      var col = $app.findCollectionByNameOrId('ibge_municipios')
+      var ja = $app.findRecordsByFilter('ibge_municipios', 'codigo = {:c}', '', 1, 0, { c: codigo })
+      if (ja.length > 0) return
+      var rec = new Record(col)
+      rec.set('uf', ufSigla)
+      rec.set('nome', nome)
+      rec.set('codigo', codigo)
+      $app.save(rec)
+    } catch (errMun) {
+      console.warn('[nfe v2] ibge_municipios: ' + String(errMun))
+    }
+  }
+
   // ---------- EVIDENCIA no nfe_diag (campo test + JSON em detail) ----------
 
   var diagGrava = function (test, detail) {
@@ -230,44 +269,41 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     } catch (_) {}
     cMunEmit = achado
   }
+  // (c) rede: BrasilAPI ibge/municipios (MESMA fonte do frontend
+  // services/ibge-municipios.ts), depois API IBGE por UF; resolve E POPULA a
+  // tabela local para as próximas emissões. Status vão para a EVIDENCIA.
+  // (0.0.367: o endpoint antigo /api/cptec/v1/cidade não tem campo "ibge" —
+  // id CPTEC — e o parse da API IBGE com janela de 900 chars não chegava ao
+  // "sigla":"CE"; por isso Fortaleza/CE não resolvia.)
+  var brasilStatus = 0
+  var ibgeStatus = 0
   if (!cMunEmit && cidadeEmit && uf) {
     let achado = ''
+    const nomeEmitNorm = normalizaCidade(cidadeEmit)
     try {
       const r1 = httpGetText(
-        'https://brasilapi.com.br/api/cptec/v1/cidade/cidade/' +
-          encodeURIComponent(normalizaCidade(cidadeEmit)),
+        'https://brasilapi.com.br/api/ibge/municipios/v1/' + uf + '?dados=basicos',
       )
+      brasilStatus = r1.status
       if (r1.status === 200 && r1.body) {
-        const m = r1.body.match(/"ibge"\s*:\s*"?(\d{7})"?/)
-        if (m && String(Number(m[1].slice(0, 2))) === String(Number(UF_IBGE[uf]))) {
-          achado = m[1]
-          fonteEmit = 'BrasilAPI'
-        }
+        achado = achaCodigoIbgeNaLista(r1.body, nomeEmitNorm)
+        if (achado) fonteEmit = 'BrasilAPI'
       }
     } catch (_) {}
     if (!achado) {
       try {
         const r2 = httpGetText(
-          'https://servicodados.ibge.gov.br/api/v1/localidades/municipios?nome=' +
-            encodeURIComponent(txt(company.get('city'))) +
-            '&orderBy=nome',
+          'https://servicodados.ibge.gov.br/api/v1/localidades/estados/' + uf + '/municipios',
         )
+        ibgeStatus = r2.status
         if (r2.status === 200 && r2.body) {
-          const chunk = r2.body.split('"id":').slice(1)
-          for (let j = 0; j < chunk.length; j++) {
-            const m = chunk[j].match(/^(\d{7})/)
-            if (!m) continue
-            const micro = chunk[j].slice(0, 900)
-            if (new RegExp('"sigla"\\s*:\\s*"' + uf + '"').test(micro)) {
-              achado = m[1]
-              fonteEmit = 'API IBGE (rede)'
-              break
-            }
-          }
+          achado = achaCodigoIbgeNaLista(r2.body, nomeEmitNorm)
+          if (achado) fonteEmit = 'API IBGE (rede)'
         }
       } catch (_) {}
     }
     cMunEmit = achado
+    if (achado) gravaMunicipioLocal(uf, cidadeEmit, achado)
   }
 
   const dt = new Date()
@@ -361,24 +397,26 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       let achadoD2 = ''
       try {
         const r3 = httpGetText(
-          'https://servicodados.ibge.gov.br/api/v1/localidades/municipios?nome=' +
-            encodeURIComponent(cidadeDest) +
-            '&orderBy=nome',
+          'https://brasilapi.com.br/api/ibge/municipios/v1/' + ufDest + '?dados=basicos',
         )
         if (r3.status === 200 && r3.body) {
-          const chunkD = r3.body.split('"id":').slice(1)
-          for (let j2 = 0; j2 < chunkD.length; j2++) {
-            const m2 = chunkD[j2].match(/^(\d{7})/)
-            if (!m2) continue
-            if (new RegExp('"sigla"\\s*:\\s*"' + ufDest + '"').test(chunkD[j2].slice(0, 900))) {
-              achadoD2 = m2[1]
-              fonteDest = 'API IBGE (rede)'
-              break
-            }
-          }
+          achadoD2 = achaCodigoIbgeNaLista(r3.body, normalizaCidade(cidadeDest))
+          if (achadoD2) fonteDest = 'BrasilAPI'
         }
       } catch (_) {}
+      if (!achadoD2) {
+        try {
+          const r4 = httpGetText(
+            'https://servicodados.ibge.gov.br/api/v1/localidades/estados/' + ufDest + '/municipios',
+          )
+          if (r4.status === 200 && r4.body) {
+            achadoD2 = achaCodigoIbgeNaLista(r4.body, normalizaCidade(cidadeDest))
+            if (achadoD2) fonteDest = 'API IBGE (rede)'
+          }
+        } catch (_) {}
+      }
       cMunDest = achadoD2
+      if (achadoD2) gravaMunicipioLocal(ufDest, cidadeDest, achadoD2)
     }
     // guardas de formato (cMun: 7 dígitos, 2 primeiros = UF da nota)
     if (cMunDest.length !== 7 || cMunDest.slice(0, 2) !== cUF) {
@@ -451,6 +489,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     uf: uf,
     emitido: cMunEmit,
     fonte: fonteEmit || 'não resolvido',
+    brasilapi_status: brasilStatus,
+    ibge_api_status: ibgeStatus,
   })
   diagGrava('EVIDENCIA xBairro emit', {
     bruto: txt(company.get('neighborhood')),
