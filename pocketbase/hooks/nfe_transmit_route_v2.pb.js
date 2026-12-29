@@ -1,10 +1,11 @@
 /**
  * ROTA /backend/v1/nfe/transmit — v2 (passo 3: cascatas município/bairro)
  *
- * Reconstrução em partes do hook de transmissão de NFe. Esta rodada apenas
+ * Reconstrução em partes do hook de transmissão de NFe. Esta rodada (passo 5)
  * MONTA o envelope <NFe><infNFe Id="NFe{chave}"><ide>…</ide><emit>…</emit>,
- * valida a chave de acesso (44 dígitos + cDV módulo 11), grava uma EVIDENCIA
- * no nfe_diag e responde com o resultado da montagem.
+ * valida a chave de acesso (44 dígitos + cDV módulo 11), roda o LINT do
+ * leiaute 4.00 (checklist de pendências nomeadas ANTES de qualquer envio),
+ * grava EVIDENCIAS no nfe_diag e responde com o resultado da montagem.
  *
  * NÃO transmite à SEFAZ e NÃO assina o XML (passos seguintes).
  * Fonte de referência das fórmulas: commit 769473f (0.0.360).
@@ -255,6 +256,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 
     let ok = true
     let motivo = ''
+    // Passo 5 — revisão pré-transmissão: TODAS as pendências nomeadas de uma
+    // vez (ide/emit/dest/det/total). Enquanto houver pendência, NADA transmite.
+    var pendencias = []
+    var pend = function (campo, onde, mensagem) {
+      pendencias.push({ campo: campo, onde: onde, mensagem: mensagem })
+    }
     let series = onlyDigits(serieBruta)
     series = series ? String(parseInt(series, 10)) : '1'
     let nNF = onlyDigits(nNFBruto)
@@ -360,37 +367,97 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 
     let chave = ''
     let cDV = -1
+    // Passo 5 — LINT do leiaute 4.00: em vez de parar na primeira violação,
+    // cada problema vira uma pendência NOMEADA (campo → onde corrigir) e o
+    // checklist completo é devolvido de uma vez.
     if (!nNF) {
-      ok = false
-      motivo = 'Número da nota (nNF) ausente ou inválido.'
-    } else if (Number(series) > 999) {
-      ok = false
-      motivo = 'Série fora do intervalo 0-999 do leiaute.'
-    } else if (Number(nNF) > 999999999) {
-      ok = false
-      motivo = 'nNF fora do intervalo 1-999999999.'
-    } else if (cnpj.length !== 14) {
-      ok = false
-      motivo = 'CNPJ do emitente deve ter 14 dígitos.'
-    } else if (!cUF) {
-      ok = false
-      motivo = 'UF do emitente inválida ou ausente.'
-    } else if (cMunEmit.length !== 7 || cMunEmit.slice(0, 2) !== cUF) {
-      ok = false
-      motivo =
-        'Município do emitente não encontrado na tabela IBGE (cidade=' +
-        (cidadeEmit || 'vazio') +
-        ', UF=' +
-        (uf || 'vazio') +
-        '). Complete o cadastro em Configurações → Minha Empresa.'
-      if (cMunEmit.length === 7 && cMunEmit.slice(0, 2) !== cUF) {
-        motivo =
-          'Código IBGE do emitente (' +
-          cMunEmit +
-          ') não confere com a UF da nota (' +
-          uf +
-          '). Complete o cadastro em Configurações → Minha Empresa.'
-      }
+      pend(
+        'ide.nNF',
+        'Emissor NFe',
+        'Número da nota (nNF) ausente ou inválido — informe o próximo número no Emissor NFe.',
+      )
+    }
+    if (nNF && Number(nNF) > 999999999) {
+      pend('ide.nNF', 'Emissor NFe', 'nNF fora do intervalo 1-999999999 do leiaute 4.00.')
+    }
+    if (Number(series) > 999) {
+      pend(
+        'ide.serie',
+        'Emissor NFe',
+        'Série fora do intervalo 0-999 do leiaute 4.00 — ajuste no Emissor NFe.',
+      )
+    }
+    if (cnpj.length !== 14) {
+      pend(
+        'emit.CNPJ',
+        'Minha Empresa',
+        'CNPJ do emitente deve ter 14 dígitos — complete em Configurações → Minha Empresa.',
+      )
+    }
+    if (!cUF) {
+      pend(
+        'ide.cUF',
+        'Minha Empresa',
+        'UF do emitente inválida ou ausente — complete em Configurações → Minha Empresa.',
+      )
+    }
+    if (cMunEmit.length !== 7 || cMunEmit.slice(0, 2) !== cUF) {
+      pend(
+        'ide.cMunFG',
+        'Minha Empresa',
+        cMunEmit.length === 7 && cMunEmit.slice(0, 2) !== cUF
+          ? 'Código IBGE do emitente (' + cMunEmit + ') não confere com a UF da nota (' + uf + ').'
+          : 'Município do emitente não encontrado na tabela IBGE (cidade=' +
+              (cidadeEmit || 'vazio') +
+              ', UF=' +
+              (uf || 'vazio') +
+              ').',
+      )
+    }
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(iso)) {
+      pend('ide.dhEmi', 'Dados da venda', 'Data/hora de emissão em formato inesperado.')
+    }
+    if (!/^\d{8}$/.test(cNF)) {
+      pend('ide.cNF', 'Dados da venda', 'cNF (número aleatório da chave) sem 8 dígitos.')
+    }
+    // Campos FIXOS do ide (mod=55, tpNF=1, idDest=1, tpImp=1, tpEmis=1,
+    // tpAmb=2, finNFe=1, indFinal=1, indPres=1) são literais da rota — sempre
+    // conformes; natOp tem default 'VENDA DE MERCADORIA'; cDV é revalidado na
+    // chave de 44 dígitos adiante. nro do emit usa fallback 'S/N' e xBairro
+    // tem cascata com fallback — ambos nunca chegam vazios ao XML.
+
+    // LINT emit — xNome e enderEmit (xLgr/nro/xBairro/cMun/xMun/UF/CEP)
+    const xNomeEmit = txt(company.get('name')).trim()
+    const xLgrEmit = txt(company.get('endereco')).trim()
+    const xMunEmit = txt(company.get('city')).trim()
+    const cepEmit = onlyDigits(company.get('zip'))
+    if (!xNomeEmit) {
+      pend(
+        'emit.xNome',
+        'Minha Empresa',
+        'Razão social/nome do emitente vazio — complete em Configurações → Minha Empresa.',
+      )
+    }
+    if (!xLgrEmit) {
+      pend(
+        'emit.enderEmit.xLgr',
+        'Minha Empresa',
+        'Logradouro do emitente vazio — complete o endereço em Configurações → Minha Empresa.',
+      )
+    }
+    if (!xMunEmit) {
+      pend(
+        'emit.enderEmit.xMun',
+        'Minha Empresa',
+        'Cidade do emitente vazia — complete em Configurações → Minha Empresa.',
+      )
+    }
+    if (!/^\d{8}$/.test(cepEmit)) {
+      pend(
+        'emit.enderEmit.CEP',
+        'Minha Empresa',
+        'CEP do emitente ausente ou sem 8 dígitos — complete em Configurações → Minha Empresa.',
+      )
     }
 
     // ---------- CASCATA 2 — cMun do destinatário ----------
@@ -417,7 +484,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     let emailDest = ''
     let indIeDest = 9
     let destIdLine = ''
-    if (ok) {
+    // Passo 5 — o bloco do destinatário roda SEMPRE (mesmo com pendência no
+    // emitente): as pendências do dest precisam entrar no checklist junto.
+    {
       const dd = (() => {
         try {
           const raw = existing ? existing.get('dest_data') : null
@@ -483,23 +552,24 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         cMunDest = achadoD2
         if (achadoD2) gravaMunicipioLocal(ufDest, cidadeDest, achadoD2)
       }
-      // guardas de formato (cMun: 7 dígitos, 2 primeiros = UF da nota)
+      // LINT dest (cMun: 7 dígitos, 2 primeiros = UF da nota) — pendência
+      // nomeada em vez de aborto na primeira violação.
       if (cMunDest.length !== 7 || cMunDest.slice(0, 2) !== cUF) {
-        ok = false
-        motivo =
-          'Município do destinatário não encontrado na tabela IBGE (cidade=' +
-          (cidadeDest || 'vazio') +
-          ', UF=' +
-          (ufDest || 'vazio') +
-          '). Complete o cadastro do cliente (combo UF/Município).'
-        if (cMunDest.length === 7 && cMunDest.slice(0, 2) !== cUF) {
-          motivo =
-            'Código IBGE do destinatário (' +
-            cMunDest +
-            ') não confere com a UF da nota (' +
-            uf +
-            '). Complete o cadastro do cliente (combo UF/Município).'
-        }
+        pend(
+          'dest.enderDest.cMun',
+          'Cadastro do cliente',
+          cMunDest.length === 7 && cMunDest.slice(0, 2) !== cUF
+            ? 'Código IBGE do destinatário (' +
+                cMunDest +
+                ') não confere com a UF da nota (' +
+                uf +
+                '). Complete o cadastro do cliente (combo UF/Município).'
+            : 'Município do destinatário não encontrado na tabela IBGE (cidade=' +
+                (cidadeDest || 'vazio') +
+                ', UF=' +
+                (ufDest || 'vazio') +
+                '). Complete o cadastro do cliente (combo UF/Município).',
+        )
         cMunDest = ''
       }
       // ---------- dados do destinatário para o XML ----------
@@ -518,6 +588,57 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           : docDest.length === 11
             ? '      <CPF>' + docDest + '</CPF>'
             : ''
+
+      // LINT dest — documento válido, xNome e enderDest completo.
+      if (docDest.length !== 14 && docDest.length !== 11) {
+        pend(
+          'dest.CNPJ/CPF',
+          'Cadastro do cliente',
+          'Documento do destinatário ausente ou inválido (esperado CPF com 11 ou CNPJ com 14 dígitos) — complete o cadastro do cliente.',
+        )
+      }
+      if (!nomeDest) {
+        pend(
+          'dest.xNome',
+          'Cadastro do cliente',
+          'Nome do destinatário vazio — complete o cadastro do cliente.',
+        )
+      }
+      if (!logrDest) {
+        pend(
+          'dest.enderDest.xLgr',
+          'Cadastro do cliente',
+          'Logradouro do destinatário vazio — complete o cadastro do cliente.',
+        )
+      }
+      if (!nroDest) {
+        pend(
+          'dest.enderDest.nro',
+          'Cadastro do cliente',
+          'Número do endereço do destinatário vazio — complete o cadastro do cliente.',
+        )
+      }
+      if (!cidadeDest) {
+        pend(
+          'dest.enderDest.xMun',
+          'Cadastro do cliente',
+          'Cidade do destinatário vazia — complete o cadastro do cliente.',
+        )
+      }
+      if (!ufDest) {
+        pend(
+          'dest.enderDest.UF',
+          'Cadastro do cliente',
+          'UF do destinatário vazia — complete o cadastro do cliente.',
+        )
+      }
+      if (!/^\d{8}$/.test(cepDest)) {
+        pend(
+          'dest.enderDest.CEP',
+          'Cadastro do cliente',
+          'CEP do destinatário ausente ou sem 8 dígitos — complete o cadastro do cliente.',
+        )
+      }
 
       // ---------- CASCATA 3 — xBairro do destinatário ----------
       const bairroBruto = txt(dd.district || dd.neighborhood || '')
@@ -545,6 +666,96 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         xBairroDest = 'Sem bairro'
         fonteBairro = 'fallback'
       }
+    }
+
+    // ---------- LINT det/total — itens e totais da venda ----------
+    // Fonte: sale_items (quantity/unit_price/total_price + produto p/ NCM/CFOP)
+    // e sales.total (vNF). Itens de serviço não exigem NCM/CFOP.
+    let vNF = 0
+    try {
+      vNF = Number(sale.get('total')) || 0
+    } catch (_) {}
+    if (!(vNF > 0)) {
+      pend(
+        'total.ICMSTot.vNF',
+        'Dados da venda',
+        'Valor total da venda (vNF) ausente ou menor/igual a zero — revise os itens da venda.',
+      )
+    }
+    try {
+      const itens = $app.findRecordsByFilter('sale_items', 'sale_id = {:s}', 'created', 500, 0, {
+        s: saleId,
+      })
+      if (itens.length === 0) {
+        pend(
+          'det',
+          'Dados da venda',
+          'Venda sem itens — impossível montar os <det> do leiaute 4.00.',
+        )
+      }
+      for (let i = 0; i < itens.length; i++) {
+        const it = itens[i]
+        const etiqueta = 'itens[' + i + ']'
+        const kind = txt(it.get('item_kind')).trim()
+        const qCom = Number(it.get('quantity')) || 0
+        const vUn = Number(it.get('unit_price')) || 0
+        const vProd = Number(it.get('total_price')) || 0
+        const prodId = txt(it.get('product_id'))
+        let prod = null
+        try {
+          prod = prodId ? $app.findRecordById('products', prodId) : null
+        } catch (_) {
+          prod = null
+        }
+        const nomeItem = prod ? txt(prod.get('name')).trim() : etiqueta
+        if (!(qCom > 0)) {
+          pend(
+            etiqueta + '.qCom',
+            'Dados da venda',
+            'Item "' + nomeItem + '" com quantidade ausente ou zero — revise a venda.',
+          )
+        }
+        if (!(vUn > 0)) {
+          pend(
+            etiqueta + '.vUnCom',
+            'Dados da venda',
+            'Item "' + nomeItem + '" com valor unitário ausente ou zero — revise a venda.',
+          )
+        }
+        if (!(vProd > 0)) {
+          pend(
+            etiqueta + '.vProd',
+            'Dados da venda',
+            'Item "' + nomeItem + '" com valor total ausente ou zero — revise a venda.',
+          )
+        }
+        if (kind !== 'servico') {
+          const ncm = prod ? onlyDigits(prod.get('ncm')) : ''
+          const cfop = prod ? onlyDigits(prod.get('nfe_cfop')) : ''
+          if (!/^\d{8}$/.test(ncm)) {
+            pend(
+              etiqueta + '.NCM',
+              'Cadastro do produto',
+              'Item "' + nomeItem + '" sem NCM com 8 dígitos — complete o cadastro do produto.',
+            )
+          }
+          if (!/^\d{4}$/.test(cfop)) {
+            pend(
+              etiqueta + '.CFOP',
+              'Cadastro do produto',
+              'Item "' + nomeItem + '" sem CFOP com 4 dígitos — complete o cadastro do produto.',
+            )
+          }
+        }
+      }
+    } catch (errItens) {
+      pend('det', 'Dados da venda', 'Falha ao ler os itens da venda: ' + String(errItens))
+    }
+
+    // Passo 5 — veredito do lint: só segue para a chave/XML sem pendência.
+    ok = pendencias.length === 0
+    if (!ok) {
+      motivo = 'Revisão pré-transmissão encontrou ' + pendencias.length + ' pendência(s).'
     }
 
     // ---------- EVIDENCIAS das cascatas (nfe_diag) ----------
@@ -609,6 +820,14 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       customer_neighborhood: customer ? txt(customer.get('neighborhood')) : '',
       emitido: xBairroDest,
       fonte: fonteBairro || 'não montado',
+    })
+    // Passo 5 — EVIDENCIA do resultado do lint (zero violações ou a lista).
+    diagGrava('EVIDENCIA lint 4.00', {
+      status: pendencias.length === 0 ? 'limpo' : 'pendente',
+      total_pendencias: pendencias.length,
+      pendencias: pendencias.map(function (p) {
+        return p.campo + ' [' + p.onde + ']: ' + p.mensagem
+      }),
     })
 
     if (ok) {
@@ -710,6 +929,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         '        <UF>' +
         uf +
         '</UF>\n' +
+        '        <CEP>' +
+        cepEmit +
+        '</CEP>\n' +
         '      </enderEmit>\n' +
         '      <IE>' +
         onlyDigits(emitter ? emitter.get('ie') : '') +
@@ -777,6 +999,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       transmitido: false,
       assinado: false,
       motivo: motivo,
+      // Passo 5 — lista do lint embutida na EVIDENCIA (zero violações = []).
+      lint: pendencias.map(function (p) {
+        return p.campo + ' [' + p.onde + ']: ' + p.mensagem
+      }),
     }
 
     try {
@@ -784,13 +1010,31 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       const diag = new Record(diagCol)
       diag.set('company', companyId)
       diag.set('test', 'EVIDENCIA envelope 4.00')
-      diag.set('status', ok ? 'montado' : 'erro')
+      diag.set('status', pendencias.length > 0 ? 'pendente' : ok ? 'montado' : 'erro')
       diag.set('verdict', ok ? 'ok' : 'erro')
       diag.set('exit', ok ? chave : motivo)
       diag.set('detail', JSON.stringify(evidencia))
       $app.save(diag)
     } catch (err) {
       console.error('[nfe v2] falha ao gravar EVIDENCIA no nfe_diag: ' + String(err))
+    }
+
+    // Passo 5 — CHECKLIST: com QUALQUER pendência, NÃO transmite e responde a
+    // lista completa nomeada (HTTP 400 + pendencias[], formato que o modal
+    // Emitir NFe já consome como checklist de revisão).
+    if (pendencias.length > 0) {
+      console.warn(
+        '[nfe v2] revisão pré-transmissão: ' +
+          pendencias.length +
+          ' pendência(s) — nada transmitido',
+      )
+      return e.json(400, {
+        ok: false,
+        status: 'pendente',
+        motivo:
+          'Revisão pré-transmissão: ' + pendencias.length + ' pendência(s). Nada foi transmitido.',
+        pendencias: pendencias,
+      })
     }
 
     if (!ok) {
