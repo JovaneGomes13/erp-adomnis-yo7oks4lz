@@ -38,6 +38,13 @@ export type NfeEmitterCert = {
   cert_filename: string
   cert_expires_at?: string
   parse_ok?: boolean
+  /** 0.0.375 — dados lidos do .pfx pelo backend (parse JS puro, sem openssl). */
+  titular?: string
+  cnpj?: string
+  /** Validade formatada dd/mm/aaaa, já pronta para exibição. */
+  validade?: string
+  /** Aviso discreto quando o parse falhou ou ficou parcial. */
+  aviso?: string
   updated: string
 }
 

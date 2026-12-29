@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  AlertTriangle,
   Building2,
   FileCheck,
   KeyRound,
@@ -368,6 +369,29 @@ export default function NfeEmissorConfig({ onSaved }: NfeEmissorConfigProps) {
                   Ativo para NFe
                 </Badge>
               </div>
+
+              {/* 0.0.375 — dados lidos do .pfx pelo backend (JS puro, sem openssl) */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t text-sm">
+                <div>
+                  <div className="text-xs text-muted-foreground">Titular</div>
+                  <div className="font-medium break-words">{certificate.titular || '—'}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground">CNPJ do certificado</div>
+                  <div className="font-medium break-words">{certificate.cnpj || '—'}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-muted-foreground">Validade</div>
+                  <div className="font-medium">{certificate.validade || '—'}</div>
+                </div>
+              </div>
+
+              {certificate.aviso && (
+                <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{certificate.aviso}</span>
+                </div>
+              )}
 
               {/* Status da Senha */}
               <div className="pt-2 border-t flex flex-col md:flex-row md:items-center justify-between gap-3">
