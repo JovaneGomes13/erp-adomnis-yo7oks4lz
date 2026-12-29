@@ -1,5 +1,5 @@
 /**
- * ROTA /backend/v1/nfe/transmit — v2 (passo 2: envelope XML 4.00)
+ * ROTA /backend/v1/nfe/transmit — v2 (passo 3: cascatas município/bairro)
  *
  * Reconstrução em partes do hook de transmissão de NFe. Esta rodada apenas
  * MONTA o envelope <NFe><infNFe Id="NFe{chave}"><ide>…</ide><emit>…</emit>,
@@ -54,6 +54,54 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&apos;')
 
+  // ---------- rede: leitura COMO TEXTO (a VM tem problemas de conversão com
+  // corpo grande — nunca usar e.json/res.json direto em fontes externas) ----------
+
+  var httpGetText = function (url, timeoutMs) {
+    var out = { status: 0, body: '' }
+    try {
+      var client = $httpclient.new()
+      var resp = client.get(url, timeoutMs || 15000)
+      out.status = resp.statusCode
+      out.body = String(resp.body || '')
+    } catch (errNet) {
+      out.body = ''
+      out.error = String(errNet)
+    }
+    return out
+  }
+
+  // ---------- normalização (maiósculas, sem acentos) ----------
+
+  var normalizaCidade = function (v) {
+    var s = txt(v)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase()
+      .replace(/[^A-Z0-9 ]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    return s
+  }
+
+  // ---------- EVIDENCIA no nfe_diag (campo test + JSON em detail) ----------
+
+  var diagGrava = function (test, detail) {
+    try {
+      var diagCol = $app.findCollectionByNameOrId('nfe_diag')
+      var diag = new Record(diagCol)
+      diag.set('company', companyId)
+      diag.set('test', String(test))
+      diag.set('status', 'info')
+      diag.set('verdict', 'ok')
+      diag.set('exit', '')
+      diag.set('detail', JSON.stringify(detail))
+      $app.save(diag)
+    } catch (errDiag) {
+      console.error('[nfe v2] falha ao gravar ' + test + ': ' + String(errDiag))
+    }
+  }
+
   // ---------- entrada ----------
 
   const user = e.auth
@@ -75,6 +123,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   let emitter = null
   let sale = null
   let existing = null
+  let customer = null
   try {
     const userRec = $app.findRecordById('users', user.id)
     companyId = txt(userRec.get('company')) || txt(user.get('company'))
@@ -99,6 +148,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       { s: saleId, c: companyId },
     )
     if (notes.length > 0) existing = notes[0]
+    try {
+      const custId = txt(sale.get('customer_id'))
+      if (custId) customer = $app.findRecordById('customers', custId)
+    } catch (_) {
+      customer = null
+    }
   } catch (err) {
     return e.json(200, { ok: false, motivo: 'Falha ao ler venda/empresa: ' + String(err) })
   }
@@ -123,7 +178,98 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   const cnpj = onlyDigits(company.get('cnpj'))
   const uf = txt(company.get('state')).toUpperCase()
   const cUF = UF_IBGE[uf] || ''
-  const cMunEmit = onlyDigits(company.get('ibge_code'))
+
+  // ---------- CASCATA 3 — xBairro do emitente ----------
+  // neighborhood salvo → extração do endereço legado (endereco contém
+  // "Rua X, 863 - A, Bairro, Cidade - Estado, CEP ..." quando o campo próprio
+  // está vazio); sanitização: NBSP, controles, espaços duplicados.
+  let xBairroEmit = txt(company.get('neighborhood')).trim()
+  let fonteBairroEmit = xBairroEmit ? 'companies.neighborhood' : ''
+  if (!xBairroEmit) {
+    const endLeg = txt(company.get('endereco'))
+    const partes = endLeg.split(',').map((p) => p.trim())
+    // heurística: penúltima parte antes de "Cidade - Estado" costuma ser o bairro
+    if (partes.length >= 4) {
+      const cand = partes[partes.length - 2]
+      if (cand && !/^\d/.test(cand)) {
+        xBairroEmit = cand
+        fonteBairroEmit = 'endereco legado (extração)'
+      }
+    }
+  }
+  xBairroEmit = txt(xBairroEmit)
+    .replace(/\u00a0/g, ' ')
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!xBairroEmit) {
+    xBairroEmit = 'Sem bairro'
+    fonteBairroEmit = 'fallback'
+  }
+
+  // ---------- CASCATA 1 — cMunFG do emitente ----------
+  // (a) companies.ibge_code salvo; (b) city+state resolvidos na tabela IBGE;
+  // (c) rede: BrasilAPI, depois servicodados.ibge.gov.br (resposta como TEXTO).
+  let cMunEmit = onlyDigits(company.get('ibge_code') || company.get('city_code'))
+  let fonteEmit = cMunEmit ? 'companies.ibge_code' : ''
+  const cidadeEmit = txt(company.get('city')).trim()
+  if (!cMunEmit && cidadeEmit && uf) {
+    const nomeNorm = normalizaCidade(cidadeEmit)
+    let achado = ''
+    try {
+      const rows = $app.findRecordsByFilter('ibge_municipios', 'uf = {:uf}', '', 5000, 0, {
+        uf: uf,
+      })
+      for (let i = 0; i < rows.length; i++) {
+        if (normalizaCidade(rows[i].get('nome')) === nomeNorm) {
+          achado = onlyDigits(rows[i].get('codigo'))
+          break
+        }
+      }
+      if (achado) fonteEmit = 'tabela IBGE (local)'
+    } catch (_) {}
+    cMunEmit = achado
+  }
+  if (!cMunEmit && cidadeEmit && uf) {
+    let achado = ''
+    try {
+      const r1 = httpGetText(
+        'https://brasilapi.com.br/api/cptec/v1/cidade/cidade/' +
+          encodeURIComponent(normalizaCidade(cidadeEmit)),
+      )
+      if (r1.status === 200 && r1.body) {
+        const m = r1.body.match(/"ibge"\s*:\s*"?(\d{7})"?/)
+        if (m && String(Number(m[1].slice(0, 2))) === String(Number(UF_IBGE[uf]))) {
+          achado = m[1]
+          fonteEmit = 'BrasilAPI'
+        }
+      }
+    } catch (_) {}
+    if (!achado) {
+      try {
+        const r2 = httpGetText(
+          'https://servicodados.ibge.gov.br/api/v1/localidades/municipios?nome=' +
+            encodeURIComponent(txt(company.get('city'))) +
+            '&orderBy=nome',
+        )
+        if (r2.status === 200 && r2.body) {
+          const chunk = r2.body.split('"id":').slice(1)
+          for (let j = 0; j < chunk.length; j++) {
+            const m = chunk[j].match(/^(\d{7})/)
+            if (!m) continue
+            const micro = chunk[j].slice(0, 900)
+            if (new RegExp('"sigla"\\s*:\\s*"' + uf + '"').test(micro)) {
+              achado = m[1]
+              fonteEmit = 'API IBGE (rede)'
+              break
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    cMunEmit = achado
+  }
+
   const dt = new Date()
   const iso = dt.toISOString()
   const aa = iso.slice(2, 4)
@@ -149,8 +295,197 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     motivo = 'UF do emitente inválida ou ausente.'
   } else if (cMunEmit.length !== 7 || cMunEmit.slice(0, 2) !== cUF) {
     ok = false
-    motivo = 'Código IBGE do município do emitente (cMun, 7 dígitos, da UF) ausente ou inválido.'
+    motivo =
+      'Município do emitente não encontrado na tabela IBGE (cidade=' +
+      (cidadeEmit || 'vazio') +
+      ', UF=' +
+      (uf || 'vazio') +
+      '). Complete o cadastro em Configurações → Minha Empresa.'
+    if (cMunEmit.length === 7 && cMunEmit.slice(0, 2) !== cUF) {
+      motivo =
+        'Código IBGE do emitente (' +
+        cMunEmit +
+        ') não confere com a UF da nota (' +
+        uf +
+        '). Complete o cadastro em Configurações → Minha Empresa.'
+    }
   }
+
+  // ---------- CASCATA 2 — cMun do destinatário ----------
+  // O retrato legado (nfe_notes.dest_data.city_code) fica vazio em notas
+  // antigas: resolver pelo CADASTRO do cliente (customers), não pelo retrato.
+  let cMunDest = ''
+  let fonteDest = ''
+  let cidadeDest = ''
+  let ufDest = ''
+  let xBairroDest = ''
+  let fonteBairro = ''
+  if (ok) {
+    const dd = (() => {
+      try {
+        const raw = existing ? existing.get('dest_data') : null
+        return typeof raw === 'object' && raw ? raw : {}
+      } catch (_) {
+        return {}
+      }
+    })()
+    cidadeDest = txt(customer ? customer.get('city') : txt(dd.city)).trim()
+    ufDest = txt(customer ? customer.get('state') : txt(dd.state))
+      .trim()
+      .toUpperCase()
+    cMunDest = onlyDigits(customer ? customer.get('ibge_code') : '')
+    if (cMunDest) {
+      fonteDest = 'customers.ibge_code'
+    } else if (txt(dd.city_code)) {
+      cMunDest = onlyDigits(dd.city_code)
+      if (cMunDest) fonteDest = 'dest_data.city_code (retrato)'
+    }
+    if (!cMunDest && cidadeDest && ufDest) {
+      const nomeNormD = normalizaCidade(cidadeDest)
+      let achadoD = ''
+      try {
+        const rowsD = $app.findRecordsByFilter('ibge_municipios', 'uf = {:uf}', '', 5000, 0, {
+          uf: ufDest,
+        })
+        for (let k = 0; k < rowsD.length; k++) {
+          if (normalizaCidade(rowsD[k].get('nome')) === nomeNormD) {
+            achadoD = onlyDigits(rowsD[k].get('codigo'))
+            break
+          }
+        }
+        if (achadoD) fonteDest = 'tabela IBGE (local)'
+      } catch (_) {}
+      cMunDest = achadoD
+    }
+    if (!cMunDest && cidadeDest && ufDest) {
+      let achadoD2 = ''
+      try {
+        const r3 = httpGetText(
+          'https://servicodados.ibge.gov.br/api/v1/localidades/municipios?nome=' +
+            encodeURIComponent(cidadeDest) +
+            '&orderBy=nome',
+        )
+        if (r3.status === 200 && r3.body) {
+          const chunkD = r3.body.split('"id":').slice(1)
+          for (let j2 = 0; j2 < chunkD.length; j2++) {
+            const m2 = chunkD[j2].match(/^(\d{7})/)
+            if (!m2) continue
+            if (new RegExp('"sigla"\\s*:\\s*"' + ufDest + '"').test(chunkD[j2].slice(0, 900))) {
+              achadoD2 = m2[1]
+              fonteDest = 'API IBGE (rede)'
+              break
+            }
+          }
+        }
+      } catch (_) {}
+      cMunDest = achadoD2
+    }
+    // guardas de formato (cMun: 7 dígitos, 2 primeiros = UF da nota)
+    if (cMunDest.length !== 7 || cMunDest.slice(0, 2) !== cUF) {
+      ok = false
+      motivo =
+        'Município do destinatário não encontrado na tabela IBGE (cidade=' +
+        (cidadeDest || 'vazio') +
+        ', UF=' +
+        (ufDest || 'vazio') +
+        '). Complete o cadastro do cliente (combo UF/Município).'
+      if (cMunDest.length === 7 && cMunDest.slice(0, 2) !== cUF) {
+        motivo =
+          'Código IBGE do destinatário (' +
+          cMunDest +
+          ') não confere com a UF da nota (' +
+          uf +
+          '). Complete o cadastro do cliente (combo UF/Município).'
+      }
+      cMunDest = ''
+    }
+    // ---------- dados do destinatário para o XML ----------
+    const docDest = onlyDigits(customer ? customer.get('document') : txt(dd.document))
+    const nomeDest = txt(customer ? customer.get('name') : txt(dd.name)).trim()
+    const endCust = customer ? customer : null
+    const logrDest = txt(endCust ? endCust.get('street') : txt(dd.street)).trim()
+    const nroDest = txt(endCust ? endCust.get('number') : txt(dd.number)).trim()
+    const cplDest = txt(endCust ? endCust.get('complement') : txt(dd.complement)).trim()
+    const cepDest = onlyDigits(endCust ? endCust.get('zip_code') : txt(dd.cep))
+    const emailDest = txt(endCust ? endCust.get('email') : txt(dd.email)).trim()
+    const indIeDest = docDest.length === 14 ? 1 : docDest.length === 11 ? 2 : 9
+    const destIdLine =
+      docDest.length === 14
+        ? '      <CNPJ>' + docDest + '</CNPJ>'
+        : docDest.length === 11
+          ? '      <CPF>' + docDest + '</CPF>'
+          : ''
+
+    // ---------- CASCATA 3 — xBairro do destinatário ----------
+    const bairroBruto = txt(dd.district || dd.neighborhood || '')
+    xBairroDest = txt(customer ? customer.get('neighborhood') : '').trim()
+    if (xBairroDest) {
+      fonteBairro = 'customers.neighborhood'
+    } else if (bairroBruto) {
+      xBairroDest = bairroBruto
+      fonteBairro = 'dest_data (retrato)'
+    } else {
+      xBairroDest = txt(customer ? customer.get('address') : '').trim()
+      if (!xBairroDest) {
+        xBairroDest = 'Sem bairro'
+        fonteBairro = 'fallback (endereço legado vazio)'
+      } else {
+        fonteBairro = 'customers.address (legado)'
+      }
+    }
+    xBairroDest = txt(xBairroDest)
+      .replace(/\u00a0/g, ' ')
+      .replace(/[\u0000-\u001f\u007f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (!xBairroDest) {
+      xBairroDest = 'Sem bairro'
+      fonteBairro = 'fallback'
+    }
+  }
+
+  // ---------- EVIDENCIAS das cascatas (nfe_diag) ----------
+  diagGrava('EVIDENCIA cMunFG', {
+    bruto: txt(company.get('ibge_code') || company.get('city_code')),
+    cidade: cidadeEmit,
+    uf: uf,
+    emitido: cMunEmit,
+    fonte: fonteEmit || 'não resolvido',
+  })
+  diagGrava('EVIDENCIA xBairro emit', {
+    bruto: txt(company.get('neighborhood')),
+    endereco_legado: txt(company.get('endereco')),
+    emitido: xBairroEmit,
+    fonte: fonteBairroEmit || 'não montado',
+  })
+  diagGrava('EVIDENCIA cMun dest', {
+    bruto_retrato: (() => {
+      try {
+        const rr = existing ? existing.get('dest_data') : null
+        return typeof rr === 'object' && rr ? txt(rr.city_code) : ''
+      } catch (_) {
+        return ''
+      }
+    })(),
+    customer_ibge_code: customer ? txt(customer.get('ibge_code')) : '',
+    cidade: cidadeDest,
+    uf: ufDest,
+    emitido: cMunDest,
+    fonte: fonteDest || 'não resolvido',
+  })
+  diagGrava('EVIDENCIA xBairro', {
+    bruto_retrato: (() => {
+      try {
+        const rr2 = existing ? existing.get('dest_data') : null
+        return typeof rr2 === 'object' && rr2 ? txt(rr2.district || rr2.neighborhood) : ''
+      } catch (_) {
+        return ''
+      }
+    })(),
+    customer_neighborhood: customer ? txt(customer.get('neighborhood')) : '',
+    emitido: xBairroDest,
+    fonte: fonteBairro || 'não montado',
+  })
 
   if (ok) {
     // Chave (44): cUF(2) AAMM(4) CNPJ(14) mod(2) serie(3) nNF(9) tpEmis(1) cNF(8) cDV(1).
@@ -240,7 +575,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       esc(company.get('address_number') || 'S/N') +
       '</nro>\n' +
       '        <xBairro>' +
-      esc(company.get('neighborhood')) +
+      esc(xBairroEmit) +
       '</xBairro>\n' +
       '        <cMun>' +
       cMunEmit +
@@ -259,11 +594,48 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       (onlyDigits(emitter ? emitter.get('crt') : '') || '1') +
       '</CRT>\n' +
       '    </emit>\n' +
+      '    <dest>\n' +
+      destIdLine +
+      '\n' +
+      '      <xNome>' +
+      esc(nomeDest) +
+      '</xNome>\n' +
+      '      <enderDest>\n' +
+      '        <xLgr>' +
+      esc(logrDest) +
+      '</xLgr>\n' +
+      '        <nro>' +
+      esc(nroDest) +
+      '</nro>\n' +
+      '        <xCpl>' +
+      esc(cplDest) +
+      '</xCpl>\n' +
+      '        <xBairro>' +
+      esc(xBairroDest) +
+      '</xBairro>\n' +
+      '        <cMun>' +
+      cMunDest +
+      '</cMun>\n' +
+      '        <xMun>' +
+      esc(cidadeDest) +
+      '</xMun>\n' +
+      '        <UF>' +
+      esc(ufDest) +
+      '</UF>\n' +
+      '        <CEP>' +
+      esc(cepDest) +
+      '</CEP>\n' +
+      '        <indIEDest>' +
+      indIeDest +
+      '</indIEDest>\n' +
+      (emailDest ? '        <email>' + esc(emailDest) + '</email>\n' : '') +
+      '      </enderDest>\n' +
+      '    </dest>\n' +
       '  </infNFe>\n' +
       '</NFe>\n'
   }
 
-  // ---------- EVIDENCIA no nfe_diag ----------
+  // ---------- EVIDENCIA (envelope 4.00) no nfe_diag ----------
 
   const evidencia = {
     sale_id: saleId,
@@ -271,6 +643,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     serie_emitida: ok ? series : '',
     nnf_bruto: txt(nNFBruto),
     nnf_emitido: ok ? nNF : '',
+    cMunFG: cMunEmit,
+    cMun_dest: cMunDest,
+    xBairro_dest: xBairroDest,
     cDV: ok ? cDV : null,
     idLength: ok ? ('NFe' + chave).length - 3 : null,
     chaveLength: ok ? chave.length : null,
