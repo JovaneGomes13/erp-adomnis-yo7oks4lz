@@ -129,6 +129,18 @@ export default function NfeEmitDialog({
         return
       }
       setResult(res)
+      // Rota v2 (passo 4): enquanto a transmissão/assinatura à SEFAZ não estão
+      // implementadas, a rota responde ok:true + status:'montado' quando o
+      // envelope 4.00 passa nas guardas — exibido como resultado POSITIVO
+      // próprio (não é "rejeitada" nem "autorizada").
+      if (res.status === 'montado') {
+        toast({
+          title: 'Envelope 4.00 montado (rota v2)',
+          description: `Chave: ${(res.chave || '').slice(0, 10)}… Número: ${res.numero || '—'}`,
+          className: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+        })
+        return
+      }
       if (res.status === 'autorizada' || res.already) {
         toast({
           title: 'NFe autorizada pela SEFAZ!',
@@ -159,6 +171,9 @@ export default function NfeEmitDialog({
   }
 
   const autorizada = !!result && (result.status === 'autorizada' || !!result.already)
+  // Rota v2 (passo 4): enquanto a transmissão à SEFAZ não está implementada,
+  // o sucesso da rota é status:'montado' (envelope 4.00 montado e validado).
+  const montado = !!result && result.status === 'montado'
   const motivo = nfeTransmitErrorMessage(result, 'Rejeição retornada pelo WebService da SEFAZ.')
   // Erro de TRANSPORTE (sem cStat da SEFAZ): o backend prefixa com
   // "Erro de comunicação com a SEFAZ: ..." — título próprio, estilo de erro de
@@ -315,7 +330,31 @@ export default function NfeEmitDialog({
           </div>
         ) : (
           <div className="space-y-4 py-2">
-            {autorizada ? (
+            {montado ? (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-4 space-y-2">
+                <div className="flex items-center gap-2 font-semibold text-emerald-800">
+                  <CheckCircle2 className="h-5 w-5 text-emerald-600" /> Envelope 4.00 montado (rota
+                  v2)
+                </div>
+                <div className="space-y-1 font-mono text-xs text-emerald-950">
+                  <div>
+                    <strong>Número:</strong> {result.numero || '—'}
+                  </div>
+                  <div>
+                    <strong>Série:</strong> {result.serie || '—'}
+                  </div>
+                  {result.chave && (
+                    <div className="break-all">
+                      <strong>Chave:</strong> {result.chave}
+                    </div>
+                  )}
+                </div>
+                <p className="text-xs text-emerald-900/80">
+                  {result.motivo ||
+                    'Envelope montado e validado. Transmissão à SEFAZ e assinatura ainda não implementadas.'}
+                </p>
+              </div>
+            ) : autorizada ? (
               <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-4 space-y-2">
                 <div className="flex items-center gap-2 font-semibold text-emerald-800">
                   <CheckCircle2 className="h-5 w-5 text-emerald-600" /> NFe AUTORIZADA PELA SEFAZ

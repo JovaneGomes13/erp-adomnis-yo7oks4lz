@@ -174,7 +174,8 @@ export const setNfeCertificatePassword = async (password: string): Promise<void>
 
 export type NfeEmitResult = {
   ok: boolean
-  status?: 'autorizada' | 'rejeitada' | 'gerada' | 'erro'
+  /** 'montado' — resposta da rota v2 (passo 4): envelope montado, SEFAZ ainda não. */
+  status?: 'montado' | 'autorizada' | 'rejeitada' | 'gerada' | 'erro'
   protocolo?: string
   motivo?: string
   chave?: string
