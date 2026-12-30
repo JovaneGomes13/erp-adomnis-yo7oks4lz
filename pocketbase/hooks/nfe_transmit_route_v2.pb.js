@@ -131,7 +131,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         cNFCh
       return base43 + dvChaveAcesso(base43)
     }
-    var _ = tipoV // mantido na assinatura para compat com a chamada de 8 args
+    // 7º parâmetro (tipoV) permanece na assinatura por compat com a chamada de
+    // 8 args em :922, mas NÃO é referenciado aqui fora — na JSVM, tipoV só
+    // existe dentro do escopo de buildAccessKeyHook; referenciá-lo fora lança
+    // ReferenceError e aborta a montagem da NFe.
 
     // ---------- rede: leitura COMO TEXTO (a VM tem problemas de conversão com
     // corpo grande — nunca usar e.json/res.json direto em fontes externas) ----------
