@@ -196,18 +196,57 @@ routerAdd(
       var fname = String(cert.get('cert_file') || '')
       var caminho = ''
       var fonteLeitura = ''
+      // $os.readFile em caminhos candidatos — MESMO padrão comprovado da rota
+      // nfe/emitter (lê em pb_data/<baseFilesPath>/<arquivo> e
+      // pb_data/storage/<colId>/<recId>/<arquivo>). cert.fs().get() NÃO existe
+      // na JSVM do PocketBase v0.36 ($os.readDir/$os.readFile sim).
       try {
         if (fname) {
-          var fsObj = cert.fs()
-          var raw = fsObj ? fsObj.get(fname) : null
-          if (raw) {
-            pfxBytes = raw
-            caminho = 'cert.fs().get(' + fname + ')'
-            fonteLeitura = 'cert.fs'
+          var colId = ''
+          try {
+            colId = String(cert.collectionId || '')
+          } catch (errCol1) {
+            colId = ''
           }
+          if (!colId) {
+            try {
+              colId = String(cert.collection().id || '')
+            } catch (errCol2) {
+              colId = ''
+            }
+          }
+          var basePath = ''
+          try {
+            basePath = String(cert.baseFilesPath() || '')
+          } catch (errBp) {
+            basePath = ''
+          }
+          var cands = []
+          if (basePath) {
+            cands.push('pb_data/' + basePath + '/' + fname)
+            cands.push(basePath + '/' + fname)
+          }
+          if (colId) cands.push('pb_data/storage/' + colId + '/' + cert.id + '/' + fname)
+          cands.push('storage/' + fname)
+          var tentados = []
+          for (var ic = 0; ic < cands.length; ic++) {
+            try {
+              var b = $os.readFile(cands[ic])
+              if (b && (typeof b.length !== 'number' || b.length > 0)) {
+                pfxBytes = b
+                caminho = cands[ic]
+                fonteLeitura = '$os.readFile'
+                break
+              }
+              tentados.push(cands[ic] + ':vazio')
+            } catch (errRead) {
+              tentados.push(cands[ic] + ':' + String(errRead).slice(0, 60))
+            }
+          }
+          if (!pfxBytes) caminho = 'nenhum caminho tinha o arquivo: ' + tentados.join(' | ')
         }
       } catch (errFile) {
-        caminho = 'cert.fs falhou: ' + String(errFile).slice(0, 120)
+        caminho = 'leitura falhou: ' + String(errFile).slice(0, 120)
       }
       if (!pfxBytes) {
         try {
@@ -298,16 +337,38 @@ routerAdd(
         if (senhaDigitada)
           tentativas.push({ fonte: 'registro (texto plano)', valor: senhaDigitada })
       } catch (errP1) {}
+      // password_enc cifrada: cascata de chaves de derivação — o hook gravador
+      // pode ter usado sha256(secret+':nfse-cert-a1') OU sha256(secret) (sem
+      // sufixo); testa AMBAS e ambos os nomes de secret (NFS_E_CERT_SECRET é o
+      // nome oficial; NFE_CERT_SECRET era usado por versões antigas).
       try {
         var passwordEnc = String(cert.get('password_enc') || '')
         if (passwordEnc) {
-          var secretRaw = $secrets.has('NFS_E_CERT_SECRET') ? $secrets.get('NFS_E_CERT_SECRET') : ''
-          if (secretRaw) {
-            var dec = $security.decrypt(
-              passwordEnc,
-              String($security.sha256(secretRaw + ':nfse-cert-a1') || '').slice(0, 32),
-            )
-            if (dec) tentativas.push({ fonte: 'registro (cifrada NFS_E_CERT_SECRET)', valor: dec })
+          var nomesSecret = ['NFS_E_CERT_SECRET', 'NFE_CERT_SECRET']
+          for (var ns = 0; ns < nomesSecret.length; ns++) {
+            var secretRaw = $secrets.has(nomesSecret[ns]) ? $secrets.get(nomesSecret[ns]) : ''
+            if (!secretRaw) continue
+            var derivacoes = [
+              {
+                der: 'sha256(s+sufixo)',
+                val: String($security.sha256(secretRaw + ':nfse-cert-a1') || '').slice(0, 32),
+              },
+              { der: 'sha256(s)', val: String($security.sha256(secretRaw) || '').slice(0, 32) },
+              { der: 'secret direto', val: String(secretRaw).slice(0, 32) },
+            ]
+            for (var dv = 0; dv < derivacoes.length; dv++) {
+              var dec = ''
+              try {
+                dec = $security.decrypt(passwordEnc, derivacoes[dv].val)
+              } catch (errDec) {
+                dec = ''
+              }
+              if (dec)
+                tentativas.push({
+                  fonte: 'registro (cifrada ' + nomesSecret[ns] + ', ' + derivacoes[dv].der + ')',
+                  valor: dec,
+                })
+            }
           }
         }
       } catch (errP2) {}

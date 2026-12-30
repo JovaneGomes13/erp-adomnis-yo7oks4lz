@@ -312,13 +312,50 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     }
 
     // ---------- arquivo do certificado ----------
+    // $os.readFile em caminhos candidatos — MESMO padrão comprovado da rota
+    // nfe/emitter e do selftest (etapa 4). cert.fs().get() NÃO existe na JSVM
+    // do PocketBase v0.36 (a etapa 4 do selftest provou: file_not_found em
+    // todos os caminhos) — $os.readFile/$os.readDir sim.
     var pfxBytes = ''
+    var pfxCaminho = ''
     try {
-      const fname = txt(cert.get('cert_file'))
+      var fname = txt(cert.get('cert_file'))
       if (fname) {
-        const raw = cert.fs() ? cert.fs().get(fname) : null
-        if (raw) {
-          pfxBytes = raw
+        var colIdV2 = ''
+        try {
+          colIdV2 = String(cert.collectionId || '')
+        } catch (errColV2a) {
+          colIdV2 = ''
+        }
+        if (!colIdV2) {
+          try {
+            colIdV2 = String(cert.collection().id || '')
+          } catch (errColV2b) {
+            colIdV2 = ''
+          }
+        }
+        var basePathV2 = ''
+        try {
+          basePathV2 = String(cert.baseFilesPath() || '')
+        } catch (errBpV2) {
+          basePathV2 = ''
+        }
+        var candsV2 = []
+        if (basePathV2) {
+          candsV2.push('pb_data/' + basePathV2 + '/' + fname)
+          candsV2.push(basePathV2 + '/' + fname)
+        }
+        if (colIdV2) candsV2.push('pb_data/storage/' + colIdV2 + '/' + cert.id + '/' + fname)
+        candsV2.push('storage/' + fname)
+        for (var icV2 = 0; icV2 < candsV2.length; icV2++) {
+          try {
+            var bV2 = $os.readFile(candsV2[icV2])
+            if (bV2 && (typeof bV2.length !== 'number' || bV2.length > 0)) {
+              pfxBytes = bV2
+              pfxCaminho = candsV2[icV2]
+              break
+            }
+          } catch (errReadV2) {}
         }
       }
     } catch (errFile) {
@@ -329,6 +366,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         const fname2 = txt(cert.get('file_data'))
         if (fname2) {
           pfxBytes = fname2
+          pfxCaminho = 'file_data'
         }
       } catch (errFile2) {
         pfxBytes = ''
@@ -339,7 +377,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         ok: false,
         status: 'erro',
         motivo:
-          'PFX não abre — o arquivo do certificado não pôde ser lido (estrutura inválida ou corrompida). Reenvie o .pfx em Notas Fiscais → Configurações Fiscais (Emissor NFe).',
+          'Arquivo .pfx não pôde ser lido do disco (nenhum caminho de storage tinha o arquivo) — reenvie o .pfx em Notas Fiscais → Configurações Fiscais (Emissor NFe).',
       })
     }
 
@@ -355,15 +393,39 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     try {
       const passwordEnc = txt(cert.get('password_enc'))
       if (passwordEnc) {
-        const secretRaw = $secrets.has('NFS_E_CERT_SECRET') ? $secrets.get('NFS_E_CERT_SECRET') : ''
-        if (secretRaw) {
-          const dec = $security.decrypt(
-            passwordEnc,
-            String($security.sha256(secretRaw + ':nfse-cert-a1') || '').slice(0, 32),
-          )
-          if (dec) {
-            senhaDecifrada = dec
-            TENTATIVAS_SENHA.push({ fonte: 'registro (cifrada)', valor: dec })
+        // cascata de derivação — o hook gravador pode ter usado
+        // sha256(secret+':nfse-cert-a1') OU sha256(secret) OU o secret direto,
+        // e ambos os nomes de secret (NFS_E_CERT_SECRET oficial,
+        // NFE_CERT_SECRET de versões antigas).
+        const nomesSecretV2 = ['NFS_E_CERT_SECRET', 'NFE_CERT_SECRET']
+        for (var nsV2 = 0; nsV2 < nomesSecretV2.length; nsV2++) {
+          const secretRaw = $secrets.has(nomesSecretV2[nsV2])
+            ? $secrets.get(nomesSecretV2[nsV2])
+            : ''
+          if (!secretRaw) continue
+          var derivacoesV2 = [
+            {
+              der: 'sha256(s+sufixo)',
+              val: String($security.sha256(secretRaw + ':nfse-cert-a1') || '').slice(0, 32),
+            },
+            { der: 'sha256(s)', val: String($security.sha256(secretRaw) || '').slice(0, 32) },
+            { der: 'secret direto', val: String(secretRaw).slice(0, 32) },
+          ]
+          for (var dvV2 = 0; dvV2 < derivacoesV2.length; dvV2++) {
+            var decV2 = ''
+            try {
+              decV2 = $security.decrypt(passwordEnc, derivacoesV2[dvV2].val)
+            } catch (errDecV2) {
+              decV2 = ''
+            }
+            if (decV2) {
+              senhaDecifrada = decV2
+              TENTATIVAS_SENHA.push({
+                fonte:
+                  'registro (cifrada ' + nomesSecretV2[nsV2] + ', ' + derivacoesV2[dvV2].der + ')',
+                valor: decV2,
+              })
+            }
           }
         }
       }

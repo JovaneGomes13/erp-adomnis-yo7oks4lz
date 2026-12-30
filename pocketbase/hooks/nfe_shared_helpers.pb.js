@@ -127,7 +127,7 @@
       if (!nNF) nNF = '1'
     }
     if (!cnpj) violacoes.push('emit.cnpj')
-    if (!cUF) violacoes.push('ide.cUF')
+    if (!uf) violacoes.push('ide.cUF')
     if (!nNF) violacoes.push('ide.nNF')
 
     // cMun do destinatário: ibge_code do cadastro → tabela IBGE local → fallback
