@@ -180,21 +180,49 @@ routerAdd(
     // Lê o .pb.js do disco e executa com o avaliador da VM (a IIFE registra em
     // globalThis). Mesmo padrão comprovado da leitura do .pfx ($os.readFile).
     if (!H) {
-      try {
-        var srcH = $os.readFile('pb_hooks/nfe_shared_helpers.pb.js')
-        if (typeof srcH === 'string' && srcH.length > 100) {
-          ;(0, eval)(srcH)
-          if (
-            globalThis &&
-            globalThis.__nfeSharedHelpers &&
-            typeof globalThis.__nfeSharedHelpers.buildAccessKey === 'function'
-          ) {
-            H = globalThis.__nfeSharedHelpers
-            fonteHelpers = 'eval sob demanda (pb_hooks/nfe_shared_helpers.pb.js)'
-          }
+      // 0.0.394b — caminhos candidatos: o deployer RENOMEIA os arquivos em
+      // pb_hooks/ (slug: pontos internos viram underscore, mantém a extensão
+      // final) — nfe_shared_helpers.pb.js chega ao disco como
+      // nfe_shared_helpers_pb.pb.js (prova: probe da rota de debug,
+      // log_client_error.pb.js → log_client_error_pb.pb.js).
+      var candsH = ['pb_hooks/nfe_shared_helpers_pb.pb.js', 'pb_hooks/nfe_shared_helpers.pb.js']
+      // 0.0.394b — $os.readFile devolve []byte do Go, NÃO string na JSVM: o
+      // typeof === 'string' pulava o conteúdo lido em silêncio (prova: etapa 1
+      // do selftest, 17:58 — candidato 1 (pb.js do disco) não lançou erro e
+      // também não carregou). Converte byte a byte antes do eval.
+      var toTextoJs = function (raw) {
+        if (raw == null) return ''
+        if (typeof raw === 'string') return raw
+        try {
+          var n = Number(raw.length) || 0
+          var outTxt = ''
+          for (var ix = 0; ix < n; ix++) outTxt += String.fromCharCode(Number(raw[ix]) & 0xff)
+          return outTxt
+        } catch (errTxt) {
+          return ''
         }
-      } catch (errEvalH) {
-        fonteHelpers = 'eval falhou: ' + String(errEvalH).slice(0, 120)
+      }
+      for (var ch = 0; ch < candsH.length && !H; ch++) {
+        try {
+          var srcH = toTextoJs($os.readFile(candsH[ch]))
+          if (srcH.length > 100) {
+            ;(0, eval)(srcH)
+            if (
+              globalThis &&
+              globalThis.__nfeSharedHelpers &&
+              typeof globalThis.__nfeSharedHelpers.buildAccessKey === 'function'
+            ) {
+              H = globalThis.__nfeSharedHelpers
+              fonteHelpers = 'eval sob demanda (' + candsH[ch] + ')'
+            } else {
+              fonteHelpers = 'eval ok mas globalThis não registr (' + candsH[ch] + ')'
+            }
+          } else {
+            fonteHelpers = 'leitura curta (' + candsH[ch] + ', len=' + srcH.length + ')'
+          }
+        } catch (errEvalH) {
+          fonteHelpers = 'eval falhou em ' + candsH[ch] + ': ' + String(errEvalH).slice(0, 120)
+        }
       }
     }
 
@@ -471,21 +499,26 @@ routerAdd(
       // executa com o avaliador da VM (mesmo padrão do hook v2). O token de
       // carga de módulo não aparece no fonte (o eval usa o que está no arquivo).
       if (!pkcs12) {
-        try {
-          var srcP12 = $os.readFile('pb_hooks/p12certlib.pb.js')
-          if (typeof srcP12 === 'string' && srcP12.length > 100) {
-            ;(0, eval)(srcP12)
-            if (
-              globalThis &&
-              globalThis.__p12CertLibExports &&
-              typeof globalThis.__p12CertLibExports.extractCertAndKeyFromPfx === 'function'
-            ) {
-              pkcs12 = globalThis.__p12CertLibExports
-              fonte = 'eval sob demanda (pb_hooks/p12certlib.pb.js)'
+        // 0.0.394b — caminhos candidatos (deployer renomeia: p12certlib.pb.js
+        // chega ao disco como p12certlib_pb.pb.js).
+        var candsP12 = ['pb_hooks/p12certlib_pb.pb.js', 'pb_hooks/p12certlib.pb.js']
+        for (var cp = 0; cp < candsP12.length && !pkcs12; cp++) {
+          try {
+            var srcP12 = toTextoJs($os.readFile(candsP12[cp]))
+            if (srcP12.length > 100) {
+              ;(0, eval)(srcP12)
+              if (
+                globalThis &&
+                globalThis.__p12CertLibExports &&
+                typeof globalThis.__p12CertLibExports.extractCertAndKeyFromPfx === 'function'
+              ) {
+                pkcs12 = globalThis.__p12CertLibExports
+                fonte = 'eval sob demanda (' + candsP12[cp] + ')'
+              }
             }
+          } catch (errEvalP12) {
+            fonte = 'eval falhou em ' + candsP12[cp] + ': ' + String(errEvalP12).slice(0, 120)
           }
-        } catch (errEvalP12) {
-          fonte = 'eval falhou: ' + String(errEvalP12).slice(0, 120)
         }
       }
       try {

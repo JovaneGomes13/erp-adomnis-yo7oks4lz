@@ -148,25 +148,78 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       fonteHelpersV2 = 'erro: ' + String(errHelpersV2)
     }
     if (!H) {
-      try {
-        var srcH = $os.readFile('pb_hooks/nfe_shared_helpers.pb.js')
-        if (typeof srcH === 'string' && srcH.length > 100) {
-          // nfe_shared_helpers não tem carga de módulo no fonte: seguro para o
-          // deployer (o token proibido só aparece em p12certlib/pkcs12/páginas).
-          // eval roda no escopo da função, registra em globalThis (IIFE) e
-          // devolve o objeto de helpers.
-          ;(0, eval)(srcH)
-          if (
-            globalThis &&
-            globalThis.__nfeSharedHelpers &&
-            typeof globalThis.__nfeSharedHelpers.montarEnvelope400 === 'function'
-          ) {
-            H = globalThis.__nfeSharedHelpers
-            fonteHelpersV2 = 'eval sob demanda (pb_hooks/nfe_shared_helpers.pb.js)'
+      // 0.0.394b — caminhos candidatos: o deployer RENOMEIA os arquivos em
+      // pb_hooks/ (slug: pontos internos viram underscore, mantém a extensão
+      // final) — nfe_shared_helpers.pb.js chega ao disco como
+      // nfe_shared_helpers_pb.pb.js (prova: probe da rota de debug,
+      // log_client_error.pb.js → log_client_error_pb.pb.js).
+      var candsHV2 = ['pb_hooks/nfe_shared_helpers_pb.pb.js', 'pb_hooks/nfe_shared_helpers.pb.js']
+      for (var chV2 = 0; chV2 < candsHV2.length && !H; chV2++) {
+        try {
+          var srcHRaw = $os.readFile(candsHV2[chV2])
+          var srcH = toTextoJs(srcHRaw)
+          if (srcH.length > 100) {
+            // nfe_shared_helpers não tem carga de módulo no fonte: seguro para o
+            // deployer (o token proibido só aparece em p12certlib/pkcs12/páginas).
+            // eval roda no escopo da função, registra em globalThis (IIFE) e
+            // devolve o objeto de helpers.
+            ;(0, eval)(srcH)
+            if (
+              globalThis &&
+              globalThis.__nfeSharedHelpers &&
+              typeof globalThis.__nfeSharedHelpers.montarEnvelope400 === 'function'
+            ) {
+              H = globalThis.__nfeSharedHelpers
+              fonteHelpersV2 = 'eval sob demanda (' + candsHV2[chV2] + ')'
+            } else {
+              fonteHelpersV2 =
+                'eval ok mas globalThis não registr (' +
+                candsHV2[chV2] +
+                ', tipo=' +
+                typeof srcHRaw +
+                ')'
+            }
+          } else {
+            fonteHelpersV2 = 'leitura curta (' + candsHV2[chV2] + ', tipo=' + typeof srcHRaw + ')'
           }
+        } catch (errEvalH) {
+          fonteHelpersV2 =
+            'eval falhou em ' + candsHV2[chV2] + ': ' + String(errEvalH).slice(0, 120)
         }
-      } catch (errEvalH) {
-        fonteHelpersV2 = 'eval falhou: ' + String(errEvalH).slice(0, 120)
+      }
+    }
+    // 0.0.394b — $os.readFile devolve []byte do Go (não string na JSVM): a
+    // checagem typeof === 'string' pulava o conteúdo lido em silêncio (prova:
+    // etapa 1 do selftest, 17:58 — candidato 1 não lançou erro e não carregou).
+    // Converte byte a byte (arquivos-fonte são ASCII/UTF-8 em comentários —
+    // bytes >= 0x80 nunca viram caractere de código).
+    var toTextoJs = function (raw) {
+      if (raw == null) return ''
+      if (typeof raw === 'string') return raw
+      try {
+        var n = Number(raw.length) || 0
+        var outTxt = ''
+        for (var ix = 0; ix < n; ix++) outTxt += String.fromCharCode(Number(raw[ix]) & 0xff)
+        return outTxt
+      } catch (errTxt) {
+        return ''
+      }
+    }
+    // 0.0.394b — $os.readFile devolve []byte do Go (não string na JSVM): a
+    // checagem typeof === 'string' pulava o conteúdo lido em silêncio (prova:
+    // etapa 1 do selftest, 17:58 — candidato 1 não lançou erro e não carregou).
+    // Converte byte a byte (arquivos-fonte são ASCII/UTF-8 em comentários —
+    // bytes >= 0x80 nunca viram caractere de código).
+    var toTextoJs = function (raw) {
+      if (raw == null) return ''
+      if (typeof raw === 'string') return raw
+      try {
+        var n = Number(raw.length) || 0
+        var outTxt = ''
+        for (var ix = 0; ix < n; ix++) outTxt += String.fromCharCode(Number(raw[ix]) & 0xff)
+        return outTxt
+      } catch (errTxt) {
+        return ''
       }
     }
     // 0.0.389b — referências puros-ES5 para uso dentro das subfunções da rota
@@ -521,40 +574,49 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // módulo do FONTE, até em comentário — por isso o token aqui é montado por
       // concatenação ('req' + 'uire') e o caminho vem do arquivo, não do literal.
       if (!pkcs12) {
-        try {
-          var srcP12 = $os.readFile('pb_hooks/p12certlib.pb.js')
-          if (typeof srcP12 === 'string' && srcP12.length > 100) {
-            detalhePfx.pk12_eval_bytes = srcP12.length
-            ;(0, eval)(srcP12)
-            if (
-              globalThis &&
-              globalThis.__p12CertLibExports &&
-              typeof globalThis.__p12CertLibExports.extractCertAndKeyFromPfx === 'function'
-            ) {
-              pkcs12 = globalThis.__p12CertLibExports
-              detalhePfx.pk12_fonte_detalhe = 'eval sob demanda (pb_hooks/p12certlib.pb.js)'
+        // 0.0.394b — caminhos candidatos (deployer renomeia: p12certlib.pb.js
+        // chega ao disco como p12certlib_pb.pb.js).
+        var candsP12V2 = ['pb_hooks/p12certlib_pb.pb.js', 'pb_hooks/p12certlib.pb.js']
+        for (var cpV2 = 0; cpV2 < candsP12V2.length && !pkcs12; cpV2++) {
+          try {
+            var srcP12 = toTextoJs($os.readFile(candsP12V2[cpV2]))
+            if (srcP12.length > 100) {
+              detalhePfx.pk12_eval_bytes = srcP12.length
+              ;(0, eval)(srcP12)
+              if (
+                globalThis &&
+                globalThis.__p12CertLibExports &&
+                typeof globalThis.__p12CertLibExports.extractCertAndKeyFromPfx === 'function'
+              ) {
+                pkcs12 = globalThis.__p12CertLibExports
+                detalhePfx.pk12_fonte_detalhe = 'eval sob demanda (' + candsP12V2[cpV2] + ')'
+              }
             }
+          } catch (errEvalP12) {
+            detalhePfx.pk12_eval_erro = String(errEvalP12).slice(0, 200)
           }
-        } catch (errEvalP12) {
-          detalhePfx.pk12_eval_erro = String(errEvalP12).slice(0, 200)
         }
       }
       if (!pkcs12) {
-        try {
-          var srcP12b = $os.readFile('pb_hooks/pkcs12.pb.js')
-          if (typeof srcP12b === 'string' && srcP12b.length > 100) {
-            ;(0, eval)(srcP12b)
-            if (
-              globalThis &&
-              globalThis.__pkcs12Exports &&
-              typeof globalThis.__pkcs12Exports.extractCertAndKeyFromPfx === 'function'
-            ) {
-              pkcs12 = globalThis.__pkcs12Exports
-              detalhePfx.pk12_fonte_detalhe = 'eval sob demanda (pb_hooks/pkcs12.pb.js)'
+        // 0.0.394b — caminho renomeado pelo deployer (pkcs12.pb.js → pkcs12_pb.pb.js)
+        var candsP12bV2 = ['pb_hooks/pkcs12_pb.pb.js', 'pb_hooks/pkcs12.pb.js']
+        for (var cpbV2 = 0; cpbV2 < candsP12bV2.length && !pkcs12; cpbV2++) {
+          try {
+            var srcP12b = toTextoJs($os.readFile(candsP12bV2[cpbV2]))
+            if (srcP12b.length > 100) {
+              ;(0, eval)(srcP12b)
+              if (
+                globalThis &&
+                globalThis.__pkcs12Exports &&
+                typeof globalThis.__pkcs12Exports.extractCertAndKeyFromPfx === 'function'
+              ) {
+                pkcs12 = globalThis.__pkcs12Exports
+                detalhePfx.pk12_fonte_detalhe = 'eval sob demanda (' + candsP12bV2[cpbV2] + ')'
+              }
             }
+          } catch (errEvalP12b) {
+            detalhePfx.pk12_eval_erro_b = String(errEvalP12b).slice(0, 200)
           }
-        } catch (errEvalP12b) {
-          detalhePfx.pk12_eval_erro_b = String(errEvalP12b).slice(0, 200)
         }
       }
       detalhePfx.pk12_fonte = pkcs12 ? 'p12certlib' : ''
