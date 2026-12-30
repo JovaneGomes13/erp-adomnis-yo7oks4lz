@@ -416,22 +416,78 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               // Caminho ABSOLUTO via __hooks: require relativo ('./pkcs12.pb.js')
               // resolve contra o CWD do processo PocketBase, não contra pb_hooks,
               // e morre com "Invalid module" (docs: js-overview #relative-paths).
-              pkcs12 = require(__hooks + '/pkcs12.pb.js')
-              // 0.0.381 — o runtime já logou "Object has no member
-              // 'extractCertAndKeyFromPfx'" com o objeto literal correto no
-              // fonte: gravar as chaves exportadas na EVIDENCIA para nomear a
-              // causa se voltar a falhar, e validar o membro ANTES de chamar.
-              detalhePfx.modulo_carregado = true
+              // 0.0.384 — FIX ROBUSTO (hipótese 2): na execução de 30/12 o require
+              // devolveu objeto VAZIO (pk12_chaves='') com o fonte correto no
+              // repo. O parser agora também se registra em
+              // globalThis.__pkcs12Exports; esta referência DIRETA sobrevive a
+              // qualquer normalização do objeto devolvido pelo require. Se o
+              // globalThis não estiver lá (arquivo velho no disco), cai para o
+              // próprio require e a EVIDENCIA nomeia a fonte usada.
+              var pkcs12Req = null
               try {
-                detalhePfx.pk12_chaves = Object.keys(pkcs12 || {}).join(',')
+                pkcs12Req = require(__hooks + '/pkcs12.pb.js')
+              } catch (errReqP12) {
+                pkcs12Req = null
+                detalhePfx.pk12_require_erro = String(errReqP12).slice(0, 200)
+              }
+              var pkcs12Glob = null
+              try {
+                pkcs12Glob =
+                  globalThis && globalThis.__pkcs12Exports ? globalThis.__pkcs12Exports : null
+              } catch (_) {
+                pkcs12Glob = null
+              }
+              if (pkcs12Glob && typeof pkcs12Glob.extractCertAndKeyFromPfx === 'function') {
+                pkcs12 = pkcs12Glob
+                detalhePfx.pk12_fonte = 'globalThis'
+              } else if (pkcs12Req) {
+                pkcs12 = pkcs12Req
+                detalhePfx.pk12_fonte = 'require'
+              }
+              detalhePfx.modulo_carregado = !!pkcs12
+              try {
+                detalhePfx.pk12_chaves = pkcs12 ? Object.keys(pkcs12).join(',') : ''
               } catch (_) {
                 detalhePfx.pk12_chaves = 'erro ao listar'
+              }
+              // 0.0.384 — PROVA VIA DISCO (hipótese 1): ler o arquivo DO DISCO
+              // onde o hook roda e gravar tamanho + cauda (~400 chars finais).
+              // Se a cauda não contiver module.exports/extractCertAndKeyFromPfx,
+              // o deploy serviu arquivo velho/truncado — a causa é de deploy.
+              try {
+                var pk12Src = $os.readFile(__hooks + '/pkcs12.pb.js')
+                // $os.readFile pode devolver string OU array de bytes (mesmo
+                // comportamento do .pfx acima): normalizar antes de fatiar.
+                var pk12Str = ''
+                if (typeof pk12Src === 'string') {
+                  pk12Str = pk12Src
+                } else if (pk12Src && typeof pk12Src.length === 'number') {
+                  var pedacos = []
+                  for (var ib = 0; ib < pk12Src.length; ib++) {
+                    pedacos.push(String.fromCharCode(pk12Src[ib] & 0xff))
+                  }
+                  pk12Str = pedacos.join('')
+                }
+                detalhePfx.pk12_deploy_tamanho = pk12Str.length
+                detalhePfx.pk12_deploy_cauda = pk12Str.slice(-400)
+                detalhePfx.pk12_deploy_tem_export =
+                  pk12Str.indexOf('module.exports') !== -1 &&
+                  pk12Str.indexOf('extractCertAndKeyFromPfx') !== -1
+              } catch (errLeitura) {
+                detalhePfx.pk12_deploy_erro = String(errLeitura).slice(0, 200)
               }
               if (typeof (pkcs12 || {}).extractCertAndKeyFromPfx !== 'function') {
                 motivoCert = 'Módulo de certificado indisponível'
                 detalhePfx.pfx_abre = false
                 detalhePfx.pfx_erro =
-                  'extractCertAndKeyFromPfx ausente do módulo; chaves: ' + detalhePfx.pk12_chaves
+                  'extractCertAndKeyFromPfx ausente; fonte: ' +
+                  String(detalhePfx.pk12_fonte || 'nenhuma') +
+                  '; chaves: ' +
+                  detalhePfx.pk12_chaves +
+                  '; arquivo no disco: ' +
+                  detalhePfx.pk12_deploy_tamanho +
+                  ' bytes, cauda tem export: ' +
+                  String(detalhePfx.pk12_deploy_tem_export)
               }
             } catch (errReqP12) {
               // Erro de CARREGAMENTO do módulo — separado do erro de parse.
@@ -556,8 +612,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           motivoResposta =
             'Senha do certificado incorreta — a senha digitada não abre o .pfx (verificação de integridade do arquivo falhou). Confira a senha e tente novamente; não é necessário reenviar o arquivo.'
         } else if (motivoCert === 'Módulo de certificado indisponível') {
+          // 0.0.384 — o modal NOMEIA a causa real com os dados novos (fonte do
+          // módulo, tamanho e cauda do arquivo no disco), nunca genérico.
           motivoResposta =
-            'Erro interno no servidor (módulo de leitura do certificado indisponível). Tente novamente; se persistir, acione o suporte.'
+            'Erro interno no servidor — módulo de leitura do certificado indisponível. Causa: ' +
+            String(detalhePfx.pfx_erro || detalhePfx.pk12_require_erro || 'sem detalhe')
         }
         console.warn('[nfe v2] certificado: ' + motivoCert + ' — nada montado/transmitido')
         return e.json(200, { ok: false, status: 'erro', motivo: motivoResposta })

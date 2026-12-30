@@ -1625,7 +1625,33 @@ function hexToBytesArr(hexStr) {
 // o wrapper do require normalize/substitua o objeto literal.
 var pkcs12Exports = {}
 pkcs12Exports.extractCertAndKeyFromPfx = extractCertAndKeyFromPfx
+// 0.0.384 — self-test de carregamento: roda UMA vez, no fim do módulo, para
+// provar que o arquivo inteiro chegou ao disco sem truncar (os vetores batem
+// só se TODAS as funções acima foram definidas). Falha vira apenas um log —
+// NUNCA lança, para não quebrar o require do hook em runtime.
+try {
+  var pk12Falhas = pkcs12SelfTest()
+  if (pk12Falhas && pk12Falhas.length > 0) {
+    console.log('[pkcs12] SELFTEST FALHOU (' + pk12Falhas.length + '): ' + pk12Falhas.join('; '))
+  } else {
+    console.log('[pkcs12] selftest ok — módulo completo carregado')
+  }
+} catch (errSelfTestP12) {
+  console.log('[pkcs12] selftest lançou — ' + String(errSelfTestP12))
+}
 module.exports = pkcs12Exports
+// 0.0.384 — FIX ROBUSTO (hipótese 2): o require devolveu objeto VAZIO na
+// execução de 30/12 (pk12_chaves='') mesmo com este arquivo correto no fonte.
+// Registrar o objeto também no globalThis: o hook prefere esta referência
+// (sobrevive a qualquer normalização do objeto devolvido pelo require) e
+// grava pk12_fonte na EVIDENCIA. goja moderno (PocketBase v0.36) tem globalThis.
+try {
+  if (typeof globalThis !== 'undefined' && globalThis) {
+    globalThis.__pkcs12Exports = pkcs12Exports
+  }
+} catch (errGlobalP12) {
+  console.log('[pkcs12] globalThis indisponível — ' + String(errGlobalP12))
+}
 // 0.0.381 — o erro de runtime nomeou exatamente este membro. O hook agora lê as
 // chaves do objeto exportado e grava na EVIDENCIA (pk12_chaves), e o hook e o
 // módulo se resolvem por fallback (module.exports / pkcs12Exports) se o membro
