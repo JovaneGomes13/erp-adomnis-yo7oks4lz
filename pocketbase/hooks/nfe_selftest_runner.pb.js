@@ -74,6 +74,37 @@ cronAdd('nfe-selftest-runner', '* * * * *', () => {
     try {
       if (raw) console.log('[selftest-runner] RAW=' + raw)
     } catch (e2) {}
+    // UMA linha do nfe_diag POR ETAPA: motivo no campo exit (curto, não
+    // truncado pela leitura da plataforma), detalhe completo no detail
+    try {
+      var etapasArr = (parsed && parsed.etapas) || []
+      for (var ie = 0; ie < etapasArr.length; ie++) {
+        var et = etapasArr[ie]
+        var recEt = new Record($app.findCollectionByNameOrId('nfe_diag'))
+        recEt.set('company', '59z0ig6ebknsxgd')
+        recEt.set('test', 'selftest-etapa-' + String(et.etapa || ie + 1))
+        recEt.set('status', et.ok ? 'info' : 'erro')
+        recEt.set('verdict', et.ok ? 'ok' : 'erro')
+        var exitTxt =
+          'etapa ' +
+          String(et.etapa) +
+          ' ok=' +
+          String(et.ok) +
+          ' | ' +
+          String(et.motivo || '(sem motivo — ok)')
+        recEt.set('exit', exitTxt.slice(0, 300))
+        var detTxt = ''
+        try {
+          detTxt = JSON.stringify(et.detalhe || {})
+        } catch (eDet) {
+          detTxt = ''
+        }
+        recEt.set('detail', detTxt.slice(0, 8000))
+        $app.save(recEt)
+      }
+    } catch (eEtapas) {
+      console.log('[selftest-runner] falha ao gravar etapas no nfe_diag: ' + String(eEtapas))
+    }
   } catch (errRun) {
     console.error('[selftest-runner] erro: ' + String(errRun))
   }
