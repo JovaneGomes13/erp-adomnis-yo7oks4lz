@@ -6,11 +6,9 @@
 // (módulo de build/frontend, sem exports — não é carregável pela VM).
 //
 // Ajustes em relação à origem: exporta `extractCertAndKeyFromPfx` via
-// module.exports — e o require no hook usa caminho ABSOLUTO
-// (require(__hooks + '/pkcs12.pb.js')): caminho relativo resolve contra o CWD
-// do processo PocketBase, não contra pb_hooks, e morre com "Invalid module".
-// Também VERIFICA o MAC do PKCS#12 antes do parse, para distinguir senha
-// errada de arquivo corrompido.
+// module.exports e registra globalThis.__pkcs12Exports (chave de cascata usada
+// pelo hook v2 de transmissão de NFe). Também VERIFICA o MAC do PKCS#12 antes
+// do parse, para distinguir senha errada de arquivo corrompido.
 // (extração de certificado X.509 + chave privada RSA de .pfx A1 ICP-Brasil,
 // usada na assinatura XMLDSig da NFe). Substitui a chamada ao executável
 // `openssl`, que não existe na VM do Skip Cloud.

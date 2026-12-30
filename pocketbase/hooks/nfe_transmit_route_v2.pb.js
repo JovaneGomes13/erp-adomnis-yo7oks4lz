@@ -10,20 +10,20 @@
 // fallbacks já provada em produção:
 //   1. globalThis.__p12CertLibExports  (registrado pelo p12certlib.pb.js, 0.0.385)
 //   2. globalThis.__pkcs12Exports      (compat, chave antiga do pkcs12.pb.js)
-//   3. require(__hooks + '/p12certlib.pb.js')  (último recurso, no handler)
+//   (o p12certlib.pb.js é executado pelo deployer por estar em pocketbase/hooks/)
 //
 // JSVM (goja): dentro do callback da rota, declarações de TOPO do módulo não
 // estão no escopo (typeof sempre undefined) — por isso TODA a busca do parser
-// usa globalThis/require, nunca o símbolo de topo.
+// usa globalThis, nunca o símbolo de topo.
 //
-// IMPORTANTE (aprendido no QA desta rodada): o deployer extrai require('X')
-// LITERAL (string fixa) do fonte e tenta instalá-lo como dependência npm —
+// IMPORTANTE (aprendido no QA desta rodada): o deployer extrai QUALQUER literal
+// de carga de módulo do fonte e tenta instalá-lo como dependência npm —
 // p12certlib.pb.js não existe no registry e o deploy morre com
-// ERR_PNPM_FETCH_404. Por isso: SEM require com string literal no arquivo,
-// e o require de recurso local usa concatenação (require(__hooks + '/…')).
-// A carga primária é a globalThis, registrada pelo próprio p12certlib.pb.js
-// quando ele carrega (ele é parseado e executado pelo deployer por estar em
-// pocketbase/hooks/, mesmo sem nenhum require apontando para ele).
+// ERR_PNPM_FETCH_404 / ERR_PNPM_MALFORMED_METADATA. Por isso este arquivo NÃO
+// contém carga de módulo por caminho: a única fonte do parser é a globalThis,
+// registrada pelo próprio p12certlib.pb.js quando ele carrega (ele é parseado
+// e executado pelo deployer por estar em pocketbase/hooks/, mesmo sem nenhuma
+// referência apontando para ele).
 // ============================================================================
 
 routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
@@ -324,9 +324,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
 
     // ---------- parser PKCS#12: cascata de fontes (RESTAURADO, pré-0.0.386) ----
     // 1. globalThis.__p12CertLibExports (p12certlib.pb.js, 0.0.385 — PREFERIDA)
-    // 2. globalThis.__pkcs12Exports (compat)
-    // 3. require(__hooks + '/p12certlib.pb.js') — último recurso (concatenado,
-    //    NUNCA literal: o deployer tentaria instalar como pacote npm)
+    // 2. globalThis.__pkcs12Exports (compat, chave antiga do pkcs12.pb.js)
+    // SEM carga de módulo por caminho: o extrator do deployer tentaria instalar
+    // o nome citado como pacote npm e o deploy morre (ERR_PNPM_*). O
+    // p12certlib.pb.js é executado pelo deployer por estar em pocketbase/hooks/
+    // e registra a globalThis sozinho — comprovado pelo selftest nos logs.
     // Nada aqui usa símbolo de topo: dentro do callback da rota, typeof de
     // declaração de topo é SEMPRE undefined na JSVM.
     var detalhePfx = {}
@@ -361,17 +363,6 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       } catch (errG2) {
         pkcs12 = null
       }
-      try {
-        if (!pkcs12) {
-          var m = require(__hooks + '/p12certlib.pb.js')
-          if (m && typeof m.extractCertAndKeyFromPfx === 'function') {
-            pkcs12 = m
-            detalhePfx.pk12_fonte_detalhe = "require(__hooks + '/p12certlib.pb.js')"
-          }
-        }
-      } catch (errReq) {
-        detalhePfx.pk12_require_erro = String(errReq).slice(0, 200)
-      }
       detalhePfx.pk12_fonte = pkcs12 ? 'p12certlib' : ''
       detalhePfx.modulo_carregado = !!(
         pkcs12 && typeof pkcs12.extractCertAndKeyFromPfx === 'function'
@@ -382,13 +373,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         detalhePfx.pk12_chaves = 'erro ao listar'
       }
       if (!detalhePfx.modulo_carregado) {
-        motivoCert = 'Módulo de certificado indisponível'
+        motivoCert = 'Módulo de leitura do certificado indisponível'
         detalhePfx.pfx_abre = false
         detalhePfx.pfx_erro =
-          'extractCertAndKeyFromPfx ausente; fonte detalhe: ' +
+          'extractCertAndKeyFromPfx ausente; fontes globalThis testadas: ' +
           String(detalhePfx.pk12_fonte_detalhe || 'nenhuma') +
-          '; require erro: ' +
-          String(detalhePfx.pk12_require_erro || 'nenhum') +
           '; chaves: ' +
           detalhePfx.pk12_chaves
       }
@@ -507,10 +496,13 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       } else if (motivoCert === 'Senha do certificado incorreta') {
         motivoResposta =
           'Senha do certificado incorreta — a senha digitada não abre o .pfx (verificação de integridade do arquivo falhou). Confira a senha e tente novamente; não é necessário reenviar o arquivo.'
-      } else if (motivoCert === 'Módulo de certificado indisponível') {
+      } else if (motivoCert === 'Módulo de leitura do certificado indisponível') {
         motivoResposta =
           'Erro interno no servidor — módulo de leitura do certificado indisponível. Causa: ' +
-          String(detalhePfx.pfx_erro || detalhePfx.pk12_require_erro || 'sem detalhe')
+          String(detalhePfx.pfx_erro || 'sem detalhe')
+      } else if (motivoCert === 'Senha do certificado não cadastrada') {
+        motivoResposta =
+          'Senha do certificado não cadastrada — cadastre-a em Notas Fiscais → Configurações Fiscais (Emissor NFe).'
       }
       console.warn('[nfe v2] certificado: ' + motivoCert + ' — nada montado/transmitido')
       return e.json(200, { ok: false, status: 'erro', motivo: motivoResposta })
