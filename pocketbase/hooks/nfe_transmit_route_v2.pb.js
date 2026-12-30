@@ -403,6 +403,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             // senha errada (MAC check falha ⇒ "Senha errada do certificado") de
             // qualquer outra falha de estrutura DER ("PFX não abre").
             var pkcs12 = null
+            var senhaErradaEmAlgumaTentativa = false
             var toBytesPfx = function (raw) {
               if (typeof raw === 'string') {
                 var outP = new Array(raw.length)
@@ -412,11 +413,18 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               return raw
             }
             try {
-              pkcs12 = require('./pkcs12.pb.js')
+              // Caminho ABSOLUTO via __hooks: require relativo ('./pkcs12.pb.js')
+              // resolve contra o CWD do processo PocketBase, não contra pb_hooks,
+              // e morre com "Invalid module" (docs: js-overview #relative-paths).
+              pkcs12 = require(__hooks + '/pkcs12.pb.js')
+              detalhePfx.modulo_carregado = true
             } catch (errReqP12) {
-              motivoCert = 'PFX não abre'
+              // Erro de CARREGAMENTO do módulo — separado do erro de parse.
+              motivoCert = 'Módulo de certificado indisponível'
+              detalhePfx.pfx_abre = false
+              detalhePfx.modulo_carregado = false
               detalhePfx.pfx_erro =
-                'módulo pkcs12.pb.js indisponível: ' + String(errReqP12).slice(0, 150)
+                'falha ao carregar módulo pkcs12.pb.js: ' + String(errReqP12).slice(0, 200)
             }
             var ultimoErroPfx = ''
             for (var ti = 0; ti < TENTATIVAS_SENHA.length && !certAbertoOk && !motivoCert; ti++) {
@@ -449,16 +457,24 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               } catch (errPfx) {
                 var msgPfx = String(errPfx && errPfx.message ? errPfx.message : errPfx)
                 ultimoErroPfx = msgPfx
+                if (msgPfx.indexOf('Senha errada') === 0) {
+                  // MAC do PKCS#12 não confere com ESTA senha — mas a cascata
+                  // tenta a próxima fonte antes de falhar de verdade.
+                  senhaErradaEmAlgumaTentativa = true
+                }
                 console.log(
                   '[nfe v2] certificado: tentativa senha (' + tent.fonte + ') falhou — ' + msgPfx,
                 )
               }
             }
             if (!motivoCert && !certAbertoOk) {
-              // O parser puro NÃO verifica o MAC do PKCS#12: senha errada estoura
-              // como erro de estrutura DER, indistinguível de arquivo corrompido —
-              // motivo único nomeado (item 6 da fatia: "senão use um motivo claro").
-              motivoCert = 'PFX não abre'
+              // Falha de estrutura DER ou extração sem cert/chave — o parser agora
+              // distingue senha errada (MAC não confere) destas falhas aqui.
+              // Se TODAS as tentativas bateram no MAC, o problema é a senha, não
+              // o arquivo (não pede reenvio do .pfx).
+              motivoCert = senhaErradaEmAlgumaTentativa
+                ? 'Senha do certificado incorreta'
+                : 'PFX não abre'
               detalhePfx.pfx_abre = false
               detalhePfx.chave_privada_presente = false
               detalhePfx.certificado_presente = false
@@ -521,6 +537,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         } else if (motivoCert === 'PFX não abre') {
           motivoResposta =
             'PFX não abre — o arquivo do certificado não pôde ser lido (estrutura inválida ou corrompida). Reenvie o .pfx em Notas Fiscais → Configurações Fiscais (Emissor NFe).'
+        } else if (motivoCert === 'Senha do certificado incorreta') {
+          motivoResposta =
+            'Senha do certificado incorreta — a senha digitada não abre o .pfx (verificação de integridade do arquivo falhou). Confira a senha e tente novamente; não é necessário reenviar o arquivo.'
+        } else if (motivoCert === 'Módulo de certificado indisponível') {
+          motivoResposta =
+            'Erro interno no servidor (módulo de leitura do certificado indisponível). Tente novamente; se persistir, acione o suporte.'
         }
         console.warn('[nfe v2] certificado: ' + motivoCert + ' — nada montado/transmitido')
         return e.json(200, { ok: false, status: 'erro', motivo: motivoResposta })

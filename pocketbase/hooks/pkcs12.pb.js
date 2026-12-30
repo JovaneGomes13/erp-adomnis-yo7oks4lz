@@ -5,8 +5,12 @@
 // hooks do PocketBase. Origem/referência: pocketbase/hooks/pkcs12.js
 // (módulo de build/frontend, sem exports — não é carregável pela VM).
 //
-// Único ajuste em relação à origem: exporta `extractCertAndKeyFromPfx` via
-// module.exports, para que hooks .pb.js possam reutilizar o parser
+// Ajustes em relação à origem: exporta `extractCertAndKeyFromPfx` via
+// module.exports — e o require no hook usa caminho ABSOLUTO
+// (require(__hooks + '/pkcs12.pb.js')): caminho relativo resolve contra o CWD
+// do processo PocketBase, não contra pb_hooks, e morre com "Invalid module".
+// Também VERIFICA o MAC do PKCS#12 antes do parse, para distinguir senha
+// errada de arquivo corrompido.
 // (extração de certificado X.509 + chave privada RSA de .pfx A1 ICP-Brasil,
 // usada na assinatura XMLDSig da NFe). Substitui a chamada ao executável
 // `openssl`, que não existe na VM do Skip Cloud.
@@ -1297,16 +1301,97 @@ function collectSafeBags(der, bagEls, certs, setKeyInfo) {
 // complexas).
 let passwordGlobal = ''
 
+// --- MAC do PKCS#12 (RFC 7292 §4): distingue senha errada de corrompido -----
+
+function macHashSpecOf(oid) {
+  if (oid === '1.3.14.3.2.26' || oid === '1.2.840.113549.2.7')
+    return { fn: sha1RawBytes, u: 20, v: 64 }
+  if (oid === '2.16.840.1.101.3.4.2.1') return { fn: sha256RawBytes, u: 32, v: 64 }
+  if (oid === '1.2.840.113549.2.5') return { fn: md5RawBytes, u: 16, v: 64 }
+  return null
+}
+
+function verifyPfxMacOrThrow(der, password) {
+  const top = asn1Read(der, 0)
+  if (top.tag !== 0x30) throw new Error('Arquivo .pfx não é um PKCS#12 válido (DER).')
+  const topKids = asn1Children(der, top)
+  if (topKids.length < 3) return // sem macData: nada a verificar
+  let md
+  try {
+    md = asn1Children(der, topKids[2])
+  } catch (errMac1) {
+    return
+  }
+  if (md.length < 2) return
+  let di
+  try {
+    di = asn1Children(der, md[0])
+  } catch (errMac2) {
+    return
+  }
+  if (di.length < 2) return
+  const spec = macHashSpecOf(asn1OidToString(der, di[0]))
+  if (!spec) return // MAC exótico: deixa o parse nomear o problema real
+  const macSalt = asn1BytesOf(der, md[1])
+  const iters = md.length > 2 ? readAsn1Int(der, md[2]) : 1
+  // Entrada do MAC (RFC 7292 §4): o conteúdo do authSafe — o valor do [0]
+  // EXPLICIT do ContentInfo (o OCTET STRING do AuthenticatedSafe no caso
+  // padrão "data"). asn1BytesOf direto: OCTET STRING primitivo não tem filhos.
+  const authSafeKids = asn1Children(der, topKids[1])
+  if (authSafeKids.length < 2) return
+  const contentKids = asn1Children(der, authSafeKids[1])
+  if (contentKids.length === 0) return
+  const macInput = asn1BytesOf(der, contentKids[0])
+  if (macInput.length === 0) return
+  // iters absurdo = arquivo malformado; não travar a rota por causa dele
+  if (!(iters >= 1) || iters > 10000000) return
+  const macKey = pkcs12Kdf(
+    spec.fn,
+    spec.u,
+    spec.v,
+    3,
+    String(password || ''),
+    macSalt,
+    iters,
+    spec.u,
+  )
+  const calc = hmacHash(spec.fn, spec.v, macKey, macInput)
+  if (hexOf(calc) !== hexOf(asn1BytesOf(der, di[1]))) {
+    throw new Error('Senha errada do certificado (MAC do PKCS#12 não confere).')
+  }
+}
+
 function extractCertAndKeyFromPfx(pfxBytes, password) {
   passwordGlobal = String(password || '')
-  const res = readPfx(pfxBytes, passwordGlobal)
-  if (!res.keyInfoBytes) {
-    throw new Error('Chave privada não encontrada no arquivo .pfx.')
+  const pfxDer = []
+  for (let i = 0; i < pfxBytes.length; i++) pfxDer.push(pfxBytes[i] & 0xff)
+  // O parse é a autoridade: roda primeiro e o MAC serve só para NOMEAR o erro
+  // quando o parse já falhou (nunca rejeita uma senha que o parse aceitaria).
+  let macErro = ''
+  try {
+    verifyPfxMacOrThrow(pfxDer, passwordGlobal)
+  } catch (errMac) {
+    macErro = String(errMac && errMac.message ? errMac.message : errMac)
   }
-  if (!res.certs.length) {
-    throw new Error('Certificado X.509 não encontrado no arquivo .pfx.')
+  try {
+    const res = readPfx(pfxDer, passwordGlobal)
+    if (!res.keyInfoBytes) {
+      throw new Error('Chave privada não encontrada no arquivo .pfx.')
+    }
+    if (!res.certs.length) {
+      throw new Error('Certificado X.509 não encontrado no arquivo .pfx.')
+    }
+    return extractCertAndKeyResult(res)
+  } catch (errParse) {
+    if (macErro.indexOf('Senha errada') === 0) {
+      // MAC não confere ⇒ senha errada (o arquivo em si está íntegro).
+      throw new Error(macErro)
+    }
+    throw errParse
   }
+}
 
+function extractCertAndKeyResult(res) {
   // Casamento cert ↔ chave (RFC 5280): compara a chave pública do certificado
   // com a chave privada (n^e do RSA); cai para o primeiro cert quando não der.
   const keyPkcs8 = res.keyInfoBytes
