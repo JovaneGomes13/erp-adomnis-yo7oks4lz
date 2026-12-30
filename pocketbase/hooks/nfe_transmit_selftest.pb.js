@@ -536,6 +536,69 @@ routerAdd(
       return { ok: true, fonte: fonte, chaves: chaves }
     })
 
+    // 0.0.396 — PROVA: bytes do parser no disco, chaves de globalThis e o
+    // resultado do eval do candidato 1 (o único caminho que pode conter o
+    // parser). Motivos nomeados, sem adivinhação.
+    var fonteEtapa5 = ''
+    try {
+      var srcP12Len = -1
+      try {
+        var srcP12Raw2 = $os.readFile('pb_hooks/p12certlib_pb.pb.js')
+        var srcP12Txt2 = toTextoJs(srcP12Raw2)
+        srcP12Len = srcP12Txt2.length
+      } catch (errP12Len) {
+        srcP12Len = -2
+      }
+      var gk = []
+      try {
+        var ksGk = Object.keys(globalThis || {})
+        for (var igk = 0; igk < ksGk.length; igk++) {
+          if (ksGk[igk].indexOf('p12') >= 0 || ksGk[igk].indexOf('pkcs') >= 0) gk.push(ksGk[igk])
+        }
+      } catch (errGk) {}
+      var regPos = -1
+      var regCtxt = ''
+      if (srcP12Len > 100) {
+        try {
+          var srcP12Raw3 = $os.readFile('pb_hooks/p12certlib_pb.pb.js')
+          var srcP12Txt3 = toTextoJs(srcP12Raw3)
+          regPos = srcP12Txt3.indexOf('__p12CertLibExports')
+          if (regPos >= 0) regCtxt = srcP12Txt3.slice(Math.max(0, regPos - 120), regPos + 140)
+        } catch (errP12Idx) {}
+        try {
+          ;(0, eval)(srcP12Txt3)
+        } catch (errEv2) {}
+        var pos2 = -1
+        try {
+          pos2 = globalThis.__p12CertLibExports ? 1 : 0
+        } catch (errPos2) {
+          pos2 = -3
+        }
+        if (!pkcs12)
+          pkcs12 =
+            pos2 === 1 &&
+            globalThis.__p12CertLibExports &&
+            typeof globalThis.__p12CertLibExports.extractCertAndKeyFromPfx === 'function'
+              ? globalThis.__p12CertLibExports
+              : null
+        fonteEtapa5 =
+          'bytes=' +
+          String(srcP12Len) +
+          ' regPos=' +
+          String(regPos) +
+          ' pos=' +
+          String(pos2) +
+          ' globals=' +
+          gk.join('|')
+      } else {
+        fonteEtapa5 = 'bytes=' + String(srcP12Len) + ' globals=' + gk.join('|')
+      }
+      console.log('[nfe selftest] etapa5 prova: ' + fonteEtapa5)
+    } catch (errFonte) {
+      fonteEtapa5 = 'erro: ' + String(errFonte).slice(0, 120)
+    }
+    console.log('[nfe selftest] etapa5 resultado: pkcs12=' + String(!!pkcs12) + ' | ' + fonteEtapa5)
+
     // ---------- etapa 5: abertura do .pfx (cascata de senhas) ----------
     var certAberto = null
     guard()
