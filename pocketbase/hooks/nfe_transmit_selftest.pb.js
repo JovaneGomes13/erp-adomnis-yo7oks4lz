@@ -344,9 +344,21 @@ routerAdd(
       try {
         var passwordEnc = String(cert.get('password_enc') || '')
         if (passwordEnc) {
-          var nomesSecret = ['NFS_E_CERT_SECRET', 'NFE_CERT_SECRET']
+          // __fallback__ NÃO é um secret cadastrado: é a chave de fallback fixa
+          // 'adomnis-nfse-cert-v1' que o hook gravador (on_nfse_certificate_write.js)
+          // usa QUANDO o secret NFS_E_CERT_SECRET não existe — com a MESMA
+          // derivação sha256(s+':nfse-cert-a1').slice(0,32). O fallback direto
+          // (a chave crua como senha) é coberto pela derivação 'secret direto'.
+          var nomesSecret = ['NFS_E_CERT_SECRET', 'NFE_CERT_SECRET', '__fallback__']
           for (var ns = 0; ns < nomesSecret.length; ns++) {
-            var secretRaw = $secrets.has(nomesSecret[ns]) ? $secrets.get(nomesSecret[ns]) : ''
+            var rotuloSecret = nomesSecret[ns]
+            var secretRaw = ''
+            if (nomesSecret[ns] === '__fallback__') {
+              rotuloSecret = 'fallback adomnis-nfse-cert-v1'
+              secretRaw = 'adomnis-nfse-cert-v1'
+            } else {
+              secretRaw = $secrets.has(nomesSecret[ns]) ? $secrets.get(nomesSecret[ns]) : ''
+            }
             if (!secretRaw) continue
             var derivacoes = [
               {
@@ -365,7 +377,7 @@ routerAdd(
               }
               if (dec)
                 tentativas.push({
-                  fonte: 'registro (cifrada ' + nomesSecret[ns] + ', ' + derivacoes[dv].der + ')',
+                  fonte: 'registro (cifrada ' + rotuloSecret + ', ' + derivacoes[dv].der + ')',
                   valor: dec,
                 })
             }

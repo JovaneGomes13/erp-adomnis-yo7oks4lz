@@ -69,6 +69,11 @@ cronAdd('nfe-selftest-runner', '* * * * *', () => {
         res.raw_len +
         (res.erro ? ' erro=' + res.erro : ''),
     )
+    // relatório COMPLETO por etapa no log de hooks (o nfe_diag truncará na
+    // leitura da plataforma; o log carrega o JSON inteiro)
+    try {
+      if (raw) console.log('[selftest-runner] RAW=' + raw)
+    } catch (e2) {}
   } catch (errRun) {
     console.error('[selftest-runner] erro: ' + String(errRun))
   }

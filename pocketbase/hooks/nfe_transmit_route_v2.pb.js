@@ -29,7 +29,7 @@
 // MARCADOR DE VERSÃO (0.0.389): logado UMA vez no carregamento do arquivo —
 // qualquer execução da rota nos logs de hooks prova QUAL build está no ar
 // (fecha a dúvida de "código velho no runtime").
-console.log('[nfe v2] boot build 0.0.389-nfe-selftest — rota /backend/v1/nfe/transmit registrada')
+console.log('[nfe v2] boot build 0.0.391-fallback-senha — rota /backend/v1/nfe/transmit registrada')
 
 routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // 0.0.389b — SEM auth: selftest interno. Nunca transmitir à SEFAZ com esta flag.
@@ -171,7 +171,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         cNFCh
       return base43 + dvChaveAcesso(base43)
     }
-    console.log('[nfe v2] execução 0.0.389-nfe-selftest — helpers=' + fonteHelpersV2)
+    console.log('[nfe v2] execução 0.0.391-fallback-senha — helpers=' + fonteHelpersV2)
     // EVIDENCIA de versão (nfe_diag): registra o build em execução
     try {
       const colDg = $app.findCollectionByNameOrId('nfe_diag')
@@ -397,11 +397,22 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         // sha256(secret+':nfse-cert-a1') OU sha256(secret) OU o secret direto,
         // e ambos os nomes de secret (NFS_E_CERT_SECRET oficial,
         // NFE_CERT_SECRET de versões antigas).
-        const nomesSecretV2 = ['NFS_E_CERT_SECRET', 'NFE_CERT_SECRET']
+        // __fallback__ NÃO é um secret cadastrado: é a chave de fallback fixa
+        // 'adomnis-nfse-cert-v1' que o hook gravador (on_nfse_certificate_write.js)
+        // usa QUANDO o secret NFS_E_CERT_SECRET não existe — com a MESMA derivação
+        // sha256(s+':nfse-cert-a1').slice(0,32). O fallback direto (a chave crua
+        // como senha) é coberto pela derivação 'secret direto'.
+        const nomesSecretV2 = ['NFS_E_CERT_SECRET', 'NFE_CERT_SECRET', '__fallback__']
         for (var nsV2 = 0; nsV2 < nomesSecretV2.length; nsV2++) {
-          const secretRaw = $secrets.has(nomesSecretV2[nsV2])
-            ? $secrets.get(nomesSecretV2[nsV2])
-            : ''
+          var rotuloSecretV2 = nomesSecretV2[nsV2]
+          var secretRawV2 = ''
+          if (nomesSecretV2[nsV2] === '__fallback__') {
+            rotuloSecretV2 = 'fallback adomnis-nfse-cert-v1'
+            secretRawV2 = 'adomnis-nfse-cert-v1'
+          } else {
+            secretRawV2 = $secrets.has(nomesSecretV2[nsV2]) ? $secrets.get(nomesSecretV2[nsV2]) : ''
+          }
+          const secretRaw = secretRawV2
           if (!secretRaw) continue
           var derivacoesV2 = [
             {
@@ -421,8 +432,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             if (decV2) {
               senhaDecifrada = decV2
               TENTATIVAS_SENHA.push({
-                fonte:
-                  'registro (cifrada ' + nomesSecretV2[nsV2] + ', ' + derivacoesV2[dvV2].der + ')',
+                fonte: 'registro (cifrada ' + rotuloSecretV2 + ', ' + derivacoesV2[dvV2].der + ')',
                 valor: decV2,
               })
             }
