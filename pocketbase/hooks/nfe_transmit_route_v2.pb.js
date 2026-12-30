@@ -244,6 +244,190 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       return e.json(200, { ok: false, motivo: 'Falha ao ler venda/empresa: ' + String(err) })
     }
 
+    // ---------- Peça 2a — Certificado A1: carregar, decifrar, abrir o .pfx ----
+    // Roda ANTES da montagem do envelope. Sem certificado kind='nfe' a rota
+    // aborta com motivo nomeado ("certificado ausente"); com o .pfx aberto
+    // grava EVIDENCIA do que foi extraído (chave privada? certificado? tamanhos)
+    // e segue o fluxo normal ("montado") como antes. NADA é assinado aqui.
+    var senhaCert = ''
+    var certAbertoOk = false
+    {
+      var motivoCert = ''
+      var detalhePfx = {}
+      var buscaCert = []
+      try {
+        buscaCert = $app.findRecordsByFilter(
+          'nfse_certificates',
+          'company = {:c} && kind = "nfe"',
+          '-updated',
+          1,
+          0,
+          { c: companyId },
+        )
+      } catch (errCertBusca) {
+        motivoCert = 'Falha ao buscar o certificado da empresa: ' + String(errCertBusca)
+      }
+      if (!motivoCert && buscaCert.length === 0) {
+        motivoCert = 'Certificado ausente'
+      }
+      if (!motivoCert) {
+        var certRec = buscaCert[0]
+        var certFile = String(certRec.get('cert_file') || '')
+        if (!certFile) motivoCert = 'Certificado sem arquivo .pfx'
+        if (!motivoCert) {
+          var passwordEnc = String(certRec.get('password_enc') || '')
+          if (!passwordEnc) motivoCert = 'Senha do certificado não cadastrada'
+          if (!motivoCert) {
+            // Decifra a senha — MESMO mecanismo de nfe_emitter_route.pb.js /
+            // nfse_transmit_route.pb.js: sha256(segredo + ':nfse-cert-a1')
+            // slice(0,32) como chave AES-32 do $security.decrypt.
+            var secretRaw = 'adomnis-nfse-cert-v1'
+            try {
+              if ($secrets.has('NFS_E_CERT_SECRET')) secretRaw = $secrets.get('NFS_E_CERT_SECRET')
+            } catch (errSecret) {
+              console.log('[nfe v2] NFS_E_CERT_SECRET indisponível — ' + String(errSecret))
+            }
+            try {
+              senhaCert = String(
+                $security.decrypt(
+                  passwordEnc,
+                  String($security.sha256(secretRaw + ':nfse-cert-a1') || '').slice(0, 32),
+                ),
+              )
+            } catch (errDec) {
+              motivoCert = 'Falha ao decifrar a senha do certificado'
+              detalhePfx.decrypt_erro = String(errDec).slice(0, 200)
+            }
+            if (!motivoCert && !senhaCert) {
+              motivoCert = 'Senha do certificado decifrada ficou vazia'
+            }
+          }
+        }
+        if (!motivoCert) {
+          // Lê o .pfx do storage — MESMAS convenções de caminho do
+          // nfe_emitter_route.pb.js (pb_data/storage/<colId>/<recId>/<arquivo>).
+          var colIdCert = ''
+          try {
+            colIdCert = String(certRec.collectionId || '')
+          } catch (_) {}
+          if (!colIdCert) {
+            try {
+              colIdCert = String(certRec.collection().id || '')
+            } catch (_) {}
+          }
+          var basePathCert = ''
+          try {
+            basePathCert = String(certRec.baseFilesPath() || '')
+          } catch (_) {}
+          var candsPfx = []
+          if (basePathCert) {
+            candsPfx.push('pb_data/' + basePathCert + '/' + certFile)
+            candsPfx.push(basePathCert + '/' + certFile)
+          }
+          if (colIdCert) {
+            candsPfx.push('pb_data/storage/' + colIdCert + '/' + certRec.id + '/' + certFile)
+          }
+          candsPfx.push('storage/' + certFile)
+          var pfxBytes = null
+          for (var ci2 = 0; ci2 < candsPfx.length && !pfxBytes; ci2++) {
+            try {
+              var b2 = $os.readFile(candsPfx[ci2])
+              if (b2 && (typeof b2.length !== 'number' || b2.length > 0)) {
+                pfxBytes = b2
+                detalhePfx.pfx_caminho = candsPfx[ci2]
+                detalhePfx.pfx_bytes = typeof b2.length === 'number' ? b2.length : -1
+              }
+            } catch (_) {}
+          }
+          if (!pfxBytes) motivoCert = 'Arquivo .pfx não encontrado no servidor'
+        }
+        if (!motivoCert) {
+          // Abre o .pfx com o parser puro (pkcs12.pb.js, criado na 0.0.375).
+          // Extração APENAS — nada é assinado nesta etapa. O parser distingue
+          // senha errada (MAC check falha ⇒ "Senha errada do certificado") de
+          // qualquer outra falha de estrutura DER ("PFX não abre").
+          try {
+            var pkcs12 = require('./pkcs12.pb.js')
+            var toBytesPfx = function (raw) {
+              if (typeof raw === 'string') {
+                var outP = new Array(raw.length)
+                for (var ip = 0; ip < raw.length; ip++) outP[ip] = raw.charCodeAt(ip) & 0xff
+                return outP
+              }
+              return raw
+            }
+            var extraido = pkcs12.extractCertAndKeyFromPfx(toBytesPfx(pfxBytes), senhaCert)
+            certAbertoOk = !!extraido && !!extraido.key && !!extraido.cert
+            detalhePfx.pfx_abre = certAbertoOk
+            detalhePfx.chave_privada_presente = !!(extraido && extraido.key)
+            detalhePfx.certificado_presente = !!(extraido && extraido.cert)
+            detalhePfx.chave_tamanho = extraido && extraido.key ? String(extraido.key).length : 0
+            detalhePfx.cert_tamanho = extraido && extraido.cert ? String(extraido.cert).length : 0
+            detalhePfx.chave_formato_pem = !!(extraido && extraido.key)
+              ? String(extraido.key).indexOf('-----BEGIN') === 0
+              : false
+            detalhePfx.cert_formato_pem = !!(extraido && extraido.cert)
+              ? String(extraido.cert).indexOf('-----BEGIN CERTIFICATE') === 0
+              : false
+          } catch (errPfx) {
+            var msgPfx = String(errPfx && errPfx.message ? errPfx.message : errPfx)
+            // O parser puro NÃO verifica o MAC do PKCS#12: senha errada estoura
+            // como erro de estrutura DER, indistinguível de arquivo corrompido —
+            // motivo único nomeado (item 6 da fatia: "senão use um motivo claro").
+            motivoCert = 'PFX não abre'
+            detalhePfx.pfx_abre = false
+            detalhePfx.chave_privada_presente = false
+            detalhePfx.certificado_presente = false
+            detalhePfx.pfx_erro = msgPfx.slice(0, 200)
+          }
+          // Campos extraídos mas incompletos (não deveria ocorrer — extractCertAndKeyFromPfx
+          // lança quando falta chave/cert): mesmo motivo nomeado.
+          if (!motivoCert && !certAbertoOk) {
+            motivoCert = 'PFX não abre'
+            detalhePfx.pfx_erro =
+              'extração sem ' +
+              (detalhePfx.chave_privada_presente ? 'certificado' : 'chave privada')
+          }
+        }
+      }
+
+      // EVIDENCIA no nfe_diag (mesma coleção/mechanismo das demais etapas).
+      try {
+        var diagColC = $app.findCollectionByNameOrId('nfe_diag')
+        var diagC = new Record(diagColC)
+        diagC.set('company', companyId)
+        diagC.set('test', 'EVIDENCIA certificado (etapa: certificado)')
+        diagC.set('status', motivoCert ? 'erro' : 'info')
+        diagC.set('verdict', motivoCert ? 'erro' : 'ok')
+        diagC.set('exit', motivoCert || 'pfx aberto e campos extraídos')
+        diagC.set('detail', JSON.stringify(detalhePfx))
+        $app.save(diagC)
+      } catch (errDiagC) {
+        console.error('[nfe v2] falha ao gravar EVIDENCIA certificado: ' + String(errDiagC))
+      }
+
+      if (motivoCert) {
+        // Motivo NOMEADO para o modal (responde via JSON {ok:false,motivo}).
+        var motivoResposta = motivoCert
+        if (motivoCert === 'Certificado ausente') {
+          motivoResposta =
+            'Certificado ausente — nenhum certificado digital A1 (NFe) cadastrado para esta empresa. Cadastre-o em Notas Fiscais → Configurações Fiscais (Emissor NFe).'
+        } else if (motivoCert === 'PFX não abre') {
+          motivoResposta =
+            'PFX não abre — o arquivo do certificado não pôde ser lido (estrutura inválida ou corrompida). Reenvie o .pfx em Notas Fiscais → Configurações Fiscais (Emissor NFe).'
+        }
+        console.warn('[nfe v2] certificado: ' + motivoCert + ' — nada montado/transmitido')
+        return e.json(200, { ok: false, status: 'erro', motivo: motivoResposta })
+      }
+      console.log(
+        '[nfe v2] certificado ok: chave_privada=' +
+          detalhePfx.chave_privada_presente +
+          ' certificado=' +
+          detalhePfx.certificado_presente +
+          ' (nada assinado ainda)',
+      )
+    }
+
     // Número e série: nota já existente da venda tem prioridade; senão, configuração do emissor.
     const serieBruta = existing ? existing.get('series') : emitter ? emitter.get('serie') : 1
     const nNFBruto = existing
