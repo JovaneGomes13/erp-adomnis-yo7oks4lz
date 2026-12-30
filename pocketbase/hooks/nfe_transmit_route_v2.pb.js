@@ -26,6 +26,11 @@
 // referência apontando para ele).
 // ============================================================================
 
+// MARCADOR DE VERSÃO (0.0.389): logado UMA vez no carregamento do arquivo —
+// qualquer execução da rota nos logs de hooks prova QUAL build está no ar
+// (fecha a dúvida de "código velho no runtime").
+console.log('[nfe v2] boot build 0.0.389-nfe-selftest — rota /backend/v1/nfe/transmit registrada')
+
 routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
   // 0.0.370 — captura universal: QUALQUER exceção não tratada (ReferenceError,
   // TypeError, falha de rede…) responde JSON { ok:false, motivo } em vez do
@@ -112,13 +117,35 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       var dv = 11 - (sum % 11)
       return String(dv > 9 ? 0 : dv)
     }
+    // 0.0.389 — buildAccessKey agora vem das helpers compartilhadas
+    // (nfe_shared_helpers.pb.js via globalThis.__nfeSharedHelpers), que recebem
+    // o CNPJ explícito (sem closure do escopo da rota). A chamada de 8 args em
+    // :922 foi reescrita (7º arg era o problema da 0.0.386-0.0.388).
+    var H = null
+    var fonteHelpersV2 = ''
+    try {
+      if (
+        globalThis &&
+        globalThis.__nfeSharedHelpers &&
+        typeof globalThis.__nfeSharedHelpers.montarEnvelope400 === 'function'
+      ) {
+        H = globalThis.__nfeSharedHelpers
+        fonteHelpersV2 = 'globalThis.__nfeSharedHelpers'
+      }
+    } catch (errHelpersV2) {
+      H = null
+      fonteHelpersV2 = 'erro: ' + String(errHelpersV2)
+    }
     var buildAccessKeyHook = function (cUFv, yyV, modeloV, serieV, nNFv, tpEmisV, tipoV, cNFV) {
+      // Compat 8-args: o 7º arg (tipoV) é ignorado; CNPJ vem do escopo (cnpj).
+      if (H && typeof H.buildAccessKey === 'function') {
+        return H.buildAccessKey(cUFv, yyV, modeloV, serieV, nNFv, tpEmisV, cnpj)
+      }
+      // Fallback local (mesma lógica, sem referência a tipoV fora de escopo).
       const agoraCh = new Date()
       const mmCh = ('0' + (agoraCh.getMonth() + 1)).slice(-2)
-      const cNFCh =
-        cNFV && onlyDigits(cNFV).length > 1
-          ? onlyDigits(cNFV).slice(-8)
-          : String(Math.floor(Math.random() * 100000000)).padStart(8, '0')
+      let cNFCh = String(Math.floor(Math.random() * 100000000))
+      while (cNFCh.length < 8) cNFCh = '0' + cNFCh
       const base43 =
         padEsq(cUFv, 2) +
         padEsq(yyV, 2) +
@@ -131,13 +158,23 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         cNFCh
       return base43 + dvChaveAcesso(base43)
     }
-    // 7º parâmetro (tipoV) permanece na assinatura por compat com a chamada de
-    // 8 args em :922, mas NÃO é referenciado aqui fora — na JSVM, tipoV só
-    // existe dentro do escopo de buildAccessKeyHook; referenciá-lo fora lança
-    // ReferenceError e aborta a montagem da NFe.
+    console.log('[nfe v2] execução 0.0.389-nfe-selftest — helpers=' + fonteHelpersV2)
+    // EVIDENCIA de versão (nfe_diag): registra o build em execução
+    try {
+      const colDg = $app.findCollectionByNameOrId('nfe_diag')
+      const recDg = new Record(colDg)
+      recDg.set('company', companyId)
+      recDg.set('test', 'EVIDENCIA versao')
+      recDg.set('status', 'info')
+      recDg.set('verdict', 'ok')
+      recDg.set('exit', 'ok')
+      recDg.set('detail', JSON.stringify({ build: '0.0.389-nfe-selftest' }))
+      $app.save(recDg)
+    } catch (_) {}
 
     // ---------- rede: leitura COMO TEXTO (a VM tem problemas de conversão com
     // corpo grande — nunca usar e.json/res.json direto em fontes externas) ----------
+    // 0.0.389 — helpers compartilhadas em nfe_shared_helpers.pb.js
 
     var httpGetText = function (url, timeoutMs) {
       var out = { status: 0, body: '' }
@@ -925,7 +962,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     const chave = buildAccessKeyHook(
       cUF,
       new Date().getFullYear().toString().slice(2),
-      uf === 'SP' ? '55' : '55',
+      '55',
       series,
       nNF,
       '1',
