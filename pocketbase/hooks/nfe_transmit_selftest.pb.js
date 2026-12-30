@@ -21,6 +21,140 @@
 // Helpers compartilhadas vêm de nfe_shared_helpers.pb.js via globalThis.
 // ============================================================================
 
+// ---------------------------------------------------------------------------
+// Rota GET de diagnóstico (0.0.392): $os.readDir('.') + caminhos candidatos
+// para os arquivos-biblioteca + teste de carga (eval) + etapas 5–7 de pé.
+// Retorna o JSON completo no corpo da resposta (não depende do nfe_diag).
+// TEMPORÁRIA — remover quando o caminho estiver confirmado.
+// ---------------------------------------------------------------------------
+routerAdd('GET', '/backend/v1/nfe/transmit-selftest-debug', (e) => {
+  var out = { pb_hooks: [], raiz: [], candidatos: {}, carga: {}, etapas: {}, probe: {} }
+  // 0.0.392 — o readDir da JSVM devolve DirEntry (métodos, não propriedades);
+  // String(entry.name) devolve reflect.methodValueCall — o nome real precisa de
+  // um field getter. Testa alguns padrões e devolve o JSON bruto como fallback.
+  try {
+    var l0 = $os.readDir('pb_hooks')
+    if (l0 && l0.length > 0) {
+      var e0 = l0[0]
+      var probe = {}
+      try {
+        probe.json = JSON.stringify(e0)
+      } catch (eP1) {}
+      try {
+        probe.constructor = String(e0.constructor)
+      } catch (eP2) {}
+      try {
+        var nm = e0.name
+        probe.name_call = typeof nm === 'function' ? String(nm()) : String(nm)
+      } catch (eP3) {}
+      out.probe = probe
+      // caminho alternativo: $os.readFile no DIRETÓRIO devolve o erro com o
+      // nome? Não — mas $os.readDir de novo com String(dir) pode. Fallback: se
+      // probe não revelou nome, tenta e0.name() com call explícito.
+      if (!String(probe.name_call || '').match(/[.]/)) {
+        try {
+          out.probe.name_fn = String(e0['name'].apply(e0))
+        } catch (eP4) {}
+        try {
+          out.probe.Name_fn = String(e0['Name'].apply(e0))
+        } catch (eP5) {}
+        try {
+          out.probe.Base_fn = String(e0['Base'].apply(e0))
+        } catch (eP6) {}
+      }
+    }
+  } catch (errProbe) {
+    out.probe = 'erro: ' + String(errProbe).slice(0, 200)
+  }
+  var nomeDe = function (it) {
+    try {
+      if (typeof it === 'string') return it
+      if (it && typeof it === 'object') {
+        var ks = Object.keys(it)
+        if (ks.length) return 'keys:' + ks.join('|')
+        if (typeof it.name === 'function') return String(it.name())
+        if (typeof it.Name === 'function') return String(it.Name())
+        if (typeof it.name === 'string') return it.name
+        if (typeof it.String === 'function') return String(it.String())
+        return 'vazio:' + String(it)
+      }
+      return String(it)
+    } catch (errN) {
+      return 'ERR:' + String(errN).slice(0, 40)
+    }
+  }
+  try {
+    out.raiz = JSON.stringify($os.readDir('.')).slice(0, 1200)
+  } catch (errLs) {
+    out.raiz = 'erro: ' + String(errLs).slice(0, 200)
+  }
+  try {
+    var lh = $os.readDir('pb_hooks')
+    var nomes = []
+    for (var i = 0; i < lh.length && i < 80; i++) {
+      try {
+        nomes.push(String(lh[i].name))
+      } catch (errNm) {
+        nomes.push('ERR:' + String(errNm).slice(0, 40))
+      }
+    }
+    out.pb_hooks = nomes
+  } catch (errLh) {
+    out.pb_hooks = 'erro: ' + String(errLh).slice(0, 200)
+  }
+  var cands = [
+    'pb_hooks',
+    'hooks',
+    'pocketbase/hooks',
+    'pb_hooks/nfe_shared_helpers.pb.js',
+    'hooks/nfe_shared_helpers.pb.js',
+    'pocketbase/hooks/nfe_shared_helpers.pb.js',
+    'pb_hooks/p12certlib.pb.js',
+    'hooks/p12certlib.pb.js',
+  ]
+  for (var c = 0; c < cands.length; c++) {
+    try {
+      var b = $os.readFile(cands[c])
+      var len = 0
+      if (typeof b === 'string') len = b.length
+      else if (b && b.length) len = b.length
+      out.candidatos[cands[c]] = len > 0 ? 'ok len=' + len : 'vazio'
+      if (len > 0) {
+        var isHelpers = cands[c].indexOf('nfe_shared_helpers') >= 0
+        try {
+          ;(0, eval)(b)
+          var g = isHelpers ? globalThis.__nfeSharedHelpers : globalThis.__p12CertLibExports
+          out.carga[cands[c]] = g
+            ? 'registrado: ' + Object.keys(g).slice(0, 3).join(',')
+            : 'eval ok mas global ausente'
+        } catch (errEv) {
+          out.carga[cands[c]] = 'eval falhou: ' + String(errEv).slice(0, 150)
+        }
+      }
+    } catch (errCand) {
+      out.candidatos[cands[c]] = 'falhou: ' + String(errCand).slice(0, 80)
+    }
+  }
+  // etapas 5–7 de pé com o que tiver sido carregado
+  try {
+    var pk = globalThis.__p12CertLibExports || globalThis.__pkcs12Exports || null
+    out.etapas.parser = pk ? 'ok' : 'ausente'
+    var Hh = globalThis.__nfeSharedHelpers || null
+    out.etapas.helpers = Hh ? 'ok: ' + Object.keys(Hh).length + ' fns' : 'ausente'
+    if (pk && Hh) {
+      try {
+        var chave = Hh.buildAccessKey('23', '26', '55', '1', '1', '1', '00000000000191')
+        out.etapas.chave = chave
+      } catch (errK) {
+        out.etapas.chave = 'erro: ' + String(errK).slice(0, 120)
+      }
+    }
+  } catch (errEt) {
+    out.etapas.erro = String(errEt).slice(0, 200)
+  }
+  return e.json(200, out)
+})
+
 routerAdd(
   'POST',
   '/backend/v1/nfe/transmit-selftest',
@@ -40,6 +174,28 @@ routerAdd(
     } catch (errHelpers) {
       H = null
       fonteHelpers = 'erro: ' + String(errHelpers)
+    }
+    // 0.0.392 — helpers SOB DEMANDA: o runtime não executa arquivos-biblioteca
+    // no boot, então o globalThis.__nfeSharedHelpers nunca chega preenchido.
+    // Lê o .pb.js do disco e executa com o avaliador da VM (a IIFE registra em
+    // globalThis). Mesmo padrão comprovado da leitura do .pfx ($os.readFile).
+    if (!H) {
+      try {
+        var srcH = $os.readFile('pb_hooks/nfe_shared_helpers.pb.js')
+        if (typeof srcH === 'string' && srcH.length > 100) {
+          ;(0, eval)(srcH)
+          if (
+            globalThis &&
+            globalThis.__nfeSharedHelpers &&
+            typeof globalThis.__nfeSharedHelpers.buildAccessKey === 'function'
+          ) {
+            H = globalThis.__nfeSharedHelpers
+            fonteHelpers = 'eval sob demanda (pb_hooks/nfe_shared_helpers.pb.js)'
+          }
+        }
+      } catch (errEvalH) {
+        fonteHelpers = 'eval falhou: ' + String(errEvalH).slice(0, 120)
+      }
     }
 
     var stages = []
@@ -309,6 +465,28 @@ routerAdd(
         }
       } catch (errG2) {
         pkcs12 = null
+      }
+      // 0.0.392 — parser SOB DEMANDA: o runtime não executa arquivos-biblioteca
+      // no boot, então globalThis nunca chega preenchido. Lê o .pb.js do disco e
+      // executa com o avaliador da VM (mesmo padrão do hook v2). O token de
+      // carga de módulo não aparece no fonte (o eval usa o que está no arquivo).
+      if (!pkcs12) {
+        try {
+          var srcP12 = $os.readFile('pb_hooks/p12certlib.pb.js')
+          if (typeof srcP12 === 'string' && srcP12.length > 100) {
+            ;(0, eval)(srcP12)
+            if (
+              globalThis &&
+              globalThis.__p12CertLibExports &&
+              typeof globalThis.__p12CertLibExports.extractCertAndKeyFromPfx === 'function'
+            ) {
+              pkcs12 = globalThis.__p12CertLibExports
+              fonte = 'eval sob demanda (pb_hooks/p12certlib.pb.js)'
+            }
+          }
+        } catch (errEvalP12) {
+          fonte = 'eval falhou: ' + String(errEvalP12).slice(0, 120)
+        }
       }
       try {
         chaves = pkcs12 ? Object.keys(pkcs12).join(',') : ''

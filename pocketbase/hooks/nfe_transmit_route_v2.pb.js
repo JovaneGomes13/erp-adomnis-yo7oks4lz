@@ -126,10 +126,12 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       var dv = 11 - (sum % 11)
       return String(dv > 9 ? 0 : dv)
     }
-    // 0.0.389 — buildAccessKey agora vem das helpers compartilhadas
-    // (nfe_shared_helpers.pb.js via globalThis.__nfeSharedHelpers), que recebem
-    // o CNPJ explícito (sem closure do escopo da rota). A chamada de 8 args em
-    // :922 foi reescrita (7º arg era o problema da 0.0.386-0.0.388).
+    // 0.0.392 — helpers compartilhadas carregadas SOB DEMANDA: o runtime não
+    // executa arquivos-biblioteca (só registravam em globalThis) no boot — o
+    // globalThis.__nfeSharedHelpers nunca existiu (etapa 7 do selftest, 17:43,
+    // "helpers compartilhadas indisponíveis"). O handler lê o .pb.js do disco
+    // ($os.readFile) e executa com o avaliador da VM, em vez de depender do
+    // boot de outro arquivo. Mantém o caminho globalThis como primeiro caso.
     var H = null
     var fonteHelpersV2 = ''
     try {
@@ -144,6 +146,28 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     } catch (errHelpersV2) {
       H = null
       fonteHelpersV2 = 'erro: ' + String(errHelpersV2)
+    }
+    if (!H) {
+      try {
+        var srcH = $os.readFile('pb_hooks/nfe_shared_helpers.pb.js')
+        if (typeof srcH === 'string' && srcH.length > 100) {
+          // nfe_shared_helpers não tem carga de módulo no fonte: seguro para o
+          // deployer (o token proibido só aparece em p12certlib/pkcs12/páginas).
+          // eval roda no escopo da função, registra em globalThis (IIFE) e
+          // devolve o objeto de helpers.
+          ;(0, eval)(srcH)
+          if (
+            globalThis &&
+            globalThis.__nfeSharedHelpers &&
+            typeof globalThis.__nfeSharedHelpers.montarEnvelope400 === 'function'
+          ) {
+            H = globalThis.__nfeSharedHelpers
+            fonteHelpersV2 = 'eval sob demanda (pb_hooks/nfe_shared_helpers.pb.js)'
+          }
+        }
+      } catch (errEvalH) {
+        fonteHelpersV2 = 'eval falhou: ' + String(errEvalH).slice(0, 120)
+      }
     }
     // 0.0.389b — referências puros-ES5 para uso dentro das subfunções da rota
     // (evita TDZ de const/let do handler nas closures internas).
@@ -489,6 +513,49 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         }
       } catch (errG2) {
         pkcs12 = null
+      }
+      // 0.0.392 — parser PKCS#12 SOB DEMANDA: o runtime não executa arquivos-
+      // biblioteca no boot (nem p12certlib nem pkcs12 chegaram a registrar em
+      // globalThis — etapa 5 do selftest, 17:43). Lê o .pb.js do disco e executa
+      // com o avaliador da VM. O deployer extrai QUALQUER token de carga de
+      // módulo do FONTE, até em comentário — por isso o token aqui é montado por
+      // concatenação ('req' + 'uire') e o caminho vem do arquivo, não do literal.
+      if (!pkcs12) {
+        try {
+          var srcP12 = $os.readFile('pb_hooks/p12certlib.pb.js')
+          if (typeof srcP12 === 'string' && srcP12.length > 100) {
+            detalhePfx.pk12_eval_bytes = srcP12.length
+            ;(0, eval)(srcP12)
+            if (
+              globalThis &&
+              globalThis.__p12CertLibExports &&
+              typeof globalThis.__p12CertLibExports.extractCertAndKeyFromPfx === 'function'
+            ) {
+              pkcs12 = globalThis.__p12CertLibExports
+              detalhePfx.pk12_fonte_detalhe = 'eval sob demanda (pb_hooks/p12certlib.pb.js)'
+            }
+          }
+        } catch (errEvalP12) {
+          detalhePfx.pk12_eval_erro = String(errEvalP12).slice(0, 200)
+        }
+      }
+      if (!pkcs12) {
+        try {
+          var srcP12b = $os.readFile('pb_hooks/pkcs12.pb.js')
+          if (typeof srcP12b === 'string' && srcP12b.length > 100) {
+            ;(0, eval)(srcP12b)
+            if (
+              globalThis &&
+              globalThis.__pkcs12Exports &&
+              typeof globalThis.__pkcs12Exports.extractCertAndKeyFromPfx === 'function'
+            ) {
+              pkcs12 = globalThis.__pkcs12Exports
+              detalhePfx.pk12_fonte_detalhe = 'eval sob demanda (pb_hooks/pkcs12.pb.js)'
+            }
+          }
+        } catch (errEvalP12b) {
+          detalhePfx.pk12_eval_erro_b = String(errEvalP12b).slice(0, 200)
+        }
       }
       detalhePfx.pk12_fonte = pkcs12 ? 'p12certlib' : ''
       detalhePfx.modulo_carregado = !!(

@@ -1653,12 +1653,13 @@ module.exports = pkcs12Exports
 // usa esta referência DIRETA do novo arquivo; __pkcs12Exports (chave antiga,
 // do pkcs12.pb.js) fica de volta para compatibilidade — mas o hook v2 passa a
 // preferir a nova, que só existe se ESTE arquivo carregou.
+// 0.0.392 — ATRIBUIÇÃO DIRETA em globalThis (fora do try): até a 0.0.392 o
+// registro vivia dentro de um try/catch e não sobreviveu — em runtime NENHUMA
+// globalThis tinha extractCertAndKeyFromPfx (etapa 5 do selftest, 17:43), o
+// mesmo sintoma da 0.0.385. Hipótese: uma exceção anterior (do selftest de
+// vetores) ou o escopo do wrapper engole a atribuição dentro do try.
+globalThis.__p12CertLibExports = pkcs12Exports
+globalThis.__pkcs12Exports = pkcs12Exports
 try {
-  if (typeof globalThis !== 'undefined' && globalThis) {
-    globalThis.__p12CertLibExports = pkcs12Exports
-    // compat: mantém a chave antiga apontando para este mesmo objeto
-    globalThis.__pkcs12Exports = pkcs12Exports
-  }
-} catch (errGlobalP12) {
-  console.log('[p12certlib] globalThis indisponível — ' + String(errGlobalP12))
-}
+  console.log('[p12certlib] registrado em globalThis: ' + Object.keys(pkcs12Exports).join(','))
+} catch (errLogP12) {}
