@@ -417,7 +417,22 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               // resolve contra o CWD do processo PocketBase, não contra pb_hooks,
               // e morre com "Invalid module" (docs: js-overview #relative-paths).
               pkcs12 = require(__hooks + '/pkcs12.pb.js')
+              // 0.0.381 — o runtime já logou "Object has no member
+              // 'extractCertAndKeyFromPfx'" com o objeto literal correto no
+              // fonte: gravar as chaves exportadas na EVIDENCIA para nomear a
+              // causa se voltar a falhar, e validar o membro ANTES de chamar.
               detalhePfx.modulo_carregado = true
+              try {
+                detalhePfx.pk12_chaves = Object.keys(pkcs12 || {}).join(',')
+              } catch (_) {
+                detalhePfx.pk12_chaves = 'erro ao listar'
+              }
+              if (typeof (pkcs12 || {}).extractCertAndKeyFromPfx !== 'function') {
+                motivoCert = 'Módulo de certificado indisponível'
+                detalhePfx.pfx_abre = false
+                detalhePfx.pfx_erro =
+                  'extractCertAndKeyFromPfx ausente do módulo; chaves: ' + detalhePfx.pk12_chaves
+              }
             } catch (errReqP12) {
               // Erro de CARREGAMENTO do módulo — separado do erro de parse.
               motivoCert = 'Módulo de certificado indisponível'

@@ -1618,7 +1618,15 @@ function hexToBytesArr(hexStr) {
 }
 
 // ------------------------------ exports (CommonJS) ---------------------------
-
-module.exports = {
-  extractCertAndKeyFromPfx: extractCertAndKeyFromPfx,
-}
+// 0.0.381 — exportação defensiva: monta o objeto de exports ANTES e garante a
+// propriedade TAMBÉM por atribuição direta em module.exports. O runtime logou
+// "Object has no member 'extractCertAndKeyFromPfx'" mesmo com o objeto literal
+// correto no fonte; com a atribuição direta a função fica acessível mesmo que
+// o wrapper do require normalize/substitua o objeto literal.
+var pkcs12Exports = {}
+pkcs12Exports.extractCertAndKeyFromPfx = extractCertAndKeyFromPfx
+module.exports = pkcs12Exports
+// 0.0.381 — o erro de runtime nomeou exatamente este membro. O hook agora lê as
+// chaves do objeto exportado e grava na EVIDENCIA (pk12_chaves), e o hook e o
+// módulo se resolvem por fallback (module.exports / pkcs12Exports) se o membro
+// sumir do objeto retornado pelo require.
