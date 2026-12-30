@@ -141,12 +141,16 @@ export const uploadNfeCertificate = async (file: File, password?: string): Promi
   if (typeof rawComp === 'string' && rawComp) companyId = rawComp
   if (companyId) form.append('company', companyId)
 
-  // Verifica se já existe registro com kind='nfe'
+  // 0.0.377 (bug kind): o registro da empresa pode já existir com kind='nfse'
+  // (legado NFS-e ou gravação antiga da tela do Emissor NFe que não trocava o
+  // tipo no update). Como a empresa usa ESTE certificado para NFe, o update
+  // PASSA A TROCAR kind para 'nfe' — sem exigir reenvio do .pfx. A busca de
+  // registro existente é por empresa (fallback user), SEM filtro de kind.
   const filter = companyId
-    ? `company = "${companyId}" && kind = "nfe"`
-    : `user_id = "${user_id}" && kind = "nfe"`
+    ? `company = "${companyId}"`
+    : `user_id = "${user_id}"`
 
-  const rows = await pb.collection('nfse_certificates').getList(1, 1, { filter })
+  const rows = await pb.collection('nfse_certificates').getList(1, 1, { filter, sort: '-updated' })
   if (rows.items.length > 0) {
     await pb.collection('nfse_certificates').update(rows.items[0].id, form)
   } else {
@@ -162,11 +166,13 @@ export const setNfeCertificatePassword = async (password: string): Promise<void>
   const rawComp = pb.authStore.record?.company
   if (typeof rawComp === 'string' && rawComp) companyId = rawComp
 
+  // 0.0.377 (bug kind): sem filtro de kind — o registro da empresa pode ter
+  // ficado kind='nfse' (legado) e precisa ser encontrado para trocar a senha.
   const filter = companyId
-    ? `company = "${companyId}" && kind = "nfe"`
-    : `user_id = "${user_id}" && kind = "nfe"`
+    ? `company = "${companyId}"`
+    : `user_id = "${user_id}"`
 
-  const rows = await pb.collection('nfse_certificates').getList(1, 1, { filter })
+  const rows = await pb.collection('nfse_certificates').getList(1, 1, { filter, sort: '-updated' })
   if (rows.items.length === 0) {
     throw new Error('Certificado A1 (.pfx) não encontrado. Faça o upload do arquivo primeiro.')
   }

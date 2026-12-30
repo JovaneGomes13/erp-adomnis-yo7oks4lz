@@ -267,6 +267,42 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       } catch (errCertBusca) {
         motivoCert = 'Falha ao buscar o certificado da empresa: ' + String(errCertBusca)
       }
+      // Fallback (bug kind 0.0.377): registro gravado antes da correção ficou
+      // com kind='nfse' ou vazio. Se a busca por kind='nfe' não achar, procura
+      // por empresa SEM o filtro de kind (mesma coleção, um certificado por
+      // empresa) e PROMOVE o registro para kind='nfe' — o arquivo e a senha
+      // cifrada são reutilizados; nada é reenviado.
+      var promoveuKind = false
+      if (!motivoCert && buscaCert.length === 0) {
+        try {
+          buscaCert = $app.findRecordsByFilter(
+            'nfse_certificates',
+            'company = {:c}',
+            '-updated',
+            1,
+            0,
+            { c: companyId },
+          )
+        } catch (errCertBusca2) {
+          motivoCert = 'Falha ao buscar o certificado da empresa: ' + String(errCertBusca2)
+        }
+        if (!motivoCert && buscaCert.length > 0) {
+          try {
+            buscaCert[0].set('kind', 'nfe')
+            $app.save(buscaCert[0])
+            promoveuKind = true
+            console.log(
+              '[nfe v2] certificado: registro ' +
+                buscaCert[0].id +
+                " promovido de kind='" +
+                String(buscaCert[0].original().get('kind') || '') +
+                "' para 'nfe'",
+            )
+          } catch (errPromove) {
+            console.log('[nfe v2] certificado: promoção de kind falhou — ' + String(errPromove))
+          }
+        }
+      }
       if (!motivoCert && buscaCert.length === 0) {
         motivoCert = 'Certificado ausente'
       }
@@ -400,6 +436,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         diagC.set('status', motivoCert ? 'erro' : 'info')
         diagC.set('verdict', motivoCert ? 'erro' : 'ok')
         diagC.set('exit', motivoCert || 'pfx aberto e campos extraídos')
+        detalhePfx.kind_promovido_para_nfe = promoveuKind
         diagC.set('detail', JSON.stringify(detalhePfx))
         $app.save(diagC)
       } catch (errDiagC) {

@@ -79,6 +79,17 @@ routerAdd('GET', '/backend/v1/nfe/emitter', (e) => {
       certList = $app.findRecordsByFilter('nfse_certificates', 'company = {:c}', '-updated', 1, 0, {
         c: companyId,
       })
+      // bug kind 0.0.377: registro gravado antes da correção pode estar com
+      // kind='nfse' ou vazio — promove para 'nfe' (mesma empresa, mesma
+      // coleção; arquivo e senha cifrada são reutilizados).
+      if (certList.length > 0) {
+        try {
+          certList[0].set('kind', 'nfe')
+          $app.save(certList[0])
+        } catch (errPromove) {
+          console.log('nfe/emitter: promoção de kind para nfe falhou — ' + errPromove)
+        }
+      }
     }
     if (certList.length > 0) {
       const cr = certList[0]
