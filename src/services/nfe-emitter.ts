@@ -146,9 +146,7 @@ export const uploadNfeCertificate = async (file: File, password?: string): Promi
   // tipo no update). Como a empresa usa ESTE certificado para NFe, o update
   // PASSA A TROCAR kind para 'nfe' — sem exigir reenvio do .pfx. A busca de
   // registro existente é por empresa (fallback user), SEM filtro de kind.
-  const filter = companyId
-    ? `company = "${companyId}"`
-    : `user_id = "${user_id}"`
+  const filter = companyId ? `company = "${companyId}"` : `user_id = "${user_id}"`
 
   const rows = await pb.collection('nfse_certificates').getList(1, 1, { filter, sort: '-updated' })
   if (rows.items.length > 0) {
@@ -168,9 +166,7 @@ export const setNfeCertificatePassword = async (password: string): Promise<void>
 
   // 0.0.377 (bug kind): sem filtro de kind — o registro da empresa pode ter
   // ficado kind='nfse' (legado) e precisa ser encontrado para trocar a senha.
-  const filter = companyId
-    ? `company = "${companyId}"`
-    : `user_id = "${user_id}"`
+  const filter = companyId ? `company = "${companyId}"` : `user_id = "${user_id}"`
 
   const rows = await pb.collection('nfse_certificates').getList(1, 1, { filter, sort: '-updated' })
   if (rows.items.length === 0) {

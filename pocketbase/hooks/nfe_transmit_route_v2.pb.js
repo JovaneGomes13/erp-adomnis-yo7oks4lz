@@ -250,10 +250,20 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     // grava EVIDENCIA do que foi extraído (chave privada? certificado? tamanhos)
     // e segue o fluxo normal ("montado") como antes. NADA é assinado aqui.
     var senhaCert = ''
+    var senhaDecifrada = ''
     var certAbertoOk = false
     {
       var motivoCert = ''
       var detalhePfx = {}
+      // 0.0.379 — a senha DIGITADA no modal de transmissão (cert_password) é a
+      // PRIMEIRA a ser tentada: é descartável e é a que o usuário confirma nesta
+      // emissão (mesma convenção da NFS-e). Depois tenta a decifrada do registro
+      // (cascata em TENTATIVAS_SENHA abaixo) — o primeiro PFX que abre vence.
+      var senhaDigitada = ''
+      try {
+        var bodyCertPw = (e.requestInfo() && e.requestInfo().body) || {}
+        if (bodyCertPw.cert_password) senhaDigitada = String(bodyCertPw.cert_password)
+      } catch (errBodyPw) {}
       var buscaCert = []
       try {
         buscaCert = $app.findRecordsByFilter(
@@ -311,35 +321,6 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         var certFile = String(certRec.get('cert_file') || '')
         if (!certFile) motivoCert = 'Certificado sem arquivo .pfx'
         if (!motivoCert) {
-          var passwordEnc = String(certRec.get('password_enc') || '')
-          if (!passwordEnc) motivoCert = 'Senha do certificado não cadastrada'
-          if (!motivoCert) {
-            // Decifra a senha — MESMO mecanismo de nfe_emitter_route.pb.js /
-            // nfse_transmit_route.pb.js: sha256(segredo + ':nfse-cert-a1')
-            // slice(0,32) como chave AES-32 do $security.decrypt.
-            var secretRaw = 'adomnis-nfse-cert-v1'
-            try {
-              if ($secrets.has('NFS_E_CERT_SECRET')) secretRaw = $secrets.get('NFS_E_CERT_SECRET')
-            } catch (errSecret) {
-              console.log('[nfe v2] NFS_E_CERT_SECRET indisponível — ' + String(errSecret))
-            }
-            try {
-              senhaCert = String(
-                $security.decrypt(
-                  passwordEnc,
-                  String($security.sha256(secretRaw + ':nfse-cert-a1') || '').slice(0, 32),
-                ),
-              )
-            } catch (errDec) {
-              motivoCert = 'Falha ao decifrar a senha do certificado'
-              detalhePfx.decrypt_erro = String(errDec).slice(0, 200)
-            }
-            if (!motivoCert && !senhaCert) {
-              motivoCert = 'Senha do certificado decifrada ficou vazia'
-            }
-          }
-        }
-        if (!motivoCert) {
           // Lê o .pfx do storage — MESMAS convenções de caminho do
           // nfe_emitter_route.pb.js (pb_data/storage/<colId>/<recId>/<arquivo>).
           var colIdCert = ''
@@ -377,13 +358,51 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           }
           if (!pfxBytes) motivoCert = 'Arquivo .pfx não encontrado no servidor'
         }
+        // ---------- CASCATA DE SENHAS (0.0.379) ----------
+        // Cada senha candidata é experimentada no parser; o primeiro PFX que
+        // abre vence. Obrigatório ter pelo menos a senha DIGITADA (o modal a
+        // exige) — a decifrada do registro é fallback (pode estar com a chave
+        // errada ou decifrada duas vezes; nunca bloqueia a digitada).
         if (!motivoCert) {
-          // Abre o .pfx com o parser puro (pkcs12.pb.js, criado na 0.0.375).
-          // Extração APENAS — nada é assinado nesta etapa. O parser distingue
-          // senha errada (MAC check falha ⇒ "Senha errada do certificado") de
-          // qualquer outra falha de estrutura DER ("PFX não abre").
-          try {
-            var pkcs12 = require('./pkcs12.pb.js')
+          var TENTATIVAS_SENHA = []
+          if (senhaDigitada) TENTATIVAS_SENHA.push({ fonte: 'digitada', valor: senhaDigitada })
+          var passwordEnc = String(certRec.get('password_enc') || '')
+          var senhaDecifradaOk = false
+          if (passwordEnc) {
+            // Decifra a senha — MESMO mecanismo de nfe_emitter_route.pb.js /
+            // nfse_transmit_route.pb.js: sha256(segredo + ':nfse-cert-a1')
+            // slice(0,32) como chave AES-32 do $security.decrypt.
+            var secretRaw = 'adomnis-nfse-cert-v1'
+            try {
+              if ($secrets.has('NFS_E_CERT_SECRET')) secretRaw = $secrets.get('NFS_E_CERT_SECRET')
+            } catch (errSecret) {
+              console.log('[nfe v2] NFS_E_CERT_SECRET indisponível — ' + String(errSecret))
+            }
+            try {
+              var dec = String(
+                $security.decrypt(
+                  passwordEnc,
+                  String($security.sha256(secretRaw + ':nfse-cert-a1') || '').slice(0, 32),
+                ),
+              )
+              if (dec) {
+                senhaDecifrada = dec
+                TENTATIVAS_SENHA.push({ fonte: 'registro', valor: dec })
+                senhaDecifradaOk = true
+              }
+            } catch (errDec) {
+              detalhePfx.decrypt_erro = String(errDec).slice(0, 200)
+            }
+          }
+          if (TENTATIVAS_SENHA.length === 0) {
+            motivoCert = 'Senha do certificado não cadastrada'
+          }
+          if (!motivoCert) {
+            // Abre o .pfx com o parser puro (pkcs12.pb.js, criado na 0.0.375).
+            // Extração APENAS — nada é assinado nesta etapa. O parser distingue
+            // senha errada (MAC check falha ⇒ "Senha errada do certificado") de
+            // qualquer outra falha de estrutura DER ("PFX não abre").
+            var pkcs12 = null
             var toBytesPfx = function (raw) {
               if (typeof raw === 'string') {
                 var outP = new Array(raw.length)
@@ -392,37 +411,60 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               }
               return raw
             }
-            var extraido = pkcs12.extractCertAndKeyFromPfx(toBytesPfx(pfxBytes), senhaCert)
-            certAbertoOk = !!extraido && !!extraido.key && !!extraido.cert
-            detalhePfx.pfx_abre = certAbertoOk
-            detalhePfx.chave_privada_presente = !!(extraido && extraido.key)
-            detalhePfx.certificado_presente = !!(extraido && extraido.cert)
-            detalhePfx.chave_tamanho = extraido && extraido.key ? String(extraido.key).length : 0
-            detalhePfx.cert_tamanho = extraido && extraido.cert ? String(extraido.cert).length : 0
-            detalhePfx.chave_formato_pem = !!(extraido && extraido.key)
-              ? String(extraido.key).indexOf('-----BEGIN') === 0
-              : false
-            detalhePfx.cert_formato_pem = !!(extraido && extraido.cert)
-              ? String(extraido.cert).indexOf('-----BEGIN CERTIFICATE') === 0
-              : false
-          } catch (errPfx) {
-            var msgPfx = String(errPfx && errPfx.message ? errPfx.message : errPfx)
-            // O parser puro NÃO verifica o MAC do PKCS#12: senha errada estoura
-            // como erro de estrutura DER, indistinguível de arquivo corrompido —
-            // motivo único nomeado (item 6 da fatia: "senão use um motivo claro").
-            motivoCert = 'PFX não abre'
-            detalhePfx.pfx_abre = false
-            detalhePfx.chave_privada_presente = false
-            detalhePfx.certificado_presente = false
-            detalhePfx.pfx_erro = msgPfx.slice(0, 200)
-          }
-          // Campos extraídos mas incompletos (não deveria ocorrer — extractCertAndKeyFromPfx
-          // lança quando falta chave/cert): mesmo motivo nomeado.
-          if (!motivoCert && !certAbertoOk) {
-            motivoCert = 'PFX não abre'
-            detalhePfx.pfx_erro =
-              'extração sem ' +
-              (detalhePfx.chave_privada_presente ? 'certificado' : 'chave privada')
+            try {
+              pkcs12 = require('./pkcs12.pb.js')
+            } catch (errReqP12) {
+              motivoCert = 'PFX não abre'
+              detalhePfx.pfx_erro =
+                'módulo pkcs12.pb.js indisponível: ' + String(errReqP12).slice(0, 150)
+            }
+            var ultimoErroPfx = ''
+            for (var ti = 0; ti < TENTATIVAS_SENHA.length && !certAbertoOk && !motivoCert; ti++) {
+              var tent = TENTATIVAS_SENHA[ti]
+              senhaCert = tent.valor
+              try {
+                var extraido = pkcs12.extractCertAndKeyFromPfx(toBytesPfx(pfxBytes), senhaCert)
+                certAbertoOk = !!extraido && !!extraido.key && !!extraido.cert
+                if (certAbertoOk) {
+                  detalhePfx.senha_fonte = tent.fonte
+                  detalhePfx.senha_len = String(senhaCert).length
+                  detalhePfx.pfx_abre = true
+                  detalhePfx.chave_privada_presente = !!(extraido && extraido.key)
+                  detalhePfx.certificado_presente = !!(extraido && extraido.cert)
+                  detalhePfx.chave_tamanho =
+                    extraido && extraido.key ? String(extraido.key).length : 0
+                  detalhePfx.cert_tamanho =
+                    extraido && extraido.cert ? String(extraido.cert).length : 0
+                  detalhePfx.chave_formato_pem = !!(extraido && extraido.key)
+                    ? String(extraido.key).indexOf('-----BEGIN') === 0
+                    : false
+                  detalhePfx.cert_formato_pem = !!(extraido && extraido.cert)
+                    ? String(extraido.cert).indexOf('-----BEGIN CERTIFICATE') === 0
+                    : false
+                } else {
+                  ultimoErroPfx =
+                    'extração sem ' +
+                    (!!(extraido && extraido.key) ? 'certificado' : 'chave privada')
+                }
+              } catch (errPfx) {
+                var msgPfx = String(errPfx && errPfx.message ? errPfx.message : errPfx)
+                ultimoErroPfx = msgPfx
+                console.log(
+                  '[nfe v2] certificado: tentativa senha (' + tent.fonte + ') falhou — ' + msgPfx,
+                )
+              }
+            }
+            if (!motivoCert && !certAbertoOk) {
+              // O parser puro NÃO verifica o MAC do PKCS#12: senha errada estoura
+              // como erro de estrutura DER, indistinguível de arquivo corrompido —
+              // motivo único nomeado (item 6 da fatia: "senão use um motivo claro").
+              motivoCert = 'PFX não abre'
+              detalhePfx.pfx_abre = false
+              detalhePfx.chave_privada_presente = false
+              detalhePfx.certificado_presente = false
+              detalhePfx.pfx_erro = String(ultimoErroPfx || 'sem detalhe').slice(0, 200)
+              detalhePfx.tentativas_senha = TENTATIVAS_SENHA.length
+            }
           }
         }
       }
@@ -437,6 +479,33 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         diagC.set('verdict', motivoCert ? 'erro' : 'ok')
         diagC.set('exit', motivoCert || 'pfx aberto e campos extraídos')
         detalhePfx.kind_promovido_para_nfe = promoveuKind
+        // 0.0.379 — diagnóstico rico: fontes de senha tentadas, tamanhos e
+        // prefixo dos bytes lidos + erro bruto do parser (nomeia a causa na
+        // próxima execução, se ainda falhar).
+        detalhePfx.senha_digitada_presente = !!senhaDigitada
+        detalhePfx.senha_digitada_len = senhaDigitada ? senhaDigitada.length : 0
+        detalhePfx.senha_registro_presente = !!senhaDecifrada
+        detalhePfx.senha_registro_len = senhaDecifrada ? senhaDecifrada.length : 0
+        try {
+          detalhePfx.secret_len = String(
+            $secrets.has('NFS_E_CERT_SECRET') ? $secrets.get('NFS_E_CERT_SECRET') : '',
+          ).length
+        } catch (_) {}
+        detalhePfx.pfx_prefixo_hex = (function () {
+          try {
+            var b = typeof pfxBytes === 'string' ? toBytesPfx(pfxBytes) : pfxBytes
+            if (!b || typeof b.length !== 'number') return ''
+            var s = ''
+            var n = b.length < 8 ? b.length : 8
+            for (var i = 0; i < n; i++) s += ('0' + (b[i] & 0xff).toString(16)).slice(-2)
+            return s
+          } catch (_) {
+            return ''
+          }
+        })()
+        if (!detalhePfx.pfx_erro && !certAbertoOk) {
+          detalhePfx.pfx_erro = ultimoErroPfx || ''
+        }
         diagC.set('detail', JSON.stringify(detalhePfx))
         $app.save(diagC)
       } catch (errDiagC) {

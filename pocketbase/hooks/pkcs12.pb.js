@@ -1092,6 +1092,16 @@ function des3DecryptCbc(keyBytes, cipherBytes, ivBytes) {
 
 // ---------------------------- PKCS#12 topo (RFC 7292) ------------------------
 
+// pkcs12PbeDecrypt devolve { plain, iterations, salt }; pbes2Decrypt devolve
+// bytes direto. Unifica: readPfx/collectSafeBags recebem SEMPRE bytes. Sem
+// isto, um .pfx com PKCS12-PBE (3DES/SHA-1 — o caso típico ICP-Brasil) vira
+// objeto no fluxo e o parse estoura "PFX não abre" MESMO com senha correta.
+function decBytesOf(dec) {
+  if (dec && typeof dec === 'object' && typeof dec.length !== 'number' && dec.plain)
+    return dec.plain
+  return dec
+}
+
 function stripPkcs7(b) {
   if (b.length === 0) return b
   const pad = b[b.length - 1]
@@ -1145,7 +1155,7 @@ function readPfx(pfxBytes, password) {
   } else {
     throw new Error('Algoritmo de cifragem do AuthSafe não suportado: ' + pbeOid)
   }
-  plain = stripPkcs7(plain)
+  plain = stripPkcs7(decBytesOf(plain))
 
   // plain = Data: OCTET STRING contendo BER de AuthenticatedSafe (SEQUENCE de ContentInfo)
   // Pode ser um OCTET STRING explícito ou o conteúdo direto — tratar ambos
@@ -1208,7 +1218,7 @@ function readPfx(pfxBytes, password) {
       } else {
         throw new Error('SafeContents cifrado com algoritmo não suportado: ' + oid2)
       }
-      dec = stripPkcs7(dec)
+      dec = stripPkcs7(decBytesOf(dec))
       const sc2 = asn1Read(dec, 0)
       const sc2Kids = asn1Children(dec, sc2)
       collectSafeBags(dec, sc2Kids, certs, function (ki) {
@@ -1240,7 +1250,7 @@ function collectSafeBags(der, bagEls, certs, setKeyInfo) {
         const alg3Kids = asn1Children(der, epKids[0])
         if (alg3Kids.length < 2) continue
         const dec = pbes2Decrypt(der, alg3Kids[1], asn1BytesOf(der, epKids[1]), passwordGlobal)
-        setKeyInfo(stripPkcs7(dec))
+        setKeyInfo(stripPkcs7(decBytesOf(dec)))
       } else if (valueOid.indexOf('1.2.840.113549.1.12.1.') === 0) {
         // EncryptedPrivateKeyInfo(PKCS12-PBE)
         const epKids = asn1Children(der, bvKids[1])
@@ -1254,7 +1264,7 @@ function collectSafeBags(der, bagEls, certs, setKeyInfo) {
           asn1BytesOf(der, epKids[1]),
           passwordGlobal,
         )
-        setKeyInfo(stripPkcs7(dec))
+        setKeyInfo(stripPkcs7(decBytesOf(dec)))
       } else if (valueOid === '1.2.840.113549.1.7.1') {
         // keyBag: PKCS#8 claro
         setKeyInfo(asn1BytesOf(der, bvKids[1]))
