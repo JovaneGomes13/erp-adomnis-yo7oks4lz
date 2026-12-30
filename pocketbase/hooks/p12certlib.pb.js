@@ -1160,6 +1160,8 @@ function readPfx(pfxBytes, password) {
     const algKids = asn1Children(der, contentEncAlgEl)
     if (algKids.length < 2) throw new Error('Algoritmo de cifragem do AuthSafe sem parâmetros.')
 
+    if (eciKids.length < 3)
+      throw new Error('EncryptedContentInfo do AuthSafe sem conteúdo cifrado.')
     const pbeOid = asn1OidToString(der, algKids[0])
     if (pbeOid === '1.2.840.113549.1.5.13') {
       plain = pbes2Decrypt(der, algKids[1], asn1BytesOf(der, eciKids[2]), password)
@@ -1255,42 +1257,53 @@ function collectSafeBags(der, bagEls, certs, setKeyInfo) {
     const bagValueEl = bagKids[1]
     const bvKids = asn1Children(der, bagValueEl)
     if (bvKids.length === 0) continue
-    const valueOid = asn1OidToString(der, bvKids[0])
+    // 0.0.399 — CAUSA DA ETAPA 6 ("Cannot read property 'valueStart' of
+    // undefined"): bagValue é [0] EXPLICIT (RFC 7292 §4.1) — o conteúdo real é
+    // o FILHO de bagValue, não bagValue em si. O código antigo lia o OID uma
+    // profundidade abaixo (garanto: lixo) e, com 1 filho (caso OpenSSL/
+    // ICP-Brasil), caía no ramo "OID desconhecido" e indexava bvKids[1] —
+    // undefined. Agora: com 1 filho desce um nível; com 2+ usa como está.
+    let contentEl = bvKids[0]
+    if (bvKids.length === 1) {
+      const ck = asn1Children(der, bvKids[0])
+      if (ck.length > 0) contentEl = ck[0]
+    }
 
-    if (bagOid === '1.2.840.113549.1.12.10.1.2') {
-      // pkcs-12keyBag / pkcs8ShroudedKeyBag
-      if (valueOid === '1.2.840.113549.1.5.13') {
+    if (bagOid === '1.2.840.113549.1.12.10.1.1') {
+      // keyBag: PrivateKeyInfo (PKCS#8) em claro
+      setKeyInfo(asn1BytesOf(der, contentEl))
+    } else if (bagOid === '1.2.840.113549.1.12.10.1.2') {
+      // pkcs8ShroudedKeyBag: contentEl = EncryptedPrivateKeyInfo
+      const epKids = asn1Children(der, contentEl)
+      if (epKids.length < 2) {
+        // formato inesperado — PKCS#8 claro
+        setKeyInfo(asn1BytesOf(der, contentEl))
+        continue
+      }
+      const alg3Kids = asn1Children(der, epKids[0])
+      if (alg3Kids.length < 2) continue
+      const pbeOid = asn1OidToString(der, alg3Kids[0])
+      if (pbeOid === '1.2.840.113549.1.5.13') {
         // EncryptedPrivateKeyInfo(PBES2)
-        const epKids = asn1Children(der, bvKids[1])
-        if (epKids.length < 2) continue
-        const alg3Kids = asn1Children(der, epKids[0])
-        if (alg3Kids.length < 2) continue
         const dec = pbes2Decrypt(der, alg3Kids[1], asn1BytesOf(der, epKids[1]), passwordGlobal)
         setKeyInfo(stripPkcs7(decBytesOf(dec)))
-      } else if (valueOid.indexOf('1.2.840.113549.1.12.1.') === 0) {
+      } else if (pbeOid.indexOf('1.2.840.113549.1.12.1.') === 0) {
         // EncryptedPrivateKeyInfo(PKCS12-PBE)
-        const epKids = asn1Children(der, bvKids[1])
-        if (epKids.length < 2) continue
-        const alg3Kids = asn1Children(der, epKids[0])
-        if (alg3Kids.length < 2) continue
-        const dec = pkcs12PbeDecrypt(
-          valueOid,
+        const dec2 = pkcs12PbeDecrypt(
+          pbeOid,
           der,
           alg3Kids[1],
           asn1BytesOf(der, epKids[1]),
           passwordGlobal,
         )
-        setKeyInfo(stripPkcs7(decBytesOf(dec)))
-      } else if (valueOid === '1.2.840.113549.1.7.1') {
-        // keyBag: PKCS#8 claro
-        setKeyInfo(asn1BytesOf(der, bvKids[1]))
+        setKeyInfo(stripPkcs7(decBytesOf(dec2)))
       } else {
-        // bag de chave com OID desconhecido — tenta PKCS#8 claro mesmo assim
-        setKeyInfo(asn1BytesOf(der, bvKids[1]))
+        // OID de cifragem desconhecido — tenta PKCS#8 claro mesmo assim
+        setKeyInfo(asn1BytesOf(der, contentEl))
       }
     } else if (bagOid === '1.2.840.113549.1.12.10.1.3') {
-      // certBag
-      const cvKids = asn1Children(der, bvKids[1])
+      // certBag: contentEl = CertValue SEQUENCE { certId OID, certValue OCTET STRING }
+      const cvKids = asn1Children(der, contentEl)
       if (cvKids.length < 2) continue
       const certTypeOid = asn1OidToString(der, cvKids[0])
       if (certTypeOid === '1.2.840.113549.1.9.22.1' || certTypeOid === '1.2.840.113549.1.9.22.2') {
