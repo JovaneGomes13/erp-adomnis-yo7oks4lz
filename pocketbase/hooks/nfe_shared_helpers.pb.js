@@ -155,10 +155,17 @@
     }
     if (!customerRec) {
       try {
-        customerRec = $app
-          .findFirstRecordByFilter('accounts_receivable', 'sale_id = {:s}', { s: saleId })
-          .customer()
-        if (customerRec) customerVia = 'accounts_receivable (sale_id+customer_id)'
+        // 0.0.401 — o campo de relação é customer_id (não customer): o acessor
+        // .customer() lança no PocketBase e o catch zerava o customerRec,
+        // derrubando TODOS os 8 campos do destinatário para o dest_data.
+        var arRec = $app.findFirstRecordByFilter('accounts_receivable', 'sale_id = {:s}', {
+          s: saleId,
+        })
+        var custId2 = txt(arRec.get('customer_id'))
+        if (custId2) {
+          customerRec = $app.findRecordById('customers', custId2)
+          if (customerRec) customerVia = 'accounts_receivable (sale_id+customer_id)'
+        }
       } catch (_) {
         customerRec = null
       }

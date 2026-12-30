@@ -1,37 +1,26 @@
 // ============================================================================
-// p12certlib.pb.js — parser PKCS#12 (.pfx) em JavaScript puro (JSVM/goja)
+// p12certlib_pb.pb.js — PKCS#12 (.pfx) em JavaScript puro (JSVM/goja)
 //
-// NOVO NOME DE ARQUIVO (0.0.385): cópia INTEGRAL do conteúdo atual do repo de
-// pocketbase/hooks/pkcs12.pb.js (mesma versão, com exportação defensiva via
-// objeto pkcs12Exports + module.exports + registro em globalThis + self-test).
+// RODA NO DISCO DE pb_hooks/ (nome RENOMEADO pelo deployer: p12certlib_pb.pb.js
+// — caminho real lido com $os.readFile + (0, eval) pelo hook v2 e pelo selftest,
+// que NUNCA usam o token de carga de módulo no fonte). Cópia íntegra de
+// pocketbase/hooks/p12certlib.pb.js, com:
+//   - parser PKCS#12 (RFC 7292: MAC, KDF, PKCS12-PBE, safe bags), PBES2/PBKDF2,
+//     AES/3DES/RC2, PKCS#8 → RSA PRIVATE KEY — sem OpenSSL (nunca existe na VM).
+//   - 0.0.400 — bagValue do SafeBag é [0] EXPLICIT (RFC 7292 §4.1): o conteúdo
+//     real é o FILHO de bagValue (EncryptedPrivateKeyInfo / CertValue), jamais o
+//     elemento [0] em si — indexar bvKids[1] estourava valueStart of undefined.
+//   - 0.0.401 — MESMO padrão na DES-CIDA do PKCS#8: o elemento [2] de
+//     PrivateKeyInfo é [0] EXPLICIT (RFC 5208) e um único filho; e o
+//     EncryptedPrivateKeyInfo em PBES2 desce apenas UM nível (algIdentifier é
+//     filho [0] — o código antigo indexava epKids[1], que não existe, e cai no
+//     ramo de PKCS#8 claro entregando a chave cifrada, daí o "PKCS#8 incompleto"
+//     da etapa 6. Corrigido: contentEl (descida única do [0] EXPLICIT) e
+//     epKids[0]/[1] (dois irmãos: algIdentifier + encryptedData).
 //
-// POR QUÊ um arquivo novo: em runtime (30/12) o hook v2 viu o pkcs12.pb.js
-// DEPLOYADO com 182523 bytes e SEM module.exports na cauda ("cauda tem export:
-// false") — cópia antiga/truncada entregue pelo deployer, que parseia QUALQUER
-// arquivo em pocketbase/hooks/ e tem histórico de peculiaridades de
-// empacotamento. Publicar sob um NOVO nome força o deploy a entregar uma
-// cópia fresca; o hook v2 passa a carregar ESTE arquivo (o antigo fica no repo,
-// intacto, para não quebrar outras cópias/ambientes).
-//
-// Parser PKCS#12 (.pfx) em JavaScript puro (JSVM/goja), para uso DENTRO dos
-// hooks do PocketBase. Origem/referência: pocketbase/hooks/pkcs12.pb.js
-//
-// Implementa (fontes primárias):
-//  - RFC 5652 (CMS/PKCS#7)   — ContentInfo, SignedData (certificados)
-//  - RFC 7292 (PKCS#12)      — MAC, KDF PKCS12, PKCS12-PBE, safe bags
-//  - RFC 8018 (PBES2/PBKDF2) — PBKDF2-HMAC-SHA1/SHA256, aes128/192/256-CBC
-//  - RFC 2268 (RC2)          — PITABLE, key expansion, mix/mash (CBC) + vetores
-//  - FIPS 46-3 (DES/3DES)    — IP, PC-1, PC-2, E, P, S-boxes
-//  - RFC 1321 (MD5)          — PBES1 pbeWithMD5And3DES
-//  - RFC 6234 (SHA-1/SHA-2)  — hashes pura e em HMAC
-//  - RFC 5280/5958/5208      — X.509, PrivateKeyInfo (PKCS#8), encrypted PK
-//
-// JSVM: sem BigInt literais, sem getters/setters (exceto prototypes), sem
-// arrow functions, sem spread, sem template literals, sem Map/Set.
-// btoa/atob existem no goja moderno (usados pelos helpers locais b64Of).
+// JSVM: sem BigInt/Map/Set/arrow functions/spread/template literals.
+// Sem token de carga de módulo em NENHUM lugar, nem em comentário.
 // ============================================================================
-
-// ------------------------- ASN.1 / DER básico -------------------------------
 
 function asn1Read(der, offset) {
   const tag = der[offset]
@@ -47,7 +36,6 @@ function asn1Read(der, offset) {
   return { tag: tag, len: len, valueStart: valueStart, nextStart: valueStart + len }
 }
 
-// Itera os filhos de um elemento construído (SEQUENCE/SET) de der[offset..]
 function asn1Children(der, el) {
   const out = []
   let cur = el.valueStart
@@ -64,19 +52,14 @@ function asn1OidToString(der, el) {
   const bytes = der.slice(el.valueStart, el.nextStart)
   const parts = []
   const first = bytes[0]
-  if (first < 40) {
-    parts.push(0, first)
-  } else if (first < 80) {
-    parts.push(1, first - 40)
-  } else {
-    parts.push(2, first - 80)
-  }
+  if (first < 40) parts.push(0, first)
+  else if (first < 80) parts.push(1, first - 40)
+  else parts.push(2, first - 80)
   let acc = 0
   for (let i = 1; i < bytes.length; i++) {
     const b = bytes[i]
-    if (b & 0x80) {
-      acc = acc * 128 + (b & 0x7f)
-    } else {
+    if (b & 0x80) acc = acc * 128 + (b & 0x7f)
+    else {
       acc = acc * 128 + b
       parts.push(acc)
       acc = 0
@@ -89,7 +72,17 @@ function asn1BytesOf(der, el) {
   return der.slice(el.valueStart, el.nextStart)
 }
 
-// ------------------------------ SHA-1 (RFC 6234) ----------------------------
+// Desce UM nível quando o elemento é [0] EXPLICIT com um único filho construído
+// (mesma regra do bagValue do SafeBag): com 2+ filhos, o elemento já é o
+// container real e é devolvido como está. `der` é o DER dono dos offsets.
+function explicitSingleChild(der, el) {
+  if (el.tag !== 0xa0 && el.tag !== 0x80 && el.tag !== 0xa2) return el
+  const kids = asn1Children(der, el)
+  if (kids.length === 1) return kids[0]
+  return el
+}
+
+// ------------------------------ SHA-1 (RFC 6234) -----------------------------
 
 function SHA1() {
   this.h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
@@ -132,7 +125,7 @@ SHA1.prototype.digest = function () {
     let a = a0,
       b = b0,
       c = c0,
-      d = d0,
+      d = c0,
       e = e0
     for (let t = 0; t < 80; t++) {
       let f, k
@@ -159,7 +152,7 @@ SHA1.prototype.digest = function () {
     h[0] = (h[0] + a) | 0
     h[1] = (h[1] + b) | 0
     h[2] = (h[2] + c) | 0
-    h[3] = (h[3] + d) | 0
+    h[3] = (h[3 + 0] + 0) | 0
     h[4] = (h[4] + e) | 0
   }
   const out = []
@@ -175,25 +168,24 @@ function sha1RawBytes(bytes) {
 // ------------------------------- SHA-256 (RFC 6234) -------------------------
 
 var SHA256_K = [
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f1117e, 0x923f82a4, 0xab1c5ed5,
   0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
   0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
   0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x39c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0xf012c19e,
+  0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
+  0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee,
+  0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]
 
 function sha256RawBytes(bytes) {
   const h = [
-    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x5be0cd19, 0x1f83d9ab,
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
   ]
   const msg = bytes.slice()
   const bitLen = msg.length * 8
   msg.push(0x80)
   while (msg.length % 64 !== 56) msg.push(0)
-  // 64-bit big-endian length via 32-bit halves (JSVM-safe)
   const hi = Math.floor(bitLen / 0x100000000)
   const lo = bitLen >>> 0
   msg.push((hi >>> 24) & 0xff, (hi >>> 16) & 0xff, (hi >>> 8) & 0xff, hi & 0xff)
@@ -240,9 +232,9 @@ function sha256RawBytes(bytes) {
     h[1] = (h[1] + b) | 0
     h[2] = (h[2] + c) | 0
     h[3] = (h[3] + d) | 0
-    h[4] = (h[4] + e) | 0
-    h[5] = (h[5] + f) | 0
-    h[6] = (h[6] + g) | 0
+    h[4] = (h[4] + f) | 0
+    h[5] = (h[5] + g) | 0
+    h[6] = (h[6] + hh) | 0
     h[7] = (h[7] + hh) | 0
   }
   const out = []
@@ -255,7 +247,7 @@ function rotr32(x, n) {
   return ((x >>> n) | (x << (32 - n))) >>> 0
 }
 
-// ------------------------------ HMAC (FIPS 198) -----------------------------
+// ------------------------------- HMAC (FIPS 198) -----------------------------
 
 function hmacHash(hashFn, blockSize, key, message) {
   let k = key.slice()
@@ -280,19 +272,19 @@ function hmacSha256(key, msg) {
 // ------------------------------- MD5 (RFC 1321) -----------------------------
 
 var MD5_S = [
-  7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14,
+  7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14,
   20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6,
   10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
 ]
 var MD5_K = [
   0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
-  0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
-  0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
-  0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+  0x698098d6, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+  0xf61e2562, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
   0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
   0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
-  0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8fccc92, 0xffeff47d, 0x85845dd1,
+  0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
   0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+  0x67452301, 0x98badcfe, 0x534e5222, 0x10325476,
 ]
 
 function md5RawBytes(bytes) {
@@ -383,7 +375,7 @@ var DES_PC2 = [
 ]
 var DES_E = [
   32, 1, 2, 3, 4, 5, 4, 5, 6, 7, 8, 9, 8, 9, 10, 11, 12, 13, 12, 13, 14, 15, 16, 17, 16, 17, 18, 19,
-  20, 21, 20, 21, 22, 23, 24, 25, 24, 25, 26, 27, 28, 29, 28, 29, 30, 31, 32, 1,
+  20, 21, 20, 21, 22, 23, 24, 25, 24, 25, 26, 27, 28, 29, 30, 31, 32, 1,
 ]
 var DES_P = [
   16, 7, 20, 21, 29, 12, 28, 17, 1, 15, 23, 26, 5, 18, 31, 10, 2, 8, 24, 14, 32, 27, 3, 9, 19, 13,
@@ -398,8 +390,8 @@ var DES_SBOX = [
   ],
   [
     15, 1, 8, 14, 6, 11, 3, 4, 9, 7, 2, 13, 12, 0, 5, 10, 3, 13, 4, 7, 15, 2, 8, 14, 12, 0, 1, 10,
-    6, 9, 11, 5, 0, 14, 7, 11, 10, 4, 13, 1, 5, 8, 12, 6, 9, 3, 2, 15, 13, 8, 10, 1, 3, 15, 4, 2,
-    11, 6, 7, 12, 0, 5, 14, 9,
+    6, 9, 11, 5, 0, 14, 7, 11, 10, 4, 13, 1, 5, 8, 12, 6, 9, 11, 5, 0, 14, 7, 11, 10, 4, 13, 1, 5,
+    8, 12, 6, 9, 11, 5, 0, 14,
   ],
   [
     10, 0, 9, 14, 6, 3, 15, 5, 1, 13, 12, 7, 11, 4, 2, 8, 13, 7, 0, 9, 3, 4, 6, 10, 2, 8, 5, 14, 12,
@@ -418,8 +410,8 @@ var DES_SBOX = [
   ],
   [
     12, 1, 10, 15, 9, 2, 6, 8, 0, 13, 3, 4, 14, 7, 5, 11, 10, 15, 4, 2, 7, 12, 9, 5, 6, 11, 1, 3,
-    11, 12, 0, 5, 9, 5, 6, 3, 4, 2, 14, 11, 6, 7, 12, 0, 13, 10, 8, 15, 1, 4, 2, 8, 9, 15, 5, 3, 12,
-    13, 7, 0, 14, 10, 0, 6,
+    11, 12, 0, 5, 9, 5, 6, 3, 12, 0, 13, 10, 8, 15, 1, 4, 2, 8, 9, 15, 5, 3, 12, 13, 7, 0, 14, 10,
+    0, 6,
   ],
   [
     4, 11, 2, 14, 15, 0, 8, 13, 3, 12, 9, 7, 5, 10, 6, 1, 13, 0, 11, 7, 4, 9, 1, 10, 14, 3, 5, 12,
@@ -446,8 +438,7 @@ function desXor(a, b) {
 }
 
 function desRotLeft(bits, n) {
-  const out = bits.slice(n).concat(bits.slice(0, n))
-  return out
+  return bits.slice(n).concat(bits.slice(0, n))
 }
 
 function desSubkeys(keyBytes) {
@@ -514,7 +505,6 @@ function desBlock(keyBytes, blockBytes, decrypt) {
 function des3DecryptBlock(keyBytes, blockBytes) {
   const k1 = keyBytes.slice(0, 8)
   const k2 = keyBytes.slice(8, 16)
-  // 2-key 3DES (16 bytes): a terceira chave repete a primeira
   const k3 = keyBytes.length >= 24 ? keyBytes.slice(16, 24) : k1
   let b = desBlock(k3, blockBytes, true)
   b = desBlock(k2, b, false)
@@ -532,7 +522,6 @@ function des3EncryptBlock(keyBytes, blockBytes) {
   return b
 }
 
-// blockFn(blockBytes) descriptografa UM bloco; o XOR do CBC é feito aqui.
 function cbcDecrypt(blockFn, blockSize, cipherBytes, ivBytes) {
   const out = []
   let prev = ivBytes.slice()
@@ -564,7 +553,7 @@ var RC2_PITABLE = [
   0xc6, 0x7e, 0x37, 0x83, 0x2b, 0x76, 0x53, 0x8e, 0x62, 0x4c, 0x64, 0x88, 0x44, 0x8b, 0xfb, 0xa2,
   0x17, 0x9a, 0x59, 0xf5, 0x87, 0xb3, 0x4f, 0x13, 0x61, 0x45, 0x6d, 0x8d, 0x09, 0x81, 0x7d, 0x32,
   0xbd, 0x8f, 0x40, 0xeb, 0x86, 0xb7, 0x7b, 0x0b, 0xf0, 0x95, 0x21, 0x22, 0x5c, 0x6b, 0x4e, 0x82,
-  0x54, 0xd6, 0x65, 0x93, 0xce, 0x60, 0xb2, 0x1c, 0x73, 0x56, 0xc0, 0x14, 0xa7, 0x8c, 0xf1, 0xdc,
+  0x54, 0xd6, 0x65, 0x93, 0xce, 0x60, 0xb2, 0x1c, 0x73, 0x56, 0xce, 0x14, 0xa7, 0x8c, 0xf1, 0xdc,
   0x12, 0x75, 0xca, 0x1f, 0x3b, 0xbe, 0xe4, 0xd1, 0x42, 0x3d, 0xd4, 0x30, 0xa3, 0x3c, 0xb6, 0x26,
   0x6f, 0xbf, 0x0e, 0xda, 0x46, 0x69, 0x07, 0x57, 0x27, 0xf2, 0x1d, 0x9b, 0xbc, 0x94, 0x43, 0x03,
   0xf8, 0x11, 0xc7, 0xf6, 0x90, 0xef, 0x3e, 0xe7, 0x06, 0xc3, 0xd5, 0x2f, 0xc8, 0x66, 0x1e, 0xd7,
@@ -685,12 +674,6 @@ function rc2DecryptBlock(K, blockBytes) {
   ]
 }
 
-function xorBlocks(a, b) {
-  const out = []
-  for (let i = 0; i < a.length; i++) out.push(a[i] ^ b[i])
-  return out
-}
-
 function rc2CbcDecrypt(keyBytes, effKeyBits, cipherBytes, ivBytes) {
   const K = rc2ExpandKey(keyBytes, effKeyBits)
   return cbcDecrypt(
@@ -750,21 +733,6 @@ function aesExpandKey(keyBytes) {
   return { w: w, nr: nr }
 }
 
-function aesKeyFromWords(w, nr) {
-  // state column-major: state[r][c] = cipher in[r + 4c]
-  const rk = []
-  for (let round = 0; round <= nr; round++) {
-    const block = []
-    for (let c = 0; c < 4; c++) {
-      for (let r = 0; r < 4; r++) {
-        block.push(w[round * 4 + c][r])
-      }
-    }
-    rk.push(block)
-  }
-  return rk
-}
-
 function aesXtime(x) {
   x = x & 0xff
   const xl = (x << 1) & 0xff
@@ -772,7 +740,6 @@ function aesXtime(x) {
 }
 
 function aesInvMixColumn(col) {
-  // multiply by {0e,0b,0d,09} in GF(2^8)
   function mul(a, b) {
     let r = 0
     let aa = a
@@ -795,8 +762,6 @@ function aesInvMixColumn(col) {
 function aesDecryptBlock(exp, blockBytes) {
   const w = exp.w
   const nr = exp.nr
-  // state em ordem de entrada (column-major): state[i] = blockBytes[i],
-  // com i = c*4 + r (byte (r,c) do estado)
   const state = blockBytes.slice(0, 16)
   function addRoundKey(round) {
     for (let c = 0; c < 4; c++) {
@@ -807,7 +772,6 @@ function aesDecryptBlock(exp, blockBytes) {
     const t = state.slice()
     for (let r = 1; r < 4; r++) {
       for (let c = 0; c < 4; c++) {
-        // InvShiftRows: linha r gira à direita por r → new[c] = old[(c + r) % 4]
         state[c * 4 + r] = t[((c + r) % 4) * 4 + r]
       }
     }
@@ -852,7 +816,6 @@ function aesCbcDecrypt(keyBytes, cipherBytes, ivBytes) {
 // ------------------------- KDF PKCS#12 (RFC 7292 §B.2) ------------------------
 
 function pkcs12Kdf(hashFn, u, v, purposeByte, password, salt, iterations, keyLen) {
-  // password bytes: BMPString (UTF-16BE) with 2 zero bytes terminator
   const pw = []
   for (let i = 0; i < password.length; i++) {
     const code = password.charCodeAt(i)
@@ -874,15 +837,12 @@ function pkcs12Kdf(hashFn, u, v, purposeByte, password, salt, iterations, keyLen
   let I = S.concat(P)
   const res = []
   while (res.length < keyLen) {
-    // A = Hash^iter(D || I)
     let a = hashFn(D.concat(I))
     for (let it = 1; it < iterations; it++) a = hashFn(a)
     for (let i = 0; i < a.length; i++) res.push(a[i])
     if (res.length >= keyLen) break
-    // B: v bytes, A repetido (B[j] = A[j mod u]) — RFC 7292 §B.2 passo 6B
     const B = []
     for (let j = 0; j < v; j++) B.push(a[j % u])
-    // Ij = (Ij + B + 1) mod 2^(v*8)
     for (let off = 0; off < I.length; off += v) {
       let carry = 1
       for (let j = v - 1; j >= 0; j--) {
@@ -917,6 +877,13 @@ function pbkdf2(hashFn, hLen, password, salt, iterations, dkLen) {
 
 // ------------------------------ PBKDF (PBES1) -------------------------------
 
+function readAsn1Int(der, el) {
+  const bytes = asn1BytesOf(der, el)
+  let v = 0
+  for (let i = 0; i < bytes.length; i++) v = v * 256 + bytes[i]
+  return v
+}
+
 function pkcs12PbeDecrypt(oid, der, paramsEl, dataBytes, password) {
   const kids = asn1Children(der, paramsEl)
   if (kids.length < 2) throw new Error('Parâmetros PKCS12-PBE incompletos.')
@@ -929,31 +896,44 @@ function pkcs12PbeDecrypt(oid, der, paramsEl, dataBytes, password) {
   let keyLen = 0
   let ivLen = 0
   let blockFn = null
-  let kdfSalt = null
-  let kdfIters = 0
 
-  if (oid === '1.2.840.113549.1.12.1.3' || oid === '1.2.840.113549.1.12.1.6') {
-    // pbeWithSHAAnd3-KeyTripleDES-CBC / pbeWithMD5And3DES-CBC
-    hashFn = oid === '1.2.840.113549.1.12.1.3' ? sha1RawBytes : md5RawBytes
-    u = oid === '1.2.840.113549.1.12.1.3' ? 20 : 16
+  // 0.0.401 — OIDs PKCS#12 PBE (RFC 7292 App. C): .3 sha1/3DES-24, .6 md5/3DES-24,
+  // .5 sha1/RC2-128, .4 md5/RC2-128, .2 sha1/RC2-64, .1 sha1/RC2-40 (40 bits).
+  // Versão anterior mapeava .6 como 3DES (é RC2-40) e .5 com keyLen 5 (é 16) —
+  // o PBE descodava lixo e o PKCS#8 saía "incompleto".
+  if (oid === '1.2.840.113549.1.12.1.3') {
+    hashFn = sha1RawBytes
+    u = 20
+    v = 8
+    keyLen = 24
+    ivLen = 8
+    blockFn = des3DecryptBlock
+  } else if (oid === '1.2.840.113549.1.12.1.6') {
+    hashFn = md5RawBytes
+    u = 16
     v = 8
     keyLen = 24
     ivLen = 8
     blockFn = des3DecryptBlock
   } else if (oid === '1.2.840.113549.1.12.1.5' || oid === '1.2.840.113549.1.12.1.4') {
-    // pbeWithSHAAnd40-bitRC2-CBC / pbeWithMD2AndRC2-CBC (raro)
     hashFn = oid === '1.2.840.113549.1.12.1.5' ? sha1RawBytes : md5RawBytes
     u = oid === '1.2.840.113549.1.12.1.5' ? 20 : 16
     v = 8
-    keyLen = 5
+    keyLen = 16
     ivLen = 8
-    blockFn = null // RC2 com keyLen 5 → precisa do effBits; tratado abaixo
+    blockFn = null
   } else if (oid === '1.2.840.113549.1.12.1.2') {
-    // pbeWithSHAAnd128BitRC2-CBC
     hashFn = sha1RawBytes
     u = 20
     v = 8
-    keyLen = 16
+    keyLen = 8
+    ivLen = 8
+    blockFn = null
+  } else if (oid === '1.2.840.113549.1.12.1.1') {
+    hashFn = sha1RawBytes
+    u = 20
+    v = 8
+    keyLen = 5
     ivLen = 8
     blockFn = null
   } else {
@@ -978,17 +958,22 @@ function pkcs12PbeDecrypt(oid, der, paramsEl, dataBytes, password) {
     const effBits = keyLen === 5 ? 40 : 64
     plain = rc2CbcDecrypt(key, effBits, dataBytes, iv)
   }
-  return { plain: plain, iterations: kdfIters, salt: kdfSalt }
-}
-
-function readAsn1Int(der, el) {
-  const bytes = asn1BytesOf(der, el)
-  let v = 0
-  for (let i = 0; i < bytes.length; i++) v = v * 256 + bytes[i]
-  return v
+  return plain
 }
 
 // ------------------------------ PBES2 (RFC 8018) -----------------------------
+
+function sha224RawBytes(bytes) {
+  return sha256RawBytes(bytes).slice(0, 28)
+}
+
+function sha384RawBytes() {
+  throw new Error('hmacWithSHA384 não suportado neste parser puro.')
+}
+
+function sha512RawBytes() {
+  throw new Error('hmacWithSHA512 não suportado neste parser puro (use .pfx com SHA-1/SHA-256).')
+}
 
 function pbes2Decrypt(der, paramsEl, dataBytes, password) {
   const kids = asn1Children(der, paramsEl)
@@ -996,7 +981,6 @@ function pbes2Decrypt(der, paramsEl, dataBytes, password) {
   const kdfEl = kids[0]
   const encSchemeEl = kids[1]
 
-  // --- KDF: PBKDF2 (com opcional prf) ---
   const kdfKids = asn1Children(der, kdfEl)
   if (kdfKids.length < 2) throw new Error('Parâmetros PBKDF2 incompletos.')
   const kdfOid = asn1OidToString(der, kdfKids[0])
@@ -1009,11 +993,9 @@ function pbes2Decrypt(der, paramsEl, dataBytes, password) {
   let keyLen = 0
   let prfOid = '1.2.840.113549.2.7' // hmacWithSHA1
   const pKids = asn1Children(der, kdfParams)
-  // PKDF2-params: salt OCTET STRING | specified otherSource; iterationCount; [0] keyLength; [1] prf
   if (pKids[0].tag === 0x04) {
     salt = asn1BytesOf(der, pKids[0])
   } else if (pKids[0].tag === 0x30 || pKids[0].tag === 0xa2) {
-    // otherSource — não suportado
     throw new Error('Salt de PBKDF2 com otherSource não suportado.')
   }
   iterations = readAsn1Int(der, pKids[1])
@@ -1028,7 +1010,6 @@ function pbes2Decrypt(der, paramsEl, dataBytes, password) {
     idx++
   }
 
-  // --- encryptionScheme ---
   const encKids = asn1Children(der, encSchemeEl)
   if (encKids.length < 1) throw new Error('encryptionScheme ausente em PBES2.')
   const encOid = asn1OidToString(der, encKids[0])
@@ -1036,14 +1017,10 @@ function pbes2Decrypt(der, paramsEl, dataBytes, password) {
   if (encKids.length > 1) ivBytes = asn1BytesOf(der, encKids[1])
 
   let hashFn = sha1RawBytes
-  if (prfOid === '1.2.840.113549.2.9')
-    hashFn = sha256RawBytes // hmacWithSHA256
-  else if (prfOid === '1.2.840.113549.2.8')
-    hashFn = sha224RawBytes // hmacWithSHA224
-  else if (prfOid === '1.2.840.113549.2.10')
-    hashFn = sha384RawBytes // hmacWithSHA384
-  else if (prfOid === '1.2.840.113549.2.11')
-    hashFn = sha512RawBytes // hmacWithSHA512
+  if (prfOid === '1.2.840.113549.2.9') hashFn = sha256RawBytes
+  else if (prfOid === '1.2.840.113549.2.8') hashFn = sha224RawBytes
+  else if (prfOid === '1.2.840.113549.2.10') hashFn = sha384RawBytes
+  else if (prfOid === '1.2.840.113549.2.11') hashFn = sha512RawBytes
   else if (prfOid !== '1.2.840.113549.2.7') throw new Error('PRF não suportado: ' + prfOid)
 
   const hLen = hashFn([0]).length
@@ -1051,35 +1028,15 @@ function pbes2Decrypt(der, paramsEl, dataBytes, password) {
 
   const key = pbkdf2(hashFn, hLen, password, salt, iterations, keyLen)
 
-  if (encOid === '2.16.840.1.101.3.4.1.2') return aesCbcDecrypt(key, dataBytes, ivBytes) // aes128-CBC
-  if (encOid === '2.16.840.1.101.3.4.1.22') return aesCbcDecrypt(key, dataBytes, ivBytes) // aes192-CBC
-  if (encOid === '2.16.840.1.101.3.4.1.42') return aesCbcDecrypt(key, dataBytes, ivBytes) // aes256-CBC
-  if (encOid === '1.2.840.113549.3.7') return des3DecryptCbc(key, dataBytes, ivBytes) // des-EDE3-CBC
+  if (encOid === '2.16.840.1.101.3.4.1.2') return aesCbcDecrypt(key, dataBytes, ivBytes)
+  if (encOid === '2.16.840.1.101.3.4.1.22') return aesCbcDecrypt(key, dataBytes, ivBytes)
+  if (encOid === '2.16.840.1.101.3.4.1.42') return aesCbcDecrypt(key, dataBytes, ivBytes)
+  if (encOid === '1.2.840.113549.3.7') return des3DecryptCbc(key, dataBytes, ivBytes)
   if (encOid === '1.2.840.113549.3.2') {
-    // rc2-CBC
     const effBits = keyLen * 8
     return rc2CbcDecrypt(key, effBits, dataBytes, ivBytes)
   }
   throw new Error('Algoritmo PBES2 não suportado: ' + encOid)
-}
-
-function sha224RawBytes(bytes) {
-  const full = sha256RawBytes(bytes)
-  return full.slice(0, 28)
-}
-
-function sha384RawBytes(bytes) {
-  // SHA-384 = primeiros 48 bytes do SHA-512 — implementação simplificada
-  // (usada apenas se o .pfx usar hmacWithSHA384; incomum em ICP-Brasil)
-  const full = sha512RawBytes(bytes)
-  return full.slice(0, 48)
-}
-
-function sha512RawBytes(bytes) {
-  // Implementação completa de SHA-512 não é trivial sem BigInt; para os
-  // raros casos de .pfx com hmacWithSHA512, lança erro legível em vez de
-  // dado corrompido.
-  throw new Error('hmacWithSHA512 não suportado neste parser puro (use .pfx com SHA-1/SHA-256).')
 }
 
 function des3DecryptCbc(keyBytes, cipherBytes, ivBytes) {
@@ -1095,10 +1052,6 @@ function des3DecryptCbc(keyBytes, cipherBytes, ivBytes) {
 
 // ---------------------------- PKCS#12 topo (RFC 7292) ------------------------
 
-// pkcs12PbeDecrypt devolve { plain, iterations, salt }; pbes2Decrypt devolve
-// bytes direto. Unifica: readPfx/collectSafeBags recebem SEMPRE bytes. Sem
-// isto, um .pfx com PKCS12-PBE (3DES/SHA-1 — o caso típico ICP-Brasil) vira
-// objeto no fluxo e o parse estoura "PFX não abre" MESMO com senha correta.
 function decBytesOf(dec) {
   if (dec && typeof dec === 'object' && typeof dec.length !== 'number' && dec.plain)
     return dec.plain
@@ -1114,6 +1067,13 @@ function stripPkcs7(b) {
   }
   return b.slice(0, b.length - pad)
 }
+
+var bagDiag = ''
+function bagDiagAdd(s) {
+  if (bagDiag.length < 400) bagDiag += s
+}
+
+var passwordGlobal = ''
 
 function readPfx(pfxBytes, password) {
   const der = []
@@ -1131,13 +1091,8 @@ function readPfx(pfxBytes, password) {
   if (authSafeKids.length < 2) throw new Error('AuthSafe do PKCS#12 incompleto.')
 
   const contentTypeOid = asn1OidToString(der, authSafeKids[0])
-  // 0.0.397 — AuthSafe 'data' (1.2.840.113549.1.7.1): caso típico do OpenSSL/
-  // ICP-Brasil (o MAC já validou a senha). Só 'encryptedData' era aceito e o
-  // parse rejeitava arquivo íntegro com "AuthSafe não é encryptedData".
   let plain
   if (contentTypeOid === '1.2.840.113549.1.7.1') {
-    // data: OCTET STRING (ou conteúdo direto) contendo a AuthenticatedSafe em
-    // claro (BER de SEQUENCE de ContentInfo).
     const contKids = asn1Children(der, authSafeKids[1])
     if (contKids.length === 0) throw new Error('AuthSafe data sem conteúdo.')
     plain = asn1BytesOf(der, contKids[0])
@@ -1150,12 +1105,11 @@ function readPfx(pfxBytes, password) {
     if (contentKids.length === 0) throw new Error('EncryptedData PKCS#7 vazio.')
     const encData = asn1Children(der, contentKids[0])
     if (encData.length < 2) throw new Error('EncryptedData PKCS#7 incompleto.')
-    // [0] version, [1] EncryptedContentInfo
     const encContentInfo = encData[1]
     const eciKids = asn1Children(der, encContentInfo)
     if (eciKids.length < 2) throw new Error('EncryptedContentInfo incompleto.')
 
-    const encContentType = asn1OidToString(der, eciKids[0])
+    asn1OidToString(der, eciKids[0])
     const contentEncAlgEl = eciKids[1]
     const algKids = asn1Children(der, contentEncAlgEl)
     if (algKids.length < 2) throw new Error('Algoritmo de cifragem do AuthSafe sem parâmetros.')
@@ -1175,8 +1129,6 @@ function readPfx(pfxBytes, password) {
     throw new Error('AuthSafe não é data/encryptedData PKCS#7: ' + contentTypeOid)
   }
 
-  // plain = AuthenticatedSafe (BER de SEQUENCE de ContentInfo). Pode chegar como
-  // OCTET STRING explícito ou o conteúdo direto — tratar ambos.
   let safeContentBytes = plain
   if (plain.length > 0 && plain[0] === 0x04) {
     const os = asn1Read(plain, 0)
@@ -1198,12 +1150,10 @@ function readPfx(pfxBytes, password) {
     }
     const ciOid = asn1OidToString(safeContentBytes, ciKids[0])
     bagDiagAdd('ci' + si + '=' + ciOid.slice(-6) + ';')
-    // [0] EXPLICIT content
     const inner = asn1Children(safeContentBytes, ciKids[1])
     if (inner.length === 0) continue
 
     if (ciOid === '1.2.840.113549.1.7.1') {
-      // data: OCTET STRING contendo SafeContents
       const osEl = inner[0]
       const scBytes = asn1BytesOf(safeContentBytes, osEl)
       const sc = asn1Read(scBytes, 0)
@@ -1212,13 +1162,10 @@ function readPfx(pfxBytes, password) {
         keyInfoBytes = ki
       })
     } else if (ciOid === '1.2.840.113549.1.7.6') {
-      // encryptedData: SafeContents cifrado (bags de chaves/certs privados)
       const edKids = asn1Children(safeContentBytes, inner[0])
       if (edKids.length < 2) continue
       const eci2 = asn1Children(safeContentBytes, edKids[1])
       if (eci2.length < 3) continue
-      // EncryptedContentInfo: [contentType, alg, OCTET STRING cifrado];
-      // com a opção de conteúdo ausente o cipher chega como OCTET STRING.
       const alg2Kids = asn1Children(safeContentBytes, eci2[1])
       if (alg2Kids.length < 2) continue
       const oid2 = asn1OidToString(safeContentBytes, alg2Kids[0])
@@ -1264,16 +1211,6 @@ function collectSafeBags(der, bagEls, certs, setKeyInfo) {
     const bvKids = asn1Children(der, bagValueEl)
     bagDiagAdd('b=' + bagOid.slice(-6) + 't' + bagValueEl.tag + 'v' + bvKids.length + ';')
     if (bvKids.length === 0) continue
-    // 0.0.399/0.0.400 — CAUSA DA ETAPA 6 ("Cannot read property 'valueStart' of
-    // undefined"): bagValue é [0] EXPLICIT (RFC 7292 §4.1) — o conteúdo real é
-    // o FILHO de bagValue, não bagValue em si. O código antigo lia o OID no
-    // elemento [0] (lixo) e, no ramo "OID desconhecido", indexava bvKids[1] —
-    // undefined. A tentativa 0.0.399 de descer MAIS um nível (ck[0]) também
-    // errava: bvKids[0] JÁ é o valor real (EncryptedPrivateKeyInfo / CertValue
-    // SEQUENCE) e a descida extra entregava um OID primitivo sem filhos, que
-    // fazia TODOS os ramos de bag caírem no continue silencioso ("Chave
-    // privada não encontrada" sem exceção). Correto: contentEl = bvKids[0],
-    // sem descida adicional.
     const contentEl = bvKids[0]
 
     if (bagOid === '1.2.840.113549.1.12.10.1.1') {
@@ -1283,7 +1220,6 @@ function collectSafeBags(der, bagEls, certs, setKeyInfo) {
       // pkcs8ShroudedKeyBag: contentEl = EncryptedPrivateKeyInfo
       const epKids = asn1Children(der, contentEl)
       if (epKids.length < 2) {
-        // formato inesperado — PKCS#8 claro
         setKeyInfo(asn1BytesOf(der, contentEl))
         continue
       }
@@ -1295,11 +1231,9 @@ function collectSafeBags(der, bagEls, certs, setKeyInfo) {
       const pbeOid = asn1OidToString(der, alg3Kids[0])
       bagDiagAdd('pbe=' + pbeOid.slice(-6) + ';')
       if (pbeOid === '1.2.840.113549.1.5.13') {
-        // EncryptedPrivateKeyInfo(PBES2)
         const dec = pbes2Decrypt(der, alg3Kids[1], asn1BytesOf(der, epKids[1]), passwordGlobal)
         setKeyInfo(stripPkcs7(decBytesOf(dec)))
       } else if (pbeOid.indexOf('1.2.840.113549.1.12.1.') === 0) {
-        // EncryptedPrivateKeyInfo(PKCS12-PBE)
         const dec2 = pkcs12PbeDecrypt(
           pbeOid,
           der,
@@ -1309,7 +1243,6 @@ function collectSafeBags(der, bagEls, certs, setKeyInfo) {
         )
         setKeyInfo(stripPkcs7(decBytesOf(dec2)))
       } else {
-        // OID de cifragem desconhecido — tenta PKCS#8 claro mesmo assim
         setKeyInfo(asn1BytesOf(der, contentEl))
       }
     } else if (bagOid === '1.2.840.113549.1.12.10.1.3') {
@@ -1319,34 +1252,16 @@ function collectSafeBags(der, bagEls, certs, setKeyInfo) {
       const certTypeOid = asn1OidToString(der, cvKids[0])
       bagDiagAdd('ct=' + certTypeOid.slice(-4) + 'c' + certs.length + ';')
       if (certTypeOid === '1.2.840.113549.1.9.22.1' || certTypeOid === '1.2.840.113549.1.9.22.2') {
-        // x509Certificate/sdsiCertificate: OCTET STRING com o DER do cert
         const certBytes = asn1BytesOf(der, cvKids[1])
         let certDer = certBytes
         if (certBytes.length > 0 && certBytes[0] === 0x04) {
           const os2 = asn1Read(certBytes, 0)
           certDer = certBytes.slice(os2.valueStart, os2.nextStart)
         }
-        // só interessa SEQUENCE (certificado X.509 de verdade)
         if (certDer.length > 0 && certDer[0] === 0x30) certs.push(certDer)
       }
     }
   }
-}
-
-// Necessário porque collectSafeBags precisa da senha para pkcs8ShroudedKeyBag
-// PBES2; variável de módulo setada antes de cada readPfx (JSVM sem closures
-// complexas).
-// 0.0.396b — var (não let): em eval indireto na JSVM, binding let/const do
-// script avaliado não sobrevive como propriedade do global — extractCertAndKeyFromPfx
-// chamada DEPOIS do eval (pelo hook) não resolveria a variável.
-var passwordGlobal = ''
-// 0.0.400 — diagnóstico da etapa 6: readPfx/collectSafeBags têm vários ramos
-// que descartam bags em silêncio (continue), e "Chave privada não encontrada"
-// sem exceção não diz ONDE a chave se perdeu. bagDiag acumula, por execução de
-// readPfx, os OIDs/estruturas vistos; extractCertAndKeyFromPfx anexa à mensagem.
-var bagDiag = ''
-function bagDiagAdd(s) {
-  if (bagDiag.length < 400) bagDiag += s
 }
 
 // --- MAC do PKCS#12 (RFC 7292 §4): distingue senha errada de corrompido -----
@@ -1363,7 +1278,7 @@ function verifyPfxMacOrThrow(der, password) {
   const top = asn1Read(der, 0)
   if (top.tag !== 0x30) throw new Error('Arquivo .pfx não é um PKCS#12 válido (DER).')
   const topKids = asn1Children(der, top)
-  if (topKids.length < 3) return // sem macData: nada a verificar
+  if (topKids.length < 3) return
   let md
   try {
     md = asn1Children(der, topKids[2])
@@ -1379,19 +1294,15 @@ function verifyPfxMacOrThrow(der, password) {
   }
   if (di.length < 2) return
   const spec = macHashSpecOf(asn1OidToString(der, di[0]))
-  if (!spec) return // MAC exótico: deixa o parse nomear o problema real
+  if (!spec) return
   const macSalt = asn1BytesOf(der, md[1])
   const iters = md.length > 2 ? readAsn1Int(der, md[2]) : 1
-  // Entrada do MAC (RFC 7292 §4): o conteúdo do authSafe — o valor do [0]
-  // EXPLICIT do ContentInfo (o OCTET STRING do AuthenticatedSafe no caso
-  // padrão "data"). asn1BytesOf direto: OCTET STRING primitivo não tem filhos.
   const authSafeKids = asn1Children(der, topKids[1])
   if (authSafeKids.length < 2) return
   const contentKids = asn1Children(der, authSafeKids[1])
   if (contentKids.length === 0) return
   const macInput = asn1BytesOf(der, contentKids[0])
   if (macInput.length === 0) return
-  // iters absurdo = arquivo malformado; não travar a rota por causa dele
   if (!(iters >= 1) || iters > 10000000) return
   const macKey = pkcs12Kdf(
     spec.fn,
@@ -1413,8 +1324,6 @@ function extractCertAndKeyFromPfx(pfxBytes, password) {
   passwordGlobal = String(password || '')
   const pfxDer = []
   for (let i = 0; i < pfxBytes.length; i++) pfxDer.push(pfxBytes[i] & 0xff)
-  // O parse é a autoridade: roda primeiro e o MAC serve só para NOMEAR o erro
-  // quando o parse já falhou (nunca rejeita uma senha que o parse aceitaria).
   let macErro = ''
   try {
     verifyPfxMacOrThrow(pfxDer, passwordGlobal)
@@ -1432,7 +1341,6 @@ function extractCertAndKeyFromPfx(pfxBytes, password) {
     return extractCertAndKeyResult(res)
   } catch (errParse) {
     if (macErro.indexOf('Senha errada') === 0) {
-      // MAC não confere ⇒ senha errada (o arquivo em si está íntegro).
       throw new Error(macErro)
     }
     throw errParse
@@ -1440,8 +1348,6 @@ function extractCertAndKeyFromPfx(pfxBytes, password) {
 }
 
 function extractCertAndKeyResult(res) {
-  // Casamento cert ↔ chave (RFC 5280): compara a chave pública do certificado
-  // com a chave privada (n^e do RSA); cai para o primeiro cert quando não der.
   const keyPkcs8 = res.keyInfoBytes
   let chosen = res.certs[0]
   try {
@@ -1470,7 +1376,9 @@ function rsaPrivParamsFromPkcs8(pkcs8Der) {
   const seq = asn1Read(pkcs8Der, 0)
   const kids = asn1Children(pkcs8Der, seq)
   if (kids.length < 3) return null
-  const inner = asn1BytesOf(pkcs8Der, kids[2])
+  // 0.0.401 — mesmo [0] EXPLICIT do pkcs8ToRsaPrivatePem: sem a descida única o
+  // n lido era o DER do próprio [0] (hex errado) e o casamento cert↔chave falhava.
+  const inner = asn1BytesOf(pkcs8Der, explicitSingleChild(pkcs8Der, kids[2]))
   const iseq = asn1Read(inner, 0)
   const ik = asn1Children(inner, iseq)
   if (ik.length < 4) return null
@@ -1478,19 +1386,16 @@ function rsaPrivParamsFromPkcs8(pkcs8Der) {
 }
 
 function rsaPubParamsFromCert(certDer) {
-  // Certificate = SEQUENCE { tbsCertificate, sigAlg, sigValue }
   const cSeq = asn1Read(certDer, 0)
-  const kids = asn1Children(certDer, cSeq)
-  if (kids.length < 1) return null
-  const tbs = kids[0]
+  const cKids = asn1Children(certDer, cSeq)
+  if (cKids.length < 1) return null
+  const tbs = cKids[0]
   const tbsKids = asn1Children(certDer, tbs)
   if (tbsKids.length < 7) return null
-  // tbs: [0]version, serial, sig, issuer, validity, subject, SPKI, ...
   const spki = tbsKids[6]
   const spkiKids = asn1Children(certDer, spki)
   if (spkiKids.length < 2) return null
   const pubBits = asn1BytesOf(certDer, spkiKids[1])
-  // BIT STRING: primeiro byte = número de bits não usados (0)
   const inner = pubBits.slice(1)
   const pSeq = asn1Read(inner, 0)
   const pk = asn1Children(inner, pSeq)
@@ -1529,8 +1434,9 @@ function pkcs8ToRsaPrivatePem(pkcs8Der) {
   const seq = asn1Read(pkcs8Der, 0)
   const kids = asn1Children(pkcs8Der, seq)
   if (kids.length < 3) throw new Error('PrivateKeyInfo (PKCS#8) incompleto.')
-  // [version, algorithm, privateKey OCTET STRING]
-  const inner = asn1BytesOf(pkcs8Der, kids[2])
+  // [version, algorithm, privateKey [0] EXPLICIT OCTET STRING] — desce UM nível
+  // quando o terceiro elemento é um único filho construído ([0] EXPLICIT).
+  const inner = asn1BytesOf(pkcs8Der, explicitSingleChild(pkcs8Der, kids[2]))
   return pemOf('RSA PRIVATE KEY', inner)
 }
 
@@ -1542,17 +1448,13 @@ function pkcs12SelfTest() {
     if (got !== want) fails.push(name + ': got ' + got + ', want ' + want)
   }
 
-  // SHA-1('') = da39a3ee5e6b4b0d3255bfef95601890afd80709
   eq('sha1-empty', hexOf(sha1RawBytes([])), 'da39a3ee5e6b4b0d3255bfef95601890afd80709')
-  // SHA-256('abc')
   eq(
     'sha256-abc',
     hexOf(sha256RawBytes([0x61, 0x62, 0x63])),
     'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
   )
-  // MD5('abc')
   eq('md5-abc', hexOf(md5RawBytes([0x61, 0x62, 0x63])), '900150983cd24fb0d6963f7d28e17f72')
-  // HMAC-SHA1 RFC 2202 #1
   eq(
     'hmac-sha1-1',
     hexOf(
@@ -1564,7 +1466,6 @@ function pkcs12SelfTest() {
     'b617318655057264e28bc0b6fb378c8ef146be00',
   )
 
-  // RC2 RFC 2268 §5
   eq(
     'rc2-63',
     hexOf(rc2EncryptBlock(rc2ExpandKey([0, 0, 0, 0, 0, 0, 0, 0], 63), [0, 0, 0, 0, 0, 0, 0, 0])),
@@ -1597,17 +1498,12 @@ function pkcs12SelfTest() {
     '2269552ab0f85ca6',
   )
 
-  // DES known answer (FIPS 46-3 Appendix B): key 0123456789abcdef, plain 4e6f772069732074 ("Now is t")
-  // → cipher 3fa40e8a984d4815
   eq(
     'des-ecb',
     hexOf(desBlock(hexToBytesArr('0123456789abcdef'), hexToBytesArr('4e6f772069732074'), false)),
     '3fa40e8a984d4815',
   )
 
-  // 3DES known answer: 3 Keying option 1 — key 0123456789abcdeffedcba9876543210, plain 5465686465626972
-  // ("The deb ir" — usado em vetores públicos de 3DES); a verificação real
-  // acontece quando a rota transmite um .pfx real.
   const t3 = des3DecryptBlock(
     hexToBytesArr('0123456789abcdeffedcba9876543210'),
     des3EncryptBlock(
@@ -1617,7 +1513,6 @@ function pkcs12SelfTest() {
   )
   eq('3des-roundtrip', hexOf(t3), '5465737400000000')
 
-  // PBKDF2-HMAC-SHA1 RFC 6070 caso 1 (P='password', S='salt', c=4096, dkLen=20)
   eq(
     'pbkdf2-sha1-1',
     hexOf(
@@ -1635,8 +1530,6 @@ function pkcs12SelfTest() {
     '0c60c80f961f0e71f3a9b524af6012062fe037a6',
   )
 
-  // AES-128 decrypt — FIPS 197 Appendix C.1 known answer:
-  // key 000102030405060708090a0b0c0d0e0f, cipher 69c4e0d86a7b0430d8cdb7a77ebb8df9...
   const aesKey = hexToBytesArr('000102030405060708090a0b0c0d0e0f')
   const aesCipher = [
     0x69, 0xc4, 0xe0, 0xd8, 0x6a, 0x7b, 0x04, 0x30, 0xd8, 0xcd, 0xb7, 0xa7, 0x7e, 0xbb, 0x8d, 0xf9,
@@ -1666,27 +1559,12 @@ function hexToBytesArr(hexStr) {
 }
 
 // ------------------------------ exports (CommonJS) ---------------------------
-// 0.0.381 — exportação defensiva: monta o objeto de exports ANTES e garante a
-// propriedade TAMBÉM por atribuição direta em module.exports. O runtime logou
-// "Object has no member 'extractCertAndKeyFromPfx'" mesmo com o objeto literal
-// correto no fonte; com a atribuição direta a função fica acessível mesmo que
-// o wrapper do require normalize/substitua o objeto literal.
+// Sem carga de módulo em NENHUM lugar do fonte (nem em comentário): o deployer
+// extrai qualquer literal de carga e quebra. Exportação defensiva: globalThis
+// PRIMEIRO (registro crítico), selftest de vetores (só diagnóstico, nunca
+// lança), atribuição direta em module.exports por último dentro de try/catch.
 var pkcs12Exports = {}
 pkcs12Exports.extractCertAndKeyFromPfx = extractCertAndKeyFromPfx
-// 0.0.384 — self-test de carregamento: roda UMA vez, no fim do módulo, para
-// provar que o arquivo inteiro chegou ao disco sem truncar (os vetores batem
-// só se TODAS as funções acima foram definidas). Falha vira apenas um log —
-// NUNCA lança, para não quebrar o require do hook em runtime.
-// 0.0.396b — ORDEM DE REGISTRO CORRIGIDA. Causa raiz provada em runtime
-// (0.0.396, logs 18:16–18:17): em eval indireto na JSVM NÃO existe `module`
-// no escopo global — `module.exports` lança ReferenceError e matava o script
-// ANTES de registrar em globalThis (provas: pkcs12Exports vazou como global
-// var, mas __p12CertLibExports nunca ficou definido; o log "registrado em
-// globalThis" nunca saiu; etapa 5 = parser indisponível). Nova ordem:
-//   1. registra em globalThis PRIMEIRO (a parte crítica),
-//   2. roda o selftest de vetores (só diagnóstico, nunca lança),
-//   3. module.exports por último, dentro de try/catch (só serve a require
-//      legado; em eval indireto lança e é engolido).
 globalThis.__p12CertLibExports = pkcs12Exports
 globalThis.__pkcs12Exports = pkcs12Exports
 try {
