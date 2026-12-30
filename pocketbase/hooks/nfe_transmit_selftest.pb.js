@@ -589,6 +589,20 @@ routerAdd(
       } catch (errKeys) {
         chaves = 'erro ao listar'
       }
+      // 0.0.408 — roda o selftest de vetores do parser carregado e embute o
+      // resultado no detail da etapa 5: o nfe_diag prova cada vetor (got/want)
+      // sem depender do console dos hooks (volátil e truncado).
+      var vetores = ''
+      try {
+        if (pkcs12 && typeof pkcs12.pkcs12SelfTest === 'function') {
+          var falhasV = pkcs12.pkcs12SelfTest()
+          vetores = falhasV && falhasV.length > 0 ? 'FALHAS: ' + falhasV.join(' | ') : 'ok 12/12'
+        } else {
+          vetores = 'selftest indisponível no parser carregado (' + String(fonte) + ')'
+        }
+      } catch (errVet) {
+        vetores = 'erro: ' + String(errVet).slice(0, 160)
+      }
       if (!pkcs12)
         return {
           ok: false,
@@ -598,7 +612,7 @@ routerAdd(
           fonte: String(fonte || ''),
           chaves: chaves,
         }
-      return { ok: true, fonte: fonte, chaves: chaves }
+      return { ok: true, fonte: fonte, chaves: chaves, vetores: vetores }
     })
 
     // 0.0.396 — PROVA: bytes do parser no disco, chaves de globalThis e o

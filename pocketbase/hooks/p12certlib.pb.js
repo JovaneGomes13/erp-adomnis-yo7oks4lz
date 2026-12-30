@@ -174,8 +174,10 @@
 
   // ------------------------------- SHA-256 (RFC 6234) -------------------------
 
+  // 0.0.408 — SHA256_K[5] era 0x59f1117e (K[5] oficial = 0x59f111f1, RFC 6234);
+  // faltavam 4 entradas no fim da tabela (era 61, a oficial tem 64).
   var SHA256_K = [
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f1117e, 0x923f82a4, 0xab1c5ed5,
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
     0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
     0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
@@ -186,9 +188,12 @@
   ]
 
   function sha256RawBytes(bytes) {
+    // 0.0.408 — H6/H7 invertidos (era …, 0x5be0cd19, 0x1f83d9ab): ordem correta
+    // RFC 6234 = 0x1f83d9ab (H6), 0x5be0cd19 (H7).
+    // 0.0.408 — H6/H7 da IV estavam invertidos (RFC 6234: H6=0x1f83d9ab, H7=0x5be0cd19)
     const h = [
-      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x5be0cd19,
-      0x1f83d9ab,
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+      0x5be0cd19,
     ]
     const msg = bytes.slice()
     const bitLen = msg.length * 8
@@ -210,7 +215,10 @@
       for (let t = 16; t < 64; t++) {
         const s0 = rotr32(w[t - 15], 7) ^ rotr32(w[t - 15], 18) ^ (w[t - 15] >>> 3)
         const s1 = rotr32(w[t - 2], 17) ^ rotr32(w[t - 2], 19) ^ (w[t - 2] >>> 10)
-        w[t] = (w[t - 16] + s0 + w[t - 7] + s1) >>> 0
+        // 0.0.408 — o >>> 0 tornava w[t] um float positivo de até ~2^32: no
+        // goja o + com operandos assim perdia o wrap signed do FIPS e o
+        // sha256-abc saía com 'af66…'. |0 devolve o soma-32 assinado.
+        w[t] = (w[t - 16] + s0 + w[t - 7] + s1) | 0
       }
       let a = h[0],
         b = h[1],
@@ -390,6 +398,9 @@
     30, 6, 22, 11, 4, 25,
   ]
   var DES_SHIFTS = [1, 1, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1]
+  // 0.0.408 — S-boxes reconstruídas do FIPS 46-3: S2 tinha linhas 3–4 repetindo a
+  // linha 2 (32 valores perdidos); S5/S6/S7 estavam truncadas (83/62/62 valores
+  // em vez de 64) com caudas coladas da S-box vizinha; S8 tinha 65 valores.
   var DES_SBOX = [
     [
       14, 4, 13, 1, 2, 15, 11, 8, 3, 10, 6, 12, 5, 9, 0, 7, 0, 15, 7, 4, 14, 2, 13, 1, 10, 6, 12,
@@ -413,13 +424,13 @@
     ],
     [
       2, 12, 4, 1, 7, 10, 11, 6, 8, 5, 3, 15, 13, 0, 14, 9, 14, 11, 2, 12, 4, 7, 13, 1, 5, 0, 15,
-      10, 3, 9, 8, 6, 4, 2, 1, 11, 10, 13, 7, 4, 9, 1, 10, 14, 3, 5, 12, 2, 15, 8, 6, 1, 4, 11, 13,
-      12, 3, 7, 14, 10, 15, 6, 8, 0, 5, 9, 2, 6, 11, 13, 8, 1, 4, 10, 7, 9, 5, 0, 15, 14, 2, 3, 12,
+      10, 3, 9, 8, 6, 4, 2, 1, 11, 10, 13, 7, 8, 15, 9, 12, 5, 6, 3, 0, 14, 11, 8, 12, 7, 1, 14, 2,
+      13, 6, 15, 0, 9, 10, 4, 5, 3,
     ],
     [
-      12, 1, 10, 15, 9, 2, 6, 8, 0, 13, 3, 4, 14, 7, 5, 11, 10, 15, 4, 2, 7, 12, 9, 5, 6, 11, 1, 3,
-      11, 12, 0, 5, 9, 5, 6, 3, 12, 0, 13, 10, 8, 15, 1, 4, 2, 8, 9, 15, 5, 3, 12, 13, 7, 0, 14, 10,
-      0, 6,
+      12, 1, 10, 15, 9, 2, 6, 8, 0, 13, 3, 4, 14, 7, 5, 11, 10, 15, 4, 2, 7, 12, 9, 5, 6, 1, 13, 14,
+      0, 11, 3, 8, 9, 14, 15, 5, 2, 8, 12, 3, 7, 0, 4, 10, 1, 13, 11, 6, 4, 3, 2, 12, 9, 5, 15, 10,
+      11, 14, 1, 7, 6, 0, 8, 13,
     ],
     [
       4, 11, 2, 14, 15, 0, 8, 13, 3, 12, 9, 7, 5, 10, 6, 1, 13, 0, 11, 7, 4, 9, 1, 10, 14, 3, 5, 12,
@@ -582,8 +593,11 @@
     for (let i = 0; i < T; i++) L[i] = keyBytes[i]
     for (let i = T; i < 128; i++) L[i] = RC2_PITABLE[(L[i - 1] + L[i - T]) & 0xff]
     const T8 = Math.floor((effKeyBits + 7) / 8)
+    // 0.0.408 — RFC 2268 §2: TM = 255 MOD 2^(8*T8 - bits) = 2^k - 1; a fórmula
+    // antiga (255 - 2^k + 1 = 256 - 2^k) mascarava o bit 2^k-1 a mais e a menos
+    // e os vetores rc2-63/64/128 falhavam.
     let TM = 255
-    if (effKeyBits < T8 * 8) TM = 255 - Math.pow(2, T8 * 8 - effKeyBits) + 1
+    if (effKeyBits < T8 * 8) TM = Math.pow(2, T8 * 8 - effKeyBits) - 1
     L[128 - T8] = RC2_PITABLE[L[128 - T8] & TM]
     for (let i = 127 - T8; i >= 0; i--) L[i] = RC2_PITABLE[(L[i + 1] ^ L[i + T8]) & 0xff]
     const K = new Array(64)

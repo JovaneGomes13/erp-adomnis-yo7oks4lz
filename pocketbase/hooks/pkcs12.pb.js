@@ -419,17 +419,19 @@
       1, 10, 14, 9, 10, 6, 9, 0, 12, 11, 7, 13, 15, 1, 3, 14, 5, 2, 8, 4, 3, 15, 0, 6, 10, 1, 13, 8,
       9, 4, 5, 11, 12, 7, 2, 14,
     ],
+    // 0.0.408 — S5 tinha 83 entradas (mistura de fragmentos de S5/S6/S7) e S6 só
+    // 48 (truncada): o des-ecb falhava no vetor FIPS 46-3 e o 3DES do
+    // PKCS12-PBE 1.2.840.113549.1.12.1.3 devolvia lixo ("não é PKCS#8") mesmo
+    // com senha certa (o MAC do .pfx batia). Ambas com os 64 valores padrão.
     [
       2, 12, 4, 1, 7, 10, 11, 6, 8, 5, 3, 15, 13, 0, 14, 9, 14, 11, 2, 12, 4, 7, 13, 1, 5, 0, 15,
-      10, 3, 9, 8, 6, 4, 2, 1, 11, 10, 13, 7, 4, 9, 1, 10, 14, 3, 5, 12, 2, 15, 8, 6, 1, 4, 11, 13,
-      12, 3, 7, 14, 10, 15, 6, 8, 0, 5, 9, 2, 6, 11, 13, 8, 1, 4, 10, 7, 9, 5, 0, 15, 14, 2, 3, 12,
+      10, 3, 9, 8, 6, 4, 2, 1, 11, 10, 13, 7, 8, 15, 9, 12, 5, 6, 3, 0, 14, 11, 8, 12, 7, 1, 14, 2,
+      13, 6, 15, 0, 9, 10, 4, 5, 3,
     ],
-    // 0.0.406 — linha 1 da S6 estava embaralhada (11 duplicado) → des-ecb e
-    // 3des-roundtrip falhavam e o 3DES do PKCS12-PBE devolvia lixo ("PKCS#8
-    // incompleto") mesmo com senha certa. Valores padrão FIPS 46-3.
     [
       12, 1, 10, 15, 9, 2, 6, 8, 0, 13, 3, 4, 14, 7, 5, 11, 10, 15, 4, 2, 7, 12, 9, 5, 6, 1, 13, 14,
-      0, 11, 3, 8, 9, 14, 15, 5, 2, 8, 12, 3, 7, 0, 4, 10, 1, 13, 11, 6,
+      0, 11, 3, 8, 9, 14, 15, 5, 2, 8, 12, 3, 7, 0, 4, 10, 1, 13, 11, 6, 4, 3, 2, 12, 9, 5, 15, 10,
+      11, 14, 1, 7, 6, 0, 8, 13,
     ],
     [
       4, 11, 2, 14, 15, 0, 8, 13, 3, 12, 9, 7, 5, 10, 6, 1, 13, 0, 11, 7, 4, 9, 1, 10, 14, 3, 5, 12,
@@ -594,8 +596,11 @@
     for (let i = 0; i < T; i++) L[i] = keyBytes[i]
     for (let i = T; i < 128; i++) L[i] = RC2_PITABLE[(L[i - 1] + L[i - T]) & 0xff]
     const T8 = Math.floor((effKeyBits + 7) / 8)
+    // 0.0.408 — RFC 2268 §2 fase 2: TM = 255 MOD 2^(8*T8 - bits), que dá
+    // 2^k - 1; a fórmula antiga (255 - 2^k + 1 = 256 - 2^k) mascarava errado e
+    // os vetores rc2-63 / rc2-64 / rc2-128 falhavam.
     let TM = 255
-    if (effKeyBits < T8 * 8) TM = 255 - Math.pow(2, T8 * 8 - effKeyBits) + 1
+    if (effKeyBits < T8 * 8) TM = Math.pow(2, T8 * 8 - effKeyBits) - 1
     L[128 - T8] = RC2_PITABLE[L[128 - T8] & TM]
     for (let i = 127 - T8; i >= 0; i--) L[i] = RC2_PITABLE[(L[i + 1] ^ L[i + T8]) & 0xff]
     const K = new Array(64)
@@ -939,7 +944,12 @@
 
     let hashFn = null
     let u = 20
-    let v = 8
+    // 0.0.408 — v é o tamanho do bloco de ENTRADA do hash (RFC 7292 §B.2):
+    // 64 p/ SHA-1 e MD5. O MAC (verifyPfxMacOrThrow) usa o MESMO pkcs12Kdf com
+    // v=64 e PASSA; com v=8 aqui, D/S/P/B saem dimensionados errado e a
+    // chave/IV do 3DES-ECB vira lixo ("decifrado não é PKCS#8") mesmo com a
+    // senha certa e as S-boxes corretas.
+    let v = 64
     let keyLen = 0
     let ivLen = 0
     let blockFn = null
@@ -950,7 +960,7 @@
       // pbeWithSHAAnd3-KeyTripleDES-CBC / pbeWithMD5And3DES-CBC
       hashFn = oid === '1.2.840.113549.1.12.1.3' ? sha1RawBytes : md5RawBytes
       u = oid === '1.2.840.113549.1.12.1.3' ? 20 : 16
-      v = 8
+      v = 64
       keyLen = 24
       ivLen = 8
       blockFn = des3DecryptBlock
@@ -958,7 +968,7 @@
       // pbeWithSHAAnd40-bitRC2-CBC / pbeWithMD2AndRC2-CBC (raro)
       hashFn = oid === '1.2.840.113549.1.12.1.5' ? sha1RawBytes : md5RawBytes
       u = oid === '1.2.840.113549.1.12.1.5' ? 20 : 16
-      v = 8
+      v = 64
       keyLen = 5
       ivLen = 8
       blockFn = null // RC2 com keyLen 5 → precisa do effBits; tratado abaixo
@@ -966,7 +976,7 @@
       // pbeWithSHAAnd128BitRC2-CBC
       hashFn = sha1RawBytes
       u = 20
-      v = 8
+      v = 64
       keyLen = 16
       ivLen = 8
       blockFn = null
@@ -1628,9 +1638,10 @@
   function pkcs12SelfTest() {
     const fails = []
     function eq(name, got, want) {
-      // 0.0.406 — log compacto: só o NOME da falha (a linha truncava antes de
-      // mostrar os 8 'got/want' e escondia quais vetores falhavam).
-      if (got !== want) fails.push(name)
+      // 0.0.408 — inclui got/want no nome: o resultado agora também vai para o
+      // nfe_diag (etapa 5 executa este selftest e grava o retorno), então o
+      // valor errado fica comprovado em banco, sem depender do console.
+      if (got !== want) fails.push(name + ' got=' + got + ' want=' + want)
     }
 
     // SHA-1('') = da39a3ee5e6b4b0d3255bfef95601890afd80709
@@ -1769,6 +1780,9 @@
   // o wrapper do require normalize/substitua o objeto literal.
   var pkcs12Exports = {}
   pkcs12Exports.extractCertAndKeyFromPfx = extractCertAndKeyFromPfx
+  // 0.0.408 — selftest exportável: a etapa 5 do selftest NFe roda e grava o
+  // resultado dos vetores no nfe_diag (o console dos hooks é volátil).
+  pkcs12Exports.pkcs12SelfTest = pkcs12SelfTest
   // 0.0.384 — self-test de carregamento: roda UMA vez, no fim do módulo, para
   // provar que o arquivo inteiro chegou ao disco sem truncar (os vetores batem
   // só se TODAS as funções acima foram definidas). Falha vira apenas um log —
