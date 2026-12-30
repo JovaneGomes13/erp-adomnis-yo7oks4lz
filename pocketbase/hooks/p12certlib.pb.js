@@ -1298,7 +1298,10 @@ function collectSafeBags(der, bagEls, certs, setKeyInfo) {
 // Necessário porque collectSafeBags precisa da senha para pkcs8ShroudedKeyBag
 // PBES2; variável de módulo setada antes de cada readPfx (JSVM sem closures
 // complexas).
-let passwordGlobal = ''
+// 0.0.396b — var (não let): em eval indireto na JSVM, binding let/const do
+// script avaliado não sobrevive como propriedade do global — extractCertAndKeyFromPfx
+// chamada DEPOIS do eval (pelo hook) não resolveria a variável.
+var passwordGlobal = ''
 
 // --- MAC do PKCS#12 (RFC 7292 §4): distingue senha errada de corrompido -----
 
@@ -1628,11 +1631,29 @@ pkcs12Exports.extractCertAndKeyFromPfx = extractCertAndKeyFromPfx
 // provar que o arquivo inteiro chegou ao disco sem truncar (os vetores batem
 // só se TODAS as funções acima foram definidas). Falha vira apenas um log —
 // NUNCA lança, para não quebrar o require do hook em runtime.
+// 0.0.396b — ORDEM DE REGISTRO CORRIGIDA. Causa raiz provada em runtime
+// (0.0.396, logs 18:16–18:17): em eval indireto na JSVM NÃO existe `module`
+// no escopo global — `module.exports` lança ReferenceError e matava o script
+// ANTES de registrar em globalThis (provas: pkcs12Exports vazou como global
+// var, mas __p12CertLibExports nunca ficou definido; o log "registrado em
+// globalThis" nunca saiu; etapa 5 = parser indisponível). Nova ordem:
+//   1. registra em globalThis PRIMEIRO (a parte crítica),
+//   2. roda o selftest de vetores (só diagnóstico, nunca lança),
+//   3. module.exports por último, dentro de try/catch (só serve a require
+//      legado; em eval indireto lança e é engolido).
+globalThis.__p12CertLibExports = pkcs12Exports
+globalThis.__pkcs12Exports = pkcs12Exports
+try {
+  console.log('[p12certlib] registrado em globalThis: ' + Object.keys(pkcs12Exports).join(','))
+} catch (errLogP12) {}
 try {
   var pk12Falhas = pkcs12SelfTest()
   if (pk12Falhas && pk12Falhas.length > 0) {
     console.log(
-      '[p12certlib] SELFTEST FALHOU (' + pk12Falhas.length + '): ' + pk12Falhas.join('; '),
+      '[p12certlib] SELFTEST FALHOU (' +
+        pk12Falhas.length +
+        '): ' +
+        pk12Falhas.slice(0, 3).join('; '),
     )
   } else {
     console.log('[p12certlib] selftest ok — módulo completo carregado')
@@ -1640,24 +1661,6 @@ try {
 } catch (errSelfTestP12) {
   console.log('[p12certlib] selftest lançou — ' + String(errSelfTestP12))
 }
-module.exports = pkcs12Exports
-// 0.0.384 — FIX ROBUSTO (hipótese 2): o require devolveu objeto VAZIO na
-// execução de 30/12 (pk12_chaves='') mesmo com este arquivo correto no fonte.
-// Registrar o objeto também no globalThis: o hook prefere esta referência
-// (sobrevive a qualquer normalização do objeto devolvido pelo require) e
-// grava pk12_fonte na EVIDENCIA. goja moderno (PocketBase v0.36) tem globalThis.
-//
-// 0.0.385 — chave de registro NOVA (globalThis.__p12CertLibExports): o hook v2
-// usa esta referência DIRETA do novo arquivo; __pkcs12Exports (chave antiga,
-// do pkcs12.pb.js) fica de volta para compatibilidade — mas o hook v2 passa a
-// preferir a nova, que só existe se ESTE arquivo carregou.
-// 0.0.392 — ATRIBUIÇÃO DIRETA em globalThis (fora do try): até a 0.0.392 o
-// registro vivia dentro de um try/catch e não sobreviveu — em runtime NENHUMA
-// globalThis tinha extractCertAndKeyFromPfx (etapa 5 do selftest, 17:43), o
-// mesmo sintoma da 0.0.385. Hipótese: uma exceção anterior (do selftest de
-// vetores) ou o escopo do wrapper engole a atribuição dentro do try.
-globalThis.__p12CertLibExports = pkcs12Exports
-globalThis.__pkcs12Exports = pkcs12Exports
 try {
-  console.log('[p12certlib] registrado em globalThis: ' + Object.keys(pkcs12Exports).join(','))
-} catch (errLogP12) {}
+  module.exports = pkcs12Exports
+} catch (errModuleExports) {}

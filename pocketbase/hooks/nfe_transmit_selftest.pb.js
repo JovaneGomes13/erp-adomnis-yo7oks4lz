@@ -494,6 +494,22 @@ routerAdd(
       } catch (errG2) {
         pkcs12 = null
       }
+      // 0.0.396b — fallback de var global vazada do eval: se o script avaliado
+      // rodou até a declaração `var pkcs12Exports` mas morreu ANTES da atribuição
+      // em globalThis, o próprio `var` vira propriedade do global object da JSVM.
+      try {
+        if (
+          !pkcs12 &&
+          globalThis &&
+          globalThis.pkcs12Exports &&
+          typeof globalThis.pkcs12Exports.extractCertAndKeyFromPfx === 'function'
+        ) {
+          pkcs12 = globalThis.pkcs12Exports
+          fonte = 'globalThis.pkcs12Exports (var vazada do eval)'
+        }
+      } catch (errG3) {
+        pkcs12 = null
+      }
       // 0.0.392 — parser SOB DEMANDA: o runtime não executa arquivos-biblioteca
       // no boot, então globalThis nunca chega preenchido. Lê o .pb.js do disco e
       // executa com o avaliador da VM (mesmo padrão do hook v2). O token de
@@ -529,8 +545,10 @@ routerAdd(
       if (!pkcs12)
         return {
           ok: false,
-          motivo: 'parser PKCS#12 indisponível (nenhuma globalThis tem extractCertAndKeyFromPfx)',
-          fonte: '',
+          motivo:
+            'parser PKCS#12 indisponível (nenhuma globalThis tem extractCertAndKeyFromPfx) — última fonte: ' +
+            String(fonte || 'nenhuma tentativa concluída').slice(0, 160),
+          fonte: String(fonte || ''),
           chaves: chaves,
         }
       return { ok: true, fonte: fonte, chaves: chaves }
