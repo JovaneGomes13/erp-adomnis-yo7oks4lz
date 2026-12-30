@@ -157,7 +157,7 @@ routerAdd(
       }
       if (!cert) return { ok: false, motivo: 'certificado A1 NFe ausente para esta empresa' }
       var kindSalvo = String(cert.get('kind') || '')
-      if (veiaFallbackSemKind && kindSalvo !== 'nfe') {
+      if (veioFallbackSemKind && kindSalvo !== 'nfe') {
         // Promove o kind para 'nfe' (mesma política do hook v2, mig 0092)
         try {
           cert.set('kind', 'nfe')
@@ -176,7 +176,7 @@ routerAdd(
         cert_id: String(cert.get('id') || ''),
         kind: kindSalvo,
         kind_promovido_agora: promoveuKind,
-        veio_fallback_sem_kind: veiaFallbackSemKind,
+        veio_fallback_sem_kind: veioFallbackSemKind,
       }
     })
 
@@ -193,22 +193,22 @@ routerAdd(
     guard()
     stage(4, function () {
       if (!cert) return { ok: false, motivo: 'certificado ausente — etapa anterior falhou' }
-    var fname = String(cert.get('cert_file') || '')
-    var caminho = ''
-    var fonteLeitura = ''
-    try {
-      if (fname) {
-        var fsObj = cert.fs()
-        var raw = fsObj ? fsObj.get(fname) : null
-        if (raw) {
-          pfxBytes = raw
-          caminho = 'cert.fs().get(' + fname + ')'
-          fonteLeitura = 'cert.fs'
+      var fname = String(cert.get('cert_file') || '')
+      var caminho = ''
+      var fonteLeitura = ''
+      try {
+        if (fname) {
+          var fsObj = cert.fs()
+          var raw = fsObj ? fsObj.get(fname) : null
+          if (raw) {
+            pfxBytes = raw
+            caminho = 'cert.fs().get(' + fname + ')'
+            fonteLeitura = 'cert.fs'
+          }
         }
+      } catch (errFile) {
+        caminho = 'cert.fs falhou: ' + String(errFile).slice(0, 120)
       }
-    } catch (errFile) {
-      caminho = 'cert.fs falhou: ' + String(errFile).slice(0, 120)
-    }
       if (!pfxBytes) {
         try {
           var fname2 = String(cert.get('file_data') || '')

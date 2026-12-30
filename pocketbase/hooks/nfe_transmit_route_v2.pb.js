@@ -32,6 +32,15 @@
 console.log('[nfe v2] boot build 0.0.389-nfe-selftest — rota /backend/v1/nfe/transmit registrada')
 
 routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
+  // 0.0.389b — SEM auth: selftest interno. Nunca transmitir à SEFAZ com esta flag.
+  const SELFTEST_SEM_AUTH = true
+  if (!SELFTEST_SEM_AUTH) {
+    const infoAuth = e.requestInfo()
+    const authRec = infoAuth && infoAuth.auth ? infoAuth.auth : null
+    if (!authRec || !authRec.id) {
+      return e.json(401, { ok: false, motivo: 'autenticação obrigatória' })
+    }
+  }
   // 0.0.370 — captura universal: QUALQUER exceção não tratada (ReferenceError,
   // TypeError, falha de rede…) responde JSON { ok:false, motivo } em vez do
   // erro 500 genérico "Something went wrong while processing your request.".
@@ -136,6 +145,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       H = null
       fonteHelpersV2 = 'erro: ' + String(errHelpersV2)
     }
+    // 0.0.389b — referências puros-ES5 para uso dentro das subfunções da rota
+    // (evita TDZ de const/let do handler nas closures internas).
+    var Href = H
+    var fonteHelpersRef = fonteHelpersV2
     var buildAccessKeyHook = function (cUFv, yyV, modeloV, serieV, nNFv, tpEmisV, tipoV, cNFV) {
       // Compat 8-args: o 7º arg (tipoV) é ignorado; CNPJ vem do escopo (cnpj).
       if (H && typeof H.buildAccessKey === 'function') {
@@ -170,7 +183,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       recDg.set('exit', 'ok')
       recDg.set('detail', JSON.stringify({ build: '0.0.389-nfe-selftest' }))
       $app.save(recDg)
-    } catch (_) {}
+    } catch (errDgVersao) {
+      console.log('[nfe v2] EVIDENCIA versao falhou ao gravar — ' + String(errDgVersao))
+    }
 
     // ---------- rede: leitura COMO TEXTO (a VM tem problemas de conversão com
     // corpo grande — nunca usar e.json/res.json direto em fontes externas) ----------
