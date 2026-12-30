@@ -126,6 +126,22 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       var dv = 11 - (sum % 11)
       return String(dv > 9 ? 0 : dv)
     }
+    // 0.0.397 — $os.readFile devolve []byte do Go (não string na JSVM): converte
+    // byte a byte. DEFINIDO ANTES dos carregadores (0.0.396 deixava a definição
+    // depois do uso — var içada era undefined na hora da chamada e o loader de
+    // helpers morria em silêncio no primeiro candidato).
+    var toTextoJs = function (raw) {
+      if (raw == null) return ''
+      if (typeof raw === 'string') return raw
+      try {
+        var n = Number(raw.length) || 0
+        var outTxt = ''
+        for (var ix = 0; ix < n; ix++) outTxt += String.fromCharCode(Number(raw[ix]) & 0xff)
+        return outTxt
+      } catch (errTxt) {
+        return ''
+      }
+    }
     // 0.0.392 — helpers compartilhadas carregadas SOB DEMANDA: o runtime não
     // executa arquivos-biblioteca (só registravam em globalThis) no boot — o
     // globalThis.__nfeSharedHelpers nunca existiu (etapa 7 do selftest, 17:43,
@@ -188,40 +204,8 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         }
       }
     }
-    // 0.0.394b — $os.readFile devolve []byte do Go (não string na JSVM): a
-    // checagem typeof === 'string' pulava o conteúdo lido em silêncio (prova:
-    // etapa 1 do selftest, 17:58 — candidato 1 não lançou erro e não carregou).
-    // Converte byte a byte (arquivos-fonte são ASCII/UTF-8 em comentários —
-    // bytes >= 0x80 nunca viram caractere de código).
-    var toTextoJs = function (raw) {
-      if (raw == null) return ''
-      if (typeof raw === 'string') return raw
-      try {
-        var n = Number(raw.length) || 0
-        var outTxt = ''
-        for (var ix = 0; ix < n; ix++) outTxt += String.fromCharCode(Number(raw[ix]) & 0xff)
-        return outTxt
-      } catch (errTxt) {
-        return ''
-      }
-    }
-    // 0.0.394b — $os.readFile devolve []byte do Go (não string na JSVM): a
-    // checagem typeof === 'string' pulava o conteúdo lido em silêncio (prova:
-    // etapa 1 do selftest, 17:58 — candidato 1 não lançou erro e não carregou).
-    // Converte byte a byte (arquivos-fonte são ASCII/UTF-8 em comentários —
-    // bytes >= 0x80 nunca viram caractere de código).
-    var toTextoJs = function (raw) {
-      if (raw == null) return ''
-      if (typeof raw === 'string') return raw
-      try {
-        var n = Number(raw.length) || 0
-        var outTxt = ''
-        for (var ix = 0; ix < n; ix++) outTxt += String.fromCharCode(Number(raw[ix]) & 0xff)
-        return outTxt
-      } catch (errTxt) {
-        return ''
-      }
-    }
+    // 0.0.397 — toTextoJs (conversão []byte Go → string JS) definido acima,
+    // antes dos carregadores.
     // 0.0.389b — referências puros-ES5 para uso dentro das subfunções da rota
     // (evita TDZ de const/let do handler nas closures internas).
     var Href = H
@@ -248,7 +232,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         cNFCh
       return base43 + dvChaveAcesso(base43)
     }
-    console.log('[nfe v2] execução 0.0.391-fallback-senha — helpers=' + fonteHelpersV2)
+    console.log('[nfe v2] execução 0.0.397 — helpers=' + fonteHelpersV2)
     // EVIDENCIA de versão (nfe_diag): registra o build em execução
     try {
       const colDg = $app.findCollectionByNameOrId('nfe_diag')
@@ -258,7 +242,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       recDg.set('status', 'info')
       recDg.set('verdict', 'ok')
       recDg.set('exit', 'ok')
-      recDg.set('detail', JSON.stringify({ build: '0.0.389-nfe-selftest' }))
+      recDg.set('detail', JSON.stringify({ build: '0.0.397-nfe-dest-customer' }))
       $app.save(recDg)
     } catch (errDgVersao) {
       console.log('[nfe v2] EVIDENCIA versao falhou ao gravar — ' + String(errDgVersao))

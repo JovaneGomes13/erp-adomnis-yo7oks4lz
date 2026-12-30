@@ -179,7 +179,11 @@ routerAdd(
     // no boot, então o globalThis.__nfeSharedHelpers nunca chega preenchido.
     // Lê o .pb.js do disco e executa com o avaliador da VM (a IIFE registra em
     // globalThis). Mesmo padrão comprovado da leitura do .pfx ($os.readFile).
-    if (!H) {
+    // 0.0.397 — disco SEMPRE primeiro: um globalThis de execução anterior (a
+    // JSVM pode persistir globals entre execuções) conteria o código VELHO e o
+    // deploy novo nunca seria avaliado (prova: nfe_diag 18:36, post-deploy,
+    // ainda com a mensagem do parser antigo).
+    if (true) {
       // 0.0.394b — caminhos candidatos: o deployer RENOMEIA os arquivos em
       // pb_hooks/ (slug: pontos internos viram underscore, mantém a extensão
       // final) — nfe_shared_helpers.pb.js chega ao disco como
@@ -514,7 +518,13 @@ routerAdd(
       // no boot, então globalThis nunca chega preenchido. Lê o .pb.js do disco e
       // executa com o avaliador da VM (mesmo padrão do hook v2). O token de
       // carga de módulo não aparece no fonte (o eval usa o que está no arquivo).
-      if (!pkcs12) {
+      // 0.0.397 — reavalia SEMPRE do disco: um globalThis.__p12CertLibExports de
+      // execução anterior persiste na JSVM com o código VELHO (prova: nfe_diag
+      // 18:36, post-deploy, ainda com "AuthSafe não é encryptedData" do parser
+      // antigo). O eval do disco re-registra e sobrescreve com o código novo.
+      if (true) {
+        pkcs12 = null
+        var fonte = ''
         // 0.0.394b — caminhos candidatos (deployer renomeia: p12certlib.pb.js
         // chega ao disco como p12certlib_pb.pb.js).
         var candsP12 = ['pb_hooks/p12certlib_pb.pb.js', 'pb_hooks/p12certlib.pb.js']

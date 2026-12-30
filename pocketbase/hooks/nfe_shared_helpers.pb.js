@@ -138,10 +138,18 @@
     } catch (_) {
       destData = {}
     }
+    // 0.0.397 — o cliente da venda NÃO vem de sale.customer_id (vendas não têm
+    // customer_id): vem de accounts_receivable (sale_id + customer_id). O
+    // cadastro ATUAL do customer é a fonte primária de TODOS os 8 campos do
+    // destinatário (dest_data é último fallback apenas).
     var customerRec = null
+    var customerVia = ''
     try {
       var custId = txt(sale.get('customer_id'))
-      if (custId) customerRec = $app.findRecordById('customers', custId)
+      if (custId) {
+        customerRec = $app.findRecordById('customers', custId)
+        if (customerRec) customerVia = 'sale.customer_id'
+      }
     } catch (_) {
       customerRec = null
     }
@@ -150,6 +158,7 @@
         customerRec = $app
           .findFirstRecordByFilter('accounts_receivable', 'sale_id = {:s}', { s: saleId })
           .customer()
+        if (customerRec) customerVia = 'accounts_receivable (sale_id+customer_id)'
       } catch (_) {
         customerRec = null
       }
@@ -158,6 +167,8 @@
     var fonteCmunDest = ''
     var xMunDest = ''
     var ufDest = ''
+    var ibgeResolvido = ''
+    var fonteIbgeResolvido = ''
     if (customerRec) {
       cMunDest = onlyDigits(customerRec.get('ibge_code') || '')
       if (cMunDest) fonteCmunDest = 'cadastro do cliente (ibge_code)'
@@ -179,6 +190,19 @@
           if (achadoD) fonteCmunDest = 'tabela IBGE (local)'
         } catch (_) {}
         cMunDest = achadoD
+      }
+      // 0.0.397 — gravar de volta no cadastro (mig 0089): preenche o campo
+      // vazio com o código IBGE resolvido, para as próximas emissões.
+      if (cMunDest && cMunDest !== '9999999') {
+        try {
+          customerRec.set('ibge_code', cMunDest)
+          $app.save(customerRec)
+          ibgeResolvido = cMunDest
+          fonteIbgeResolvido = fonteCmunDest
+        } catch (errIbgeSave) {
+          ibgeResolvido = ''
+          fonteIbgeResolvido = 'falha ao gravar: ' + String(errIbgeSave).slice(0, 80)
+        }
       }
     }
     if (!cMunDest && destData && destData.cMun) {
@@ -375,6 +399,9 @@
       fonte_cmun_emit: fonteEmit,
       fonte_cmun_dest: fonteCmunDest,
       fonte_bairro_emit: fonteBairroEmit,
+      fonte_customer: customerVia,
+      ibge_code_gravado: ibgeResolvido,
+      fonte_ibge_gravado: fonteIbgeResolvido,
     }
   }
 

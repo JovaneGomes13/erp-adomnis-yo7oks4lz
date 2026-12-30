@@ -1131,37 +1131,50 @@ function readPfx(pfxBytes, password) {
   if (authSafeKids.length < 2) throw new Error('AuthSafe do PKCS#12 incompleto.')
 
   const contentTypeOid = asn1OidToString(der, authSafeKids[0])
-  if (contentTypeOid !== '1.2.840.113549.1.7.6') {
-    throw new Error('AuthSafe não é encryptedData PKCS#7: ' + contentTypeOid)
-  }
-
-  const contentKids = asn1Children(der, authSafeKids[1])
-  if (contentKids.length === 0) throw new Error('EncryptedData PKCS#7 vazio.')
-  const encData = asn1Children(der, contentKids[0])
-  if (encData.length < 2) throw new Error('EncryptedData PKCS#7 incompleto.')
-  // [0] version, [1] EncryptedContentInfo
-  const encContentInfo = encData[1]
-  const eciKids = asn1Children(der, encContentInfo)
-  if (eciKids.length < 2) throw new Error('EncryptedContentInfo incompleto.')
-
-  const encContentType = asn1OidToString(der, eciKids[0])
-  const contentEncAlgEl = eciKids[1]
-  const algKids = asn1Children(der, contentEncAlgEl)
-  if (algKids.length < 2) throw new Error('Algoritmo de cifragem do AuthSafe sem parâmetros.')
-
-  const pbeOid = asn1OidToString(der, algKids[0])
+  // 0.0.397 — AuthSafe 'data' (1.2.840.113549.1.7.1): caso típico do OpenSSL/
+  // ICP-Brasil (o MAC já validou a senha). Só 'encryptedData' era aceito e o
+  // parse rejeitava arquivo íntegro com "AuthSafe não é encryptedData".
   let plain
-  if (pbeOid === '1.2.840.113549.1.5.13') {
-    plain = pbes2Decrypt(der, algKids[1], asn1BytesOf(der, eciKids[2]), password)
-  } else if (pbeOid.indexOf('1.2.840.113549.1.12.1.') === 0) {
-    plain = pkcs12PbeDecrypt(pbeOid, der, algKids[1], asn1BytesOf(der, eciKids[2]), password)
-  } else {
-    throw new Error('Algoritmo de cifragem do AuthSafe não suportado: ' + pbeOid)
-  }
-  plain = stripPkcs7(decBytesOf(plain))
+  if (contentTypeOid === '1.2.840.113549.1.7.1') {
+    // data: OCTET STRING (ou conteúdo direto) contendo a AuthenticatedSafe em
+    // claro (BER de SEQUENCE de ContentInfo).
+    const contKids = asn1Children(der, authSafeKids[1])
+    if (contKids.length === 0) throw new Error('AuthSafe data sem conteúdo.')
+    plain = asn1BytesOf(der, contKids[0])
+    if (plain.length > 0 && plain[0] === 0x04) {
+      const os0 = asn1Read(plain, 0)
+      plain = plain.slice(os0.valueStart, os0.nextStart)
+    }
+  } else if (contentTypeOid === '1.2.840.113549.1.7.6') {
+    const contentKids = asn1Children(der, authSafeKids[1])
+    if (contentKids.length === 0) throw new Error('EncryptedData PKCS#7 vazio.')
+    const encData = asn1Children(der, contentKids[0])
+    if (encData.length < 2) throw new Error('EncryptedData PKCS#7 incompleto.')
+    // [0] version, [1] EncryptedContentInfo
+    const encContentInfo = encData[1]
+    const eciKids = asn1Children(der, encContentInfo)
+    if (eciKids.length < 2) throw new Error('EncryptedContentInfo incompleto.')
 
-  // plain = Data: OCTET STRING contendo BER de AuthenticatedSafe (SEQUENCE de ContentInfo)
-  // Pode ser um OCTET STRING explícito ou o conteúdo direto — tratar ambos
+    const encContentType = asn1OidToString(der, eciKids[0])
+    const contentEncAlgEl = eciKids[1]
+    const algKids = asn1Children(der, contentEncAlgEl)
+    if (algKids.length < 2) throw new Error('Algoritmo de cifragem do AuthSafe sem parâmetros.')
+
+    const pbeOid = asn1OidToString(der, algKids[0])
+    if (pbeOid === '1.2.840.113549.1.5.13') {
+      plain = pbes2Decrypt(der, algKids[1], asn1BytesOf(der, eciKids[2]), password)
+    } else if (pbeOid.indexOf('1.2.840.113549.1.12.1.') === 0) {
+      plain = pkcs12PbeDecrypt(pbeOid, der, algKids[1], asn1BytesOf(der, eciKids[2]), password)
+    } else {
+      throw new Error('Algoritmo de cifragem do AuthSafe não suportado: ' + pbeOid)
+    }
+    plain = stripPkcs7(decBytesOf(plain))
+  } else {
+    throw new Error('AuthSafe não é data/encryptedData PKCS#7: ' + contentTypeOid)
+  }
+
+  // plain = AuthenticatedSafe (BER de SEQUENCE de ContentInfo). Pode chegar como
+  // OCTET STRING explícito ou o conteúdo direto — tratar ambos.
   let safeContentBytes = plain
   if (plain.length > 0 && plain[0] === 0x04) {
     const os = asn1Read(plain, 0)
