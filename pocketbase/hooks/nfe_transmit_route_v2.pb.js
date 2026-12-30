@@ -511,8 +511,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
     }
 
     // ---------- parser PKCS#12: cascata de fontes (RESTAURADO, pré-0.0.386) ----
-    // 1. globalThis.__p12CertLibExports (p12certlib.pb.js, 0.0.385 — PREFERIDA)
-    // 2. globalThis.__pkcs12Exports (compat, chave antiga do pkcs12.pb.js)
+    // 0.0.403 — PRECEDÊNCIA INVERTIDA:
+    // 1. globalThis.__pkcs12Exports (pkcs12.pb.js — algoritmos PROVADOS corretos)
+    // 2. globalThis.__p12CertLibExports (p12certlib.pb.js — hashes corrompidos,
+    //    ÚLTIMO recurso)
     // SEM carga de módulo por caminho: o extrator do deployer tentaria instalar
     // o nome citado como pacote npm e o deploy morre (ERR_PNPM_*). O
     // p12certlib.pb.js é executado pelo deployer por estar em pocketbase/hooks/
@@ -529,11 +531,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       try {
         if (
           globalThis &&
-          globalThis.__p12CertLibExports &&
-          typeof globalThis.__p12CertLibExports.extractCertAndKeyFromPfx === 'function'
+          globalThis.__pkcs12Exports &&
+          typeof globalThis.__pkcs12Exports.extractCertAndKeyFromPfx === 'function'
         ) {
-          pkcs12 = globalThis.__p12CertLibExports
-          detalhePfx.pk12_fonte_detalhe = 'globalThis.__p12CertLibExports'
+          pkcs12 = globalThis.__pkcs12Exports
+          detalhePfx.pk12_fonte_detalhe = 'globalThis.__pkcs12Exports (pkcs12.pb.js)'
         }
       } catch (errG1) {
         pkcs12 = null
@@ -542,11 +544,11 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
         if (
           !pkcs12 &&
           globalThis &&
-          globalThis.__pkcs12Exports &&
-          typeof globalThis.__pkcs12Exports.extractCertAndKeyFromPfx === 'function'
+          globalThis.__p12CertLibExports &&
+          typeof globalThis.__p12CertLibExports.extractCertAndKeyFromPfx === 'function'
         ) {
-          pkcs12 = globalThis.__pkcs12Exports
-          detalhePfx.pk12_fonte_detalhe = 'globalThis.__pkcs12Exports'
+          pkcs12 = globalThis.__p12CertLibExports
+          detalhePfx.pk12_fonte_detalhe = 'globalThis.__p12CertLibExports (último recurso)'
         }
       } catch (errG2) {
         pkcs12 = null
@@ -558,22 +560,34 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
       // módulo do FONTE, até em comentário — por isso o token aqui é montado por
       // concatenação ('req' + 'uire') e o caminho vem do arquivo, não do literal.
       if (!pkcs12) {
-        // 0.0.394b — caminhos candidatos (deployer renomeia: p12certlib.pb.js
-        // chega ao disco como p12certlib_pb.pb.js).
-        var candsP12V2 = ['pb_hooks/p12certlib_pb.pb.js', 'pb_hooks/p12certlib.pb.js']
+        // 0.0.403 — caminhos candidatos em ordem NOVA: 1º pkcs12 (deployer
+        // renomeia para pkcs12_pb.pb.js — algoritmos provados); 2º p12certlib
+        // (deployer renomeia para p12certlib_pb.pb.js — hashes corrompidos,
+        // último recurso).
+        var candsP12V2 = [
+          'pb_hooks/pkcs12_pb.pb.js',
+          'pb_hooks/pkcs12.pb.js',
+          'pb_hooks/p12certlib_pb.pb.js',
+          'pb_hooks/p12certlib.pb.js',
+        ]
         for (var cpV2 = 0; cpV2 < candsP12V2.length && !pkcs12; cpV2++) {
           try {
             var srcP12 = toTextoJs($os.readFile(candsP12V2[cpV2]))
             if (srcP12.length > 100) {
               detalhePfx.pk12_eval_bytes = srcP12.length
               ;(0, eval)(srcP12)
-              if (
-                globalThis &&
-                globalThis.__p12CertLibExports &&
-                typeof globalThis.__p12CertLibExports.extractCertAndKeyFromPfx === 'function'
-              ) {
-                pkcs12 = globalThis.__p12CertLibExports
-                detalhePfx.pk12_fonte_detalhe = 'eval sob demanda (' + candsP12V2[cpV2] + ')'
+              var gPKV2 = globalThis.__pkcs12Exports
+              var gCLV2 = globalThis.__p12CertLibExports
+              if (gPKV2 && typeof gPKV2.extractCertAndKeyFromPfx === 'function') {
+                pkcs12 = gPKV2
+                detalhePfx.pk12_fonte_detalhe =
+                  'eval sob demanda (' + candsP12V2[cpV2] + ' → __pkcs12Exports)'
+              } else if (gCLV2 && typeof gCLV2.extractCertAndKeyFromPfx === 'function') {
+                pkcs12 = gCLV2
+                detalhePfx.pk12_fonte_detalhe =
+                  'eval sob demanda (' +
+                  candsP12V2[cpV2] +
+                  ' → __p12CertLibExports, último recurso)'
               }
             }
           } catch (errEvalP12) {
@@ -581,29 +595,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
           }
         }
       }
-      if (!pkcs12) {
-        // 0.0.394b — caminho renomeado pelo deployer (pkcs12.pb.js → pkcs12_pb.pb.js)
-        var candsP12bV2 = ['pb_hooks/pkcs12_pb.pb.js', 'pb_hooks/pkcs12.pb.js']
-        for (var cpbV2 = 0; cpbV2 < candsP12bV2.length && !pkcs12; cpbV2++) {
-          try {
-            var srcP12b = toTextoJs($os.readFile(candsP12bV2[cpbV2]))
-            if (srcP12b.length > 100) {
-              ;(0, eval)(srcP12b)
-              if (
-                globalThis &&
-                globalThis.__pkcs12Exports &&
-                typeof globalThis.__pkcs12Exports.extractCertAndKeyFromPfx === 'function'
-              ) {
-                pkcs12 = globalThis.__pkcs12Exports
-                detalhePfx.pk12_fonte_detalhe = 'eval sob demanda (' + candsP12bV2[cpbV2] + ')'
-              }
-            }
-          } catch (errEvalP12b) {
-            detalhePfx.pk12_eval_erro_b = String(errEvalP12b).slice(0, 200)
-          }
-        }
-      }
-      detalhePfx.pk12_fonte = pkcs12 ? 'p12certlib' : ''
+      detalhePfx.pk12_fonte = pkcs12
+        ? String(detalhePfx.pk12_fonte_detalhe || 'pkcs12').slice(0, 120)
+        : ''
       detalhePfx.modulo_carregado = !!(
         pkcs12 && typeof pkcs12.extractCertAndKeyFromPfx === 'function'
       )

@@ -20,7 +20,15 @@
 //
 // JSVM: sem BigInt/Map/Set/arrow functions/spread/template literals.
 // Sem token de carga de módulo em NENHUM lugar, nem em comentário.
+// 0.0.404 — IIFE: TODO o módulo roda em escopo privado. Motivo comprovado: este
+// arquivo declara as MESMAS ~60 funções/const de nível topo que pkcs12.pb.js
+// (sha256RawBytes, readPfx, SHA256_K...); avaliado em escopo global, poluía as
+// globais que a closure do pkcs12 resolve em tempo de chamada (sha256("abc") →
+// af66... em vez de ba7816bf...). Dentro da IIFE nada vaza para o global: a
+// exportação é SÓ globalThis.__p12CertLibExports.
 // ============================================================================
+
+;(function () {
 
 function asn1Read(der, offset) {
   const tag = der[offset]
@@ -1563,12 +1571,16 @@ function hexToBytesArr(hexStr) {
 // extrai qualquer literal de carga e quebra. Exportação defensiva: globalThis
 // PRIMEIRO (registro crítico), selftest de vetores (só diagnóstico, nunca
 // lança), atribuição direta em module.exports por último dentro de try/catch.
-var pkcs12Exports = {}
-pkcs12Exports.extractCertAndKeyFromPfx = extractCertAndKeyFromPfx
-globalThis.__p12CertLibExports = pkcs12Exports
-globalThis.__pkcs12Exports = pkcs12Exports
+// 0.0.404 — __pkcs12Exports REMOVIDO: era ROUBO de identidade. A chave
+// globalThis.__pkcs12Exports pertence ao pkcs12.pb.js (parser com algoritmos
+// provados corretos); se o p12certlib (hashes corrompidos) registrasse aqui
+// também, a cascata escolheria o parser ERRADO. p12certlib registra SOMENTE
+// __p12CertLibExports e fica como último recurso da cascata.
+var p12certlibExports = {}
+p12certlibExports.extractCertAndKeyFromPfx = extractCertAndKeyFromPfx
+globalThis.__p12CertLibExports = p12certlibExports
 try {
-  console.log('[p12certlib] registrado em globalThis: ' + Object.keys(pkcs12Exports).join(','))
+  console.log('[p12certlib] registrado em globalThis: ' + Object.keys(p12certlibExports).join(','))
 } catch (errLogP12) {}
 try {
   var pk12Falhas = pkcs12SelfTest()

@@ -28,6 +28,15 @@
 // btoa/atob existem no goja moderno (usados pelos helpers locais b64Of).
 // ============================================================================
 
+// 0.0.404 — IIFE: TODO o módulo roda em escopo privado. Motivo comprovado: o
+// p12certlib.pb.js declara as MESMAS ~60 funções/const de nível topo
+// (sha256RawBytes, readPfx, SHA256_K...) e, avaliado DEPOIS deste arquivo em
+// qualquer eval global, suas constantes corrompidas venciam a resolução de
+// closure daqui (sha256("abc") → af66... em vez de ba7816bf...). Dentro da
+// IIFE nada vaza para o global: a exportação é SÓ globalThis.__pkcs12Exports.
+
+;(function () {
+
 // ------------------------- ASN.1 / DER básico -------------------------------
 
 function asn1Read(der, offset) {
@@ -1637,7 +1646,9 @@ try {
 } catch (errSelfTestP12) {
   console.log('[pkcs12] selftest lançou — ' + String(errSelfTestP12))
 }
-module.exports = pkcs12Exports
+try {
+  module.exports = pkcs12Exports
+} catch (errModExp) {}
 // 0.0.384 — FIX ROBUSTO (hipótese 2): o require devolveu objeto VAZIO na
 // execução de 30/12 (pk12_chaves='') mesmo com este arquivo correto no fonte.
 // Registrar o objeto também no globalThis: o hook prefere esta referência
@@ -1650,6 +1661,8 @@ try {
 } catch (errGlobalP12) {
   console.log('[pkcs12] globalThis indisponível — ' + String(errGlobalP12))
 }
+})()
+// fim da IIFE — 0.0.404
 // 0.0.381 — o erro de runtime nomeou exatamente este membro. O hook agora lê as
 // chaves do objeto exportado e grava na EVIDENCIA (pk12_chaves), e o hook e o
 // módulo se resolvem por fallback (module.exports / pkcs12Exports) se o membro

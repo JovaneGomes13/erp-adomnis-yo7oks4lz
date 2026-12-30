@@ -10,7 +10,7 @@
 //   1. venda + empresa + emissor NFe (ids)
 //   2. certificado kind='nfe' (id, kind promovido ou não)
 //   3. arquivo .pfx lido do disco (tamanho em bytes, prefixo hex)
-//   4. módulo parser via globalThis (__p12CertLibExports → __pkcs12Exports)
+//   4. módulo parser via globalThis (__pkcs12Exports preferida → __p12CertLibExports último recurso)
 //   5. abertura do .pfx (cascata de senhas do hook v2) — sem logar segredo
 //   6. montagem do envelope 4.00 (reusa helpers de nfe_shared_helpers.pb.js)
 //   7. NÃO transmite — relata "pronto para assinar/transmitir"
@@ -111,6 +111,8 @@ routerAdd('GET', '/backend/v1/nfe/transmit-selftest-debug', (e) => {
     'pocketbase/hooks/nfe_shared_helpers.pb.js',
     'pb_hooks/p12certlib.pb.js',
     'hooks/p12certlib.pb.js',
+    'pb_hooks/pkcs12_pb.pb.js',
+    'pb_hooks/pkcs12.pb.js',
   ]
   for (var c = 0; c < cands.length; c++) {
     try {
@@ -123,7 +125,21 @@ routerAdd('GET', '/backend/v1/nfe/transmit-selftest-debug', (e) => {
         var isHelpers = cands[c].indexOf('nfe_shared_helpers') >= 0
         try {
           ;(0, eval)(b)
-          var g = isHelpers ? globalThis.__nfeSharedHelpers : globalThis.__p12CertLibExports
+          var g
+          if (isHelpers) {
+            g = globalThis.__nfeSharedHelpers
+          } else {
+            // 0.0.403 — pkcs12 primeiro (algoritmos provados); p12certlib último recurso
+            g =
+              (globalThis.__pkcs12Exports &&
+              typeof globalThis.__pkcs12Exports.extractCertAndKeyFromPfx === 'function'
+                ? globalThis.__pkcs12Exports
+                : null) ||
+              (globalThis.__p12CertLibExports &&
+              typeof globalThis.__p12CertLibExports.extractCertAndKeyFromPfx === 'function'
+                ? globalThis.__p12CertLibExports
+                : null)
+          }
           out.carga[cands[c]] = g
             ? 'registrado: ' + Object.keys(g).slice(0, 3).join(',')
             : 'eval ok mas global ausente'
@@ -137,7 +153,15 @@ routerAdd('GET', '/backend/v1/nfe/transmit-selftest-debug', (e) => {
   }
   // etapas 5–7 de pé com o que tiver sido carregado
   try {
-    var pk = globalThis.__p12CertLibExports || globalThis.__pkcs12Exports || null
+    var pk =
+      (globalThis.__pkcs12Exports &&
+      typeof globalThis.__pkcs12Exports.extractCertAndKeyFromPfx === 'function'
+        ? globalThis.__pkcs12Exports
+        : null) ||
+      (globalThis.__p12CertLibExports &&
+      typeof globalThis.__p12CertLibExports.extractCertAndKeyFromPfx === 'function'
+        ? globalThis.__p12CertLibExports
+        : null)
     out.etapas.parser = pk ? 'ok' : 'ausente'
     var Hh = globalThis.__nfeSharedHelpers || null
     out.etapas.helpers = Hh ? 'ok: ' + Object.keys(Hh).length + ' fns' : 'ausente'
@@ -473,14 +497,18 @@ routerAdd(
     stage(5, function () {
       var fonte = ''
       var chaves = ''
+      // 0.0.403 — PRECEDÊNCIA INVERTIDA: pkcs12.pb.js (__pkcs12Exports) tem os
+      // algoritmos PROVADOS corretos (selftest interno ok); p12certlib
+      // (__p12CertLibExports) tem constantes de hash corrompidas e fica só como
+      // ÚLTIMO recurso.
       try {
         if (
           globalThis &&
-          globalThis.__p12CertLibExports &&
-          typeof globalThis.__p12CertLibExports.extractCertAndKeyFromPfx === 'function'
+          globalThis.__pkcs12Exports &&
+          typeof globalThis.__pkcs12Exports.extractCertAndKeyFromPfx === 'function'
         ) {
-          pkcs12 = globalThis.__p12CertLibExports
-          fonte = 'globalThis.__p12CertLibExports (p12certlib.pb.js)'
+          pkcs12 = globalThis.__pkcs12Exports
+          fonte = 'globalThis.__pkcs12Exports (pkcs12.pb.js)'
         }
       } catch (errG1) {
         pkcs12 = null
@@ -489,11 +517,11 @@ routerAdd(
         if (
           !pkcs12 &&
           globalThis &&
-          globalThis.__pkcs12Exports &&
-          typeof globalThis.__pkcs12Exports.extractCertAndKeyFromPfx === 'function'
+          globalThis.__p12CertLibExports &&
+          typeof globalThis.__p12CertLibExports.extractCertAndKeyFromPfx === 'function'
         ) {
-          pkcs12 = globalThis.__pkcs12Exports
-          fonte = 'globalThis.__pkcs12Exports (compat pkcs12.pb.js)'
+          pkcs12 = globalThis.__p12CertLibExports
+          fonte = 'globalThis.__p12CertLibExports (p12certlib.pb.js, último recurso)'
         }
       } catch (errG2) {
         pkcs12 = null
@@ -525,21 +553,30 @@ routerAdd(
       if (true) {
         pkcs12 = null
         var fonte = ''
-        // 0.0.394b — caminhos candidatos (deployer renomeia: p12certlib.pb.js
-        // chega ao disco como p12certlib_pb.pb.js).
-        var candsP12 = ['pb_hooks/p12certlib_pb.pb.js', 'pb_hooks/p12certlib.pb.js']
+        // 0.0.403 — PRECEDÊNCIA INVERTIDA (reavalia SEMPRE do disco):
+        // 1º pkcs12.pb.js (deployer renomeia para pkcs12_pb.pb.js — algoritmos
+        // provados corretos); 2º p12certlib.pb.js → p12certlib_pb.pb.js (hashes
+        // corrompidos, só como ÚLTIMO recurso).
+        var candsP12 = [
+          'pb_hooks/pkcs12_pb.pb.js',
+          'pb_hooks/pkcs12.pb.js',
+          'pb_hooks/p12certlib_pb.pb.js',
+          'pb_hooks/p12certlib.pb.js',
+        ]
         for (var cp = 0; cp < candsP12.length && !pkcs12; cp++) {
           try {
             var srcP12 = toTextoJs($os.readFile(candsP12[cp]))
             if (srcP12.length > 100) {
               ;(0, eval)(srcP12)
-              if (
-                globalThis &&
-                globalThis.__p12CertLibExports &&
-                typeof globalThis.__p12CertLibExports.extractCertAndKeyFromPfx === 'function'
-              ) {
-                pkcs12 = globalThis.__p12CertLibExports
-                fonte = 'eval sob demanda (' + candsP12[cp] + ')'
+              var gPK = globalThis.__pkcs12Exports
+              var gCL = globalThis.__p12CertLibExports
+              if (gPK && typeof gPK.extractCertAndKeyFromPfx === 'function') {
+                pkcs12 = gPK
+                fonte = 'eval sob demanda (' + candsP12[cp] + ' → __pkcs12Exports)'
+              } else if (gCL && typeof gCL.extractCertAndKeyFromPfx === 'function') {
+                pkcs12 = gCL
+                fonte =
+                  'eval sob demanda (' + candsP12[cp] + ' → __p12CertLibExports, último recurso)'
               }
             }
           } catch (errEvalP12) {
