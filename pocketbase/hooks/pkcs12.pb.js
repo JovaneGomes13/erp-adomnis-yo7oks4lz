@@ -191,9 +191,11 @@
   ]
 
   function sha256RawBytes(bytes) {
+    // 0.0.406 — IV do SHA-256 com H6/H7 trocados corrompia todo digest (sha256-abc
+    // dava c8724b… em vez de ba7816bf…): ordem correta RFC 6234.
     const h = [
-      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x5be0cd19,
-      0x1f83d9ab,
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+      0x5be0cd19,
     ]
     const msg = bytes.slice()
     const bitLen = msg.length * 8
@@ -297,7 +299,7 @@
     0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
     0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
     0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
-    0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8fccc92, 0xffeff47d, 0x85845dd1,
+    0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
     0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
   ]
 
@@ -422,10 +424,13 @@
       10, 3, 9, 8, 6, 4, 2, 1, 11, 10, 13, 7, 4, 9, 1, 10, 14, 3, 5, 12, 2, 15, 8, 6, 1, 4, 11, 13,
       12, 3, 7, 14, 10, 15, 6, 8, 0, 5, 9, 2, 6, 11, 13, 8, 1, 4, 10, 7, 9, 5, 0, 15, 14, 2, 3, 12,
     ],
+    // 0.0.406 — linha 1 da S6 estava embaralhada (11 duplicado) → des-ecb e
+    // 3des-roundtrip falhavam e o 3DES do PKCS12-PBE devolvia lixo ("PKCS#8
+    // incompleto") mesmo com senha certa. Valores padrão FIPS 46-3.
     [
-      12, 1, 10, 15, 9, 2, 6, 8, 0, 13, 3, 4, 14, 7, 5, 11, 10, 15, 4, 2, 7, 12, 9, 5, 6, 11, 1, 3,
-      11, 12, 0, 5, 9, 5, 6, 3, 4, 2, 14, 11, 6, 7, 12, 0, 13, 10, 8, 15, 1, 4, 2, 8, 9, 15, 5, 3,
-      12, 13, 7, 0, 14, 10, 0, 6,
+      12, 1, 10, 15, 9, 2, 6, 8, 0, 13, 3, 4, 14, 7, 5, 11, 10, 15, 4, 2, 7, 12, 9, 5, 6, 1, 13, 14,
+      0, 11, 3, 8, 9, 14, 15, 5, 2, 8, 12, 3, 7, 0, 4, 10, 1, 13, 11, 6, 4, 3, 2, 12, 9, 5, 15, 10,
+      11, 14, 1, 7, 6, 0, 8, 13,
     ],
     [
       4, 11, 2, 14, 15, 0, 8, 13, 3, 12, 9, 7, 5, 10, 6, 1, 13, 0, 11, 7, 4, 9, 1, 10, 14, 3, 5, 12,
@@ -1159,9 +1164,12 @@
       // [0] version, [1] EncryptedContentInfo
       const encContentInfo = encData[1]
       const eciKids = asn1Children(der, encContentInfo)
-      if (eciKids.length < 2) throw new Error('EncryptedContentInfo incompleto.')
+      // 0.0.406 — EncryptedContentInfo = [contentType, alg, OCTET STRING cifrado];
+      // sem o terceiro filho o conteúdo cifrado não existe e eciKids[2] seria
+      // undefined (mesmo erro "valueStart of undefined").
+      if (eciKids.length < 3)
+        throw new Error('EncryptedContentInfo do AuthSafe sem conteúdo cifrado.')
 
-      const encContentType = asn1OidToString(der, eciKids[0])
       const contentEncAlgEl = eciKids[1]
       const algKids = asn1Children(der, contentEncAlgEl)
       if (algKids.length < 2) throw new Error('Algoritmo de cifragem do AuthSafe sem parâmetros.')
@@ -1260,45 +1268,53 @@
       const bagOid = asn1OidToString(der, bagKids[0])
       const bagValueEl = bagKids[1]
       const bvKids = asn1Children(der, bagValueEl)
+      bagDiagAdd('b=' + bagOid.slice(-6) + 't' + bagValueEl.tag + 'v' + bvKids.length + ';')
+      // 0.0.406 — bagValue é [0] EXPLICIT: bvKids[0] É o conteúdo
+      // (EncryptedPrivateKeyInfo / CertValue / PrivateKeyInfo). O código antigo
+      // lia bvKids[0] como OID e bvKids[1] como payload: com DER correto (um
+      // único filho sob o [0]) bvKids[1] era undefined → "Cannot read property
+      // 'valueStart' of undefined". Mesmo padrão de descida [0] EXPLICIT dos
+      // fixes de bagValue/PKCS#8 e do coletor comprovado do p12certlib.pb.js.
       if (bvKids.length === 0) continue
-      const valueOid = asn1OidToString(der, bvKids[0])
+      const contentEl = bvKids[0]
+      if (bagOid === '1.2.840.113549.1.12.10.1.1') {
+        // keyBag: PrivateKeyInfo (PKCS#8) em claro
+        setKeyInfo(asn1BytesOf(der, contentEl))
+        continue
+      }
 
       if (bagOid === '1.2.840.113549.1.12.10.1.2') {
-        // pkcs-12keyBag / pkcs8ShroudedKeyBag
-        if (valueOid === '1.2.840.113549.1.5.13') {
+        // pkcs8ShroudedKeyBag: contentEl = EncryptedPrivateKeyInfo SEQUENCE
+        const epKids = asn1Children(der, contentEl)
+        if (epKids.length < 2) continue
+        const alg3Kids = asn1Children(der, epKids[0])
+        if (alg3Kids.length < 2) continue
+        const pbeOid = asn1OidToString(der, alg3Kids[0])
+        if (pbeOid === '1.2.840.113549.1.5.13') {
           // EncryptedPrivateKeyInfo(PBES2)
-          const epKids = asn1Children(der, bvKids[1])
-          if (epKids.length < 2) continue
-          const alg3Kids = asn1Children(der, epKids[0])
-          if (alg3Kids.length < 2) continue
           const dec = pbes2Decrypt(der, alg3Kids[1], asn1BytesOf(der, epKids[1]), passwordGlobal)
           setKeyInfo(stripPkcs7(decBytesOf(dec)))
-        } else if (valueOid.indexOf('1.2.840.113549.1.12.1.') === 0) {
+        } else if (pbeOid.indexOf('1.2.840.113549.1.12.1.') === 0) {
           // EncryptedPrivateKeyInfo(PKCS12-PBE)
-          const epKids = asn1Children(der, bvKids[1])
-          if (epKids.length < 2) continue
-          const alg3Kids = asn1Children(der, epKids[0])
-          if (alg3Kids.length < 2) continue
-          const dec = pkcs12PbeDecrypt(
-            valueOid,
+          const dec2 = pkcs12PbeDecrypt(
+            pbeOid,
             der,
             alg3Kids[1],
             asn1BytesOf(der, epKids[1]),
             passwordGlobal,
           )
-          setKeyInfo(stripPkcs7(decBytesOf(dec)))
-        } else if (valueOid === '1.2.840.113549.1.7.1') {
-          // keyBag: PKCS#8 claro
-          setKeyInfo(asn1BytesOf(der, bvKids[1]))
+          setKeyInfo(stripPkcs7(decBytesOf(dec2)))
         } else {
-          // bag de chave com OID desconhecido — tenta PKCS#8 claro mesmo assim
-          setKeyInfo(asn1BytesOf(der, bvKids[1]))
+          // cifra desconhecida: devolve o conteúdo cru para o parse nomear
+          // o problema em vez de descartar a chave silenciosamente
+          setKeyInfo(asn1BytesOf(der, contentEl))
         }
       } else if (bagOid === '1.2.840.113549.1.12.10.1.3') {
-        // certBag
-        const cvKids = asn1Children(der, bvKids[1])
+        // certBag: contentEl = CertValue SEQUENCE { certId OID, certValue OCTET STRING }
+        const cvKids = asn1Children(der, contentEl)
         if (cvKids.length < 2) continue
         const certTypeOid = asn1OidToString(der, cvKids[0])
+        bagDiagAdd('ct=' + certTypeOid.slice(-4) + 'c' + certs.length + ';')
         if (
           certTypeOid === '1.2.840.113549.1.9.22.1' ||
           certTypeOid === '1.2.840.113549.1.9.22.2'
@@ -1313,6 +1329,8 @@
           // só interessa SEQUENCE (certificado X.509 de verdade)
           if (certDer.length > 0 && certDer[0] === 0x30) certs.push(certDer)
         }
+      } else {
+        bagDiagAdd('?=' + bagOid.slice(-6) + ';')
       }
     }
   }
@@ -1321,6 +1339,13 @@
   // PBES2; variável de módulo setada antes de cada readPfx (JSVM sem closures
   // complexas).
   let passwordGlobal = ''
+
+  // 0.0.406 — diagnóstico dos bags percorridos (OID/contagem de filhos): vai no
+  // erro do parse para nomear o problema sem novo ciclo de deploy.
+  let bagDiag = ''
+  function bagDiagAdd(s) {
+    if (bagDiag.length < 400) bagDiag += s
+  }
 
   // --- MAC do PKCS#12 (RFC 7292 §4): distingue senha errada de corrompido -----
 
@@ -1386,6 +1411,7 @@
     passwordGlobal = String(password || '')
     const pfxDer = []
     for (let i = 0; i < pfxBytes.length; i++) pfxDer.push(pfxBytes[i] & 0xff)
+    bagDiag = ''
     // O parse é a autoridade: roda primeiro e o MAC serve só para NOMEAR o erro
     // quando o parse já falhou (nunca rejeita uma senha que o parse aceitaria).
     let macErro = ''
@@ -1408,9 +1434,13 @@
         // MAC não confere ⇒ senha errada (o arquivo em si está íntegro).
         throw new Error(macErro)
       }
-      throw errParse
+      // 0.0.406 — anexa o diagnóstico dos bags percorridos à mensagem: aparece
+      // no detail da etapa 6 do nfe_diag e nomeia o ponto exato sem redeploy.
+      const msg = String(errParse && errParse.message ? errParse.message : errParse)
+      throw new Error(bagDiag.length > 0 ? msg + ' | bags: ' + bagDiag : msg)
     }
   }
+  // _PD12END
 
   function extractCertAndKeyResult(res) {
     // Casamento cert ↔ chave (RFC 5280): compara a chave pública do certificado
@@ -1512,7 +1542,9 @@
   function pkcs12SelfTest() {
     const fails = []
     function eq(name, got, want) {
-      if (got !== want) fails.push(name + ': got ' + got + ', want ' + want)
+      // 0.0.406 — log compacto: só o NOME da falha (a linha truncava antes de
+      // mostrar os 8 'got/want' e escondia quais vetores falhavam).
+      if (got !== want) fails.push(name)
     }
 
     // SHA-1('') = da39a3ee5e6b4b0d3255bfef95601890afd80709
