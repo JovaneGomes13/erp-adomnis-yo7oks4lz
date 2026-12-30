@@ -1187,12 +1187,17 @@ function readPfx(pfxBytes, password) {
   const safeKids = asn1Children(safeContentBytes, safeSeq)
   const certs = []
   let keyInfoBytes = null
+  bagDiag = 'ci' + safeKids.length + ':'
 
   for (let si = 0; si < safeKids.length; si++) {
     const ci = safeKids[si]
     const ciKids = asn1Children(safeContentBytes, ci)
-    if (ciKids.length < 2) continue
+    if (ciKids.length < 2) {
+      bagDiagAdd('ci' + si + 'k' + ciKids.length + ';')
+      continue
+    }
     const ciOid = asn1OidToString(safeContentBytes, ciKids[0])
+    bagDiagAdd('ci' + si + '=' + ciOid.slice(-6) + ';')
     // [0] EXPLICIT content
     const inner = asn1Children(safeContentBytes, ciKids[1])
     if (inner.length === 0) continue
@@ -1237,6 +1242,7 @@ function readPfx(pfxBytes, password) {
         throw new Error('SafeContents cifrado com algoritmo não suportado: ' + oid2)
       }
       dec = stripPkcs7(decBytesOf(dec))
+      bagDiagAdd('dec' + dec.length + ':' + (dec.length ? '0x' + dec[0].toString(16) : '?') + ';')
       const sc2 = asn1Read(dec, 0)
       const sc2Kids = asn1Children(dec, sc2)
       collectSafeBags(dec, sc2Kids, certs, function (ki) {
@@ -1245,7 +1251,7 @@ function readPfx(pfxBytes, password) {
     }
   }
 
-  return { certs: certs, keyInfoBytes: keyInfoBytes }
+  return { certs: certs, keyInfoBytes: keyInfoBytes, diag: bagDiag }
 }
 
 function collectSafeBags(der, bagEls, certs, setKeyInfo) {
@@ -1256,18 +1262,19 @@ function collectSafeBags(der, bagEls, certs, setKeyInfo) {
     const bagOid = asn1OidToString(der, bagKids[0])
     const bagValueEl = bagKids[1]
     const bvKids = asn1Children(der, bagValueEl)
+    bagDiagAdd('b=' + bagOid.slice(-6) + 't' + bagValueEl.tag + 'v' + bvKids.length + ';')
     if (bvKids.length === 0) continue
-    // 0.0.399 — CAUSA DA ETAPA 6 ("Cannot read property 'valueStart' of
+    // 0.0.399/0.0.400 — CAUSA DA ETAPA 6 ("Cannot read property 'valueStart' of
     // undefined"): bagValue é [0] EXPLICIT (RFC 7292 §4.1) — o conteúdo real é
-    // o FILHO de bagValue, não bagValue em si. O código antigo lia o OID uma
-    // profundidade abaixo (garanto: lixo) e, com 1 filho (caso OpenSSL/
-    // ICP-Brasil), caía no ramo "OID desconhecido" e indexava bvKids[1] —
-    // undefined. Agora: com 1 filho desce um nível; com 2+ usa como está.
-    let contentEl = bvKids[0]
-    if (bvKids.length === 1) {
-      const ck = asn1Children(der, bvKids[0])
-      if (ck.length > 0) contentEl = ck[0]
-    }
+    // o FILHO de bagValue, não bagValue em si. O código antigo lia o OID no
+    // elemento [0] (lixo) e, no ramo "OID desconhecido", indexava bvKids[1] —
+    // undefined. A tentativa 0.0.399 de descer MAIS um nível (ck[0]) também
+    // errava: bvKids[0] JÁ é o valor real (EncryptedPrivateKeyInfo / CertValue
+    // SEQUENCE) e a descida extra entregava um OID primitivo sem filhos, que
+    // fazia TODOS os ramos de bag caírem no continue silencioso ("Chave
+    // privada não encontrada" sem exceção). Correto: contentEl = bvKids[0],
+    // sem descida adicional.
+    const contentEl = bvKids[0]
 
     if (bagOid === '1.2.840.113549.1.12.10.1.1') {
       // keyBag: PrivateKeyInfo (PKCS#8) em claro
@@ -1281,8 +1288,12 @@ function collectSafeBags(der, bagEls, certs, setKeyInfo) {
         continue
       }
       const alg3Kids = asn1Children(der, epKids[0])
-      if (alg3Kids.length < 2) continue
+      if (alg3Kids.length < 2) {
+        bagDiagAdd('alg!;')
+        continue
+      }
       const pbeOid = asn1OidToString(der, alg3Kids[0])
+      bagDiagAdd('pbe=' + pbeOid.slice(-6) + ';')
       if (pbeOid === '1.2.840.113549.1.5.13') {
         // EncryptedPrivateKeyInfo(PBES2)
         const dec = pbes2Decrypt(der, alg3Kids[1], asn1BytesOf(der, epKids[1]), passwordGlobal)
@@ -1306,6 +1317,7 @@ function collectSafeBags(der, bagEls, certs, setKeyInfo) {
       const cvKids = asn1Children(der, contentEl)
       if (cvKids.length < 2) continue
       const certTypeOid = asn1OidToString(der, cvKids[0])
+      bagDiagAdd('ct=' + certTypeOid.slice(-4) + 'c' + certs.length + ';')
       if (certTypeOid === '1.2.840.113549.1.9.22.1' || certTypeOid === '1.2.840.113549.1.9.22.2') {
         // x509Certificate/sdsiCertificate: OCTET STRING com o DER do cert
         const certBytes = asn1BytesOf(der, cvKids[1])
@@ -1328,6 +1340,14 @@ function collectSafeBags(der, bagEls, certs, setKeyInfo) {
 // script avaliado não sobrevive como propriedade do global — extractCertAndKeyFromPfx
 // chamada DEPOIS do eval (pelo hook) não resolveria a variável.
 var passwordGlobal = ''
+// 0.0.400 — diagnóstico da etapa 6: readPfx/collectSafeBags têm vários ramos
+// que descartam bags em silêncio (continue), e "Chave privada não encontrada"
+// sem exceção não diz ONDE a chave se perdeu. bagDiag acumula, por execução de
+// readPfx, os OIDs/estruturas vistos; extractCertAndKeyFromPfx anexa à mensagem.
+var bagDiag = ''
+function bagDiagAdd(s) {
+  if (bagDiag.length < 400) bagDiag += s
+}
 
 // --- MAC do PKCS#12 (RFC 7292 §4): distingue senha errada de corrompido -----
 
@@ -1404,7 +1424,7 @@ function extractCertAndKeyFromPfx(pfxBytes, password) {
   try {
     const res = readPfx(pfxDer, passwordGlobal)
     if (!res.keyInfoBytes) {
-      throw new Error('Chave privada não encontrada no arquivo .pfx.')
+      throw new Error('Chave privada não encontrada [' + String(res.diag || '').slice(0, 130) + ']')
     }
     if (!res.certs.length) {
       throw new Error('Certificado X.509 não encontrado no arquivo .pfx.')
