@@ -398,7 +398,10 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
             motivoCert = 'Senha do certificado não cadastrada'
           }
           if (!motivoCert) {
-            // Abre o .pfx com o parser puro (pkcs12.pb.js, criado na 0.0.375).
+            // Abre o .pfx com o parser puro (p12certlib.pb.js, 0.0.385 — cópia
+            // integral do pkcs12.pb.js publicado sob NOME NOVO: em runtime o
+            // deploy entregou o pkcs12.pb.js velho/truncado, 182523 bytes sem
+            // module.exports na cauda; nome novo força cópia fresca do deploy).
             // Extração APENAS — nada é assinado nesta etapa. O parser distingue
             // senha errada (MAC check falha ⇒ "Senha errada do certificado") de
             // qualquer outra falha de estrutura DER ("PFX não abre").
@@ -413,33 +416,39 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               return raw
             }
             try {
-              // Caminho ABSOLUTO via __hooks: require relativo ('./pkcs12.pb.js')
+              // Caminho ABSOLUTO via __hooks: require relativo ('./p12certlib.pb.js')
               // resolve contra o CWD do processo PocketBase, não contra pb_hooks,
               // e morre com "Invalid module" (docs: js-overview #relative-paths).
-              // 0.0.384 — FIX ROBUSTO (hipótese 2): na execução de 30/12 o require
-              // devolveu objeto VAZIO (pk12_chaves='') com o fonte correto no
-              // repo. O parser agora também se registra em
-              // globalThis.__pkcs12Exports; esta referência DIRETA sobrevive a
-              // qualquer normalização do objeto devolvido pelo require. Se o
-              // globalThis não estiver lá (arquivo velho no disco), cai para o
-              // próprio require e a EVIDENCIA nomeia a fonte usada.
+              // 0.0.385 — o parser se registra em globalThis.__p12CertLibExports
+              // (chave NOVA, só existe se o NOVO arquivo carregou) e mantém
+              // globalThis.__pkcs12Exports como compat. A referência DIRETA no
+              // globalThis sobrevive a qualquer normalização do objeto devolvido
+              // pelo require (na execução de 30/12 ele veio vazio). Se o
+              // globalThis não estiver lá, cai para o próprio require do NOVO
+              // arquivo e a EVIDENCIA nomeia a fonte usada.
               var pkcs12Req = null
               try {
-                pkcs12Req = require(__hooks + '/pkcs12.pb.js')
+                pkcs12Req = require(__hooks + '/p12certlib.pb.js')
               } catch (errReqP12) {
                 pkcs12Req = null
                 detalhePfx.pk12_require_erro = String(errReqP12).slice(0, 200)
               }
               var pkcs12Glob = null
+              var pk12FonteGlob = ''
               try {
-                pkcs12Glob =
-                  globalThis && globalThis.__pkcs12Exports ? globalThis.__pkcs12Exports : null
+                if (globalThis && globalThis.__p12CertLibExports) {
+                  pkcs12Glob = globalThis.__p12CertLibExports
+                  pk12FonteGlob = 'globalThis.__p12CertLibExports'
+                } else if (globalThis && globalThis.__pkcs12Exports) {
+                  pkcs12Glob = globalThis.__pkcs12Exports
+                  pk12FonteGlob = 'globalThis.__pkcs12Exports'
+                }
               } catch (_) {
                 pkcs12Glob = null
               }
               if (pkcs12Glob && typeof pkcs12Glob.extractCertAndKeyFromPfx === 'function') {
                 pkcs12 = pkcs12Glob
-                detalhePfx.pk12_fonte = 'globalThis'
+                detalhePfx.pk12_fonte = pk12FonteGlob
               } else if (pkcs12Req) {
                 pkcs12 = pkcs12Req
                 detalhePfx.pk12_fonte = 'require'
@@ -454,8 +463,9 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               // onde o hook roda e gravar tamanho + cauda (~400 chars finais).
               // Se a cauda não contiver module.exports/extractCertAndKeyFromPfx,
               // o deploy serviu arquivo velho/truncado — a causa é de deploy.
+              // 0.0.385 — agora aponta para o NOVO arquivo (p12certlib.pb.js).
               try {
-                var pk12Src = $os.readFile(__hooks + '/pkcs12.pb.js')
+                var pk12Src = $os.readFile(__hooks + '/p12certlib.pb.js')
                 // $os.readFile pode devolver string OU array de bytes (mesmo
                 // comportamento do .pfx acima): normalizar antes de fatiar.
                 var pk12Str = ''
@@ -484,7 +494,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
                   String(detalhePfx.pk12_fonte || 'nenhuma') +
                   '; chaves: ' +
                   detalhePfx.pk12_chaves +
-                  '; arquivo no disco: ' +
+                  '; arquivo no disco (p12certlib.pb.js): ' +
                   detalhePfx.pk12_deploy_tamanho +
                   ' bytes, cauda tem export: ' +
                   String(detalhePfx.pk12_deploy_tem_export)
@@ -495,7 +505,7 @@ routerAdd('POST', '/backend/v1/nfe/transmit', (e) => {
               detalhePfx.pfx_abre = false
               detalhePfx.modulo_carregado = false
               detalhePfx.pfx_erro =
-                'falha ao carregar módulo pkcs12.pb.js: ' + String(errReqP12).slice(0, 200)
+                'falha ao carregar módulo p12certlib.pb.js: ' + String(errReqP12).slice(0, 200)
             }
             var ultimoErroPfx = ''
             for (var ti = 0; ti < TENTATIVAS_SENHA.length && !certAbertoOk && !motivoCert; ti++) {
