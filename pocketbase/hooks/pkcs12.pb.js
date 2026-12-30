@@ -988,7 +988,11 @@
         iv,
       )
     } else {
-      const effBits = keyLen === 5 ? 40 : 64
+      // RC2: bits efetivos derivam do keyLen do ALGORITMO (128-bit RC2 = keyLen
+      // 16 → 128 bits; 40-bit RC2 = keyLen 5 → 40 bits). O valor fixo 64
+      // corrompia o key schedule do pbeWithSHAAnd128BitRC2-CBC e a chave saía
+      // ilegível ("PrivateKeyInfo (PKCS#8) incompleto") mesmo com senha certa.
+      const effBits = keyLen === 5 ? 40 : keyLen * 8
       plain = rc2CbcDecrypt(key, effBits, dataBytes, iv)
     }
     return { plain: plain, iterations: kdfIters, salt: kdfSalt }
@@ -1059,8 +1063,21 @@
       hashFn = sha512RawBytes // hmacWithSHA512
     else if (prfOid !== '1.2.840.113549.2.7') throw new Error('PRF não suportado: ' + prfOid)
 
-    const hLen = hashFn([0]).length
-    if (!keyLen) keyLen = 16
+    const hLen = hashFn(hashFn === sha1RawBytes ? [0] : [0])
+
+    // O keyLength do PBKDF2-params ([0] opcional) às vezes vem ausente — e às
+    // vezes vem INCONSISTENTE com o encryptionScheme. O tam. da chave é dado
+    // pelo esquema de cifra (RFC 8018): AES-128/192/256, 3DES.
+    let encKeyLen = 0
+    if (encOid === '2.16.840.1.101.3.4.1.2')
+      encKeyLen = 16 // aes128-CBC
+    else if (encOid === '2.16.840.1.101.3.4.1.22')
+      encKeyLen = 24 // aes192-CBC
+    else if (encOid === '2.16.840.1.101.3.4.1.42')
+      encKeyLen = 32 // aes256-CBC
+    else if (encOid === '1.2.840.113549.3.7') encKeyLen = 24 // des-EDE3-CBC
+    if (!keyLen) keyLen = encKeyLen || 16
+    else if (encKeyLen && keyLen !== encKeyLen) keyLen = encKeyLen
 
     const key = pbkdf2(hashFn, hLen, password, salt, iterations, keyLen)
 
@@ -1293,7 +1310,18 @@
         if (pbeOid === '1.2.840.113549.1.5.13') {
           // EncryptedPrivateKeyInfo(PBES2)
           const dec = pbes2Decrypt(der, alg3Kids[1], asn1BytesOf(der, epKids[1]), passwordGlobal)
-          setKeyInfo(stripPkcs7(decBytesOf(dec)))
+          const decPlain = stripPkcs7(decBytesOf(dec))
+          // 0.0.407 — se a decifragem produziu lixo, nomeia a cifra e o início
+          // do conteúdo no erro em vez de deixar o parse do PKCS#8 genérico.
+          if (decPlain.length === 0 || decPlain[0] !== 0x30)
+            throw new Error(
+              'pkcs8ShroudedKeyBag decifrado (PBES2 ' +
+                pbeOid +
+                ') não é PKCS#8: início 0x' +
+                hexPrefixOf(decPlain, 12) +
+                '.',
+            )
+          setKeyInfo(decPlain)
         } else if (pbeOid.indexOf('1.2.840.113549.1.12.1.') === 0) {
           // EncryptedPrivateKeyInfo(PKCS12-PBE)
           const dec2 = pkcs12PbeDecrypt(
@@ -1303,7 +1331,16 @@
             asn1BytesOf(der, epKids[1]),
             passwordGlobal,
           )
-          setKeyInfo(stripPkcs7(decBytesOf(dec2)))
+          const dec2Plain = stripPkcs7(decBytesOf(dec2))
+          if (dec2Plain.length === 0 || dec2Plain[0] !== 0x30)
+            throw new Error(
+              'pkcs8ShroudedKeyBag decifrado (PKCS12-PBE ' +
+                pbeOid +
+                ') não é PKCS#8: início 0x' +
+                hexPrefixOf(dec2Plain, 12) +
+                '.',
+            )
+          setKeyInfo(dec2Plain)
         } else {
           // cifra desconhecida: devolve o conteúdo cru para o parse nomear
           // o problema em vez de descartar a chave silenciosamente
@@ -1473,7 +1510,9 @@
     const seq = asn1Read(pkcs8Der, 0)
     const kids = asn1Children(pkcs8Der, seq)
     if (kids.length < 3) return null
-    const inner = asn1BytesOf(pkcs8Der, kids[2])
+    // 0.0.408 — MESMA descida [0] EXPLICIT do pkcs8ToRsaPrivatePem: sem ela o n
+    // lido era o DER do próprio [0] e o casamento cert↔chave falhava.
+    const inner = asn1BytesOf(pkcs8Der, explicitSingleChild(pkcs8Der, kids[2]))
     const iseq = asn1Read(inner, 0)
     const ik = asn1Children(inner, iseq)
     if (ik.length < 4) return null
@@ -1528,12 +1567,58 @@
 
   // ------------------------- PKCS#8 → RSA (para assinatura) --------------------
 
+  function hexPrefixOf(bytes, n) {
+    let s = ''
+    for (let i = 0; i < n && i < bytes.length; i++) s += ('0' + bytes[i].toString(16)).slice(-2)
+    return s
+  }
+
+  // Desce UM nível quando o elemento é [0]/[2] EXPLICIT com um único filho
+  // construído (mesma regra do bagValue do SafeBag e do p12certlib.pb.js, que
+  // abre o mesmo .pfx): com 2+ filhos, o elemento já é o container real e é
+  // devolvido como está. `der` é o DER dono dos offsets.
+  function explicitSingleChild(der, el) {
+    if (el.tag !== 0xa0 && el.tag !== 0x80 && el.tag !== 0xa2) return el
+    const kids = asn1Children(der, el)
+    if (kids.length === 1) return kids[0]
+    return el
+  }
+
+  // PrivateKeyInfo (RFC 5208) = SEQUENCE { version INTEGER,
+  // AlgorithmIdentifier SEQUENCE, privateKey OCTET STRING,
+  // attributes [0] IMPLICIT OPTIONAL }.
+  // 0.0.408 — NO ARQUIVO REAL o privateKey chega como [0] EXPLICIT com UM
+  // único filho OCTET STRING (variante BER de alguns emissores ICP-Brasil) e
+  // a mensagem era "PrivateKeyInfo (PKCS#8) incompleto": os 3 filhos existiam,
+  // mas kids[2] era o [0] construído (tag 0xa0), reprovado no teste tag!==0x04
+  // e depois decifrado com o conteúdo errado. Mesma descida de profundidade já
+  // corrigida em bagValue e no AuthSafe (0.0.403/0.0.404): explicitSingleChild
+  // devolve o OCTET STRING interno quando kids[2] é [0]/[2] com um único filho
+  // e devolve o próprio elemento quando ele já é o OCTET STRING primitivo.
   function pkcs8ToRsaPrivatePem(pkcs8Der) {
     const seq = asn1Read(pkcs8Der, 0)
+    if (seq.tag !== 0x30)
+      throw new Error(
+        'PrivateKeyInfo (PKCS#8) inválido: primeiro byte 0x' + hexPrefixOf(pkcs8Der, 1) + '.',
+      )
     const kids = asn1Children(pkcs8Der, seq)
-    if (kids.length < 3) throw new Error('PrivateKeyInfo (PKCS#8) incompleto.')
+    if (kids.length < 3)
+      throw new Error(
+        'PrivateKeyInfo (PKCS#8) incompleto (' +
+          kids.length +
+          ' elementos; início 0x' +
+          hexPrefixOf(pkcs8Der, 16) +
+          ').',
+      )
+    const osEl = explicitSingleChild(pkcs8Der, kids[2])
+    if (osEl.tag !== 0x04)
+      throw new Error(
+        'PrivateKeyInfo (PKCS#8): privateKey não é OCTET STRING (tag 0x' +
+          osEl.tag.toString(16) +
+          ').',
+      )
     // [version, algorithm, privateKey OCTET STRING]
-    const inner = asn1BytesOf(pkcs8Der, kids[2])
+    const inner = asn1BytesOf(pkcs8Der, osEl)
     return pemOf('RSA PRIVATE KEY', inner)
   }
 
