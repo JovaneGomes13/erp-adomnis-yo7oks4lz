@@ -868,6 +868,54 @@ routerAdd(
       // 4) verificador local: digest + RSA pública sobre o XML assinado
       var ver = D.verifyInfNFeSignature(ass.assinado, certAberto.cert)
       var okFinal = !!ver.ok && vetores === 'ok 12/12' && !!reais.ok
+      // 0.0.411 — diagnóstico CURTO (3 linhas < 200 chars) só quando falha: o
+      // detail do nfe_diag chega truncado na leitura da plataforma e o log é a
+      // única via para o rsa_motivo e a aritmética da chave real.
+      if (!okFinal) {
+        var siIguais =
+          String(ass.signedinfo_digest_hex || '') === String(ver.signedinfo_digest_hex || '')
+        console.log(
+          '[nfe et8] FALHA digest_ok=' +
+            String(ver.digest_ok) +
+            ' rsa_ok=' +
+            String(ver.rsa_ok) +
+            ' uri_ok=' +
+            String(ver.uri_ok) +
+            ' si_iguais=' +
+            String(siIguais) +
+            ' rsa_motivo=' +
+            String(ver.rsa_motivo || '').slice(0, 60),
+        )
+        console.log('[nfe et8] reais: ' + JSON.stringify(reais).slice(0, 180))
+        try {
+          var prD = D.parseRsaPrivateKey(certAberto.key)
+          var puD = D.rsaPubFromCertPem(certAberto.cert)
+          var nIguais = prD.n.length === puD.n.length
+          if (nIguais) {
+            for (var ib8 = 0; ib8 < prD.n.length; ib8++) {
+              if (prD.n[ib8] !== puD.n[ib8]) {
+                nIguais = false
+                break
+              }
+            }
+          }
+          var eHead = ''
+          for (var ie8 = 0; ie8 < 4 && ie8 < puD.e.length; ie8++)
+            eHead += ('0' + (puD.e[ie8] & 0xff).toString(16)).slice(-2)
+          console.log(
+            '[nfe et8] chaves priv_n_len=' +
+              prD.n.length +
+              ' pub_n_len=' +
+              puD.n.length +
+              ' n_iguais=' +
+              String(nIguais) +
+              ' pub_e=' +
+              eHead +
+              ' priv_d_len=' +
+              prD.d.length,
+          )
+        } catch (errCh8) {}
+      }
       return {
         ok: okFinal,
         motivo: okFinal
