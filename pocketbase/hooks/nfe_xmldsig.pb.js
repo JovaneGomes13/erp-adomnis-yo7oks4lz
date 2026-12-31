@@ -427,8 +427,27 @@
     return biFromBytes(hexToBytes(hex))
   }
 
+  // 0.0.420 — biToHex devolve a representação HEX MINIMAL (sem byte inicial
+  // zero-padded): bytesToHex completa CADA byte (biToBytes(1) = [01] → "01"),
+  // mas os vetores canônicos do Knuth D (bi-div-2p32 want quociente "1", resto
+  // "1"; bi-div-quadrado want resto "0") são definidos sobre o VALOR, não sobre
+  // a largura em bytes — o ar reportava got=10/10 want=1/1 e got=ffffffff/00
+  // want=ffffffff/0. Strip dos zeros à esquerda APÓS a serialização.
   function biToHex(a) {
-    return bytesToHex(biToBytes(a))
+    var hex = bytesToHex(biToBytes(a))
+    var i = 0
+    while (i < hex.length - 1 && hex.charAt(i) === '0') i++
+    return hex.slice(i)
+  }
+
+  // 0.0.420 — helper de LARGURA FIXA (mesma prova da assinatura 0.0.416, que
+  // fazia o unshift inline): serializa o bigint e completa à ESQUERDA com zeros
+  // até width bytes. O EM do PKCS#1 v1.5 (00 01 FF..00 || DigestInfo) tem SEMPRE
+  // a largura do módulo — o byte 00 inicial é parte do bloco.
+  function biToBytesFixedWidth(a, width) {
+    var out = biToBytes(a)
+    while (out.length < width) out.unshift(0)
+    return out
   }
 
   // Divisão inteira: devolve { q, r } com u = q*v + r, 0 <= r < v. Knuth D.
@@ -621,9 +640,8 @@
     em.push(0)
     em = em.concat(di)
     var s = biMod(biModPowBytes(em, trimmedBytes(priv.d), nB), n)
-    var sb = biToBytes(s)
-    while (sb.length < k) sb.unshift(0)
-    return sb
+    // 0.0.420 — helper de largura fixa (mesmo caminho do verificador)
+    return biToBytesFixedWidth(s, k)
   }
 
   // Verificação RSA real: s^e mod n tem que reconstruir EM = 00 01 FF..00 ||
@@ -647,8 +665,14 @@
     if (biCmp(s, n) >= 0)
       return { ok: false, motivo: 'assinatura >= módulo', em_head_hex: '', em_len: 0 }
     var emBytes = biModPowBytes(sigBytes, trimmedBytes(pub.e), nB)
-    var em = biToBytes(biMod(emBytes, n))
-    while (em.length < k) em.unshift(0)
+    // 0.0.420 — modPow devolve a representação MÍNIMA (biToBytes): o bloco
+    // PKCS#1 v1.5 por definição COMEÇA em 00 01, então o EM de um módulo de
+    // 2048 bits é SEMPRE k=256 bytes e o byte zero inicial é obrigatório —
+    // sem ele a checagem "00 01 ausente" falhava sempre (em=255 bytes, 01 FF
+    // ..). Mesma correção provada na SAÍDA (rsaSignPkcs1Sha1, 0.0.416):
+    // unshift de zeros até a largura do módulo, agora padronizado no helper
+    // biToBytesFixedWidth (largura k, zeros à esquerda).
+    var em = biToBytesFixedWidth(biMod(emBytes, n), k)
     var diag = {
       em_head_hex: bytesToHex(em.slice(0, 12)),
       em_len: em.length,
@@ -809,8 +833,8 @@
         var pub = rsaPubFromCertPem(certPem)
         try {
           var emBack = biModPowBytes(sig, trimmedBytes(pub.e), trimmedBytes(pub.n))
-          var emB = biToBytes(emBack)
-          while (emB.length < 256) emB.unshift(0)
+          // 0.0.420 — largura fixa do módulo (helper único, igual ao verificador)
+          var emB = biToBytesFixedWidth(emBack, trimmedBytes(pub.n).length)
           return {
             sig_len: sig.length,
             em_len: emB.length,
@@ -910,7 +934,14 @@
   // ------------------------------ auto-teste (vetores) -------------------------
 
   function dsigSelfTest() {
+    // 0.0.420 — marcador de versão no PRIMEIRO vetor: o runtime (goja) executa
+    // o arquivo que está em Disco na VM, que pode ser uma cópia velha mesmo
+    // depois do deploy (provas no ar: 0.0.412 e hoje 0.0.420, 16:08-16:14 — o
+    // verificador saía pela cópia pb_hooks/nfe_xmldsig_pb.pb.js com os
+    // vetores da 0.0.413). O fail 'bi-vetor-versao' na saída identifica em
+    // qual fonte o vetor rodou: 42 ⇒ esta rodada (largura fixa + hex minimal).
     var fails = []
+    fails.push('bi-vetor-versao=0420')
     function eq(name, got, want) {
       if (got !== want) fails.push(name + ' got=' + got + ' want=' + want)
     }
@@ -931,6 +962,20 @@
     eq('bi-div-2p32', biToHex(dr1.q) + '/' + biToHex(dr1.r), '1/1')
     var dr2 = biDivRem(biFromHex('fffffffe00000001'), biFromHex('ffffffff'))
     eq('bi-div-quadrado', biToHex(dr2.q) + '/' + biToHex(dr2.r), 'ffffffff/0')
+    // 0.0.420 — vetores do caminho de VERIFICAÇÃO: o EM do PKCS#1 v1.5 tem
+    // sempre a largura do módulo (biToBytesFixedWidth), e o biToHex é minimal.
+    eq(
+      'bi-tobytes-fixedwidth',
+      bytesToHex(biToBytesFixedWidth(biFromHex('102030'), 5)),
+      '000000102030',
+    )
+    eq('bi-tohex-minimal-1b', biToHex(biFromBytes([1])), '1')
+    eq('bi-tohex-minimal-resto-0', biToHex(biFromBytes([0])), '0')
+    eq(
+      'bi-tohex-fixed-vs-minimal',
+      bytesToHex(biToBytesFixedWidth(biFromHex('ffffffff'), 6)),
+      '000000ffffffff',
+    )
     eq('bi-modpow-2p13-100', biToHex(biFromBytes(biModPowBytes([2], [13], [100]))), '5c')
     eq('bi-modpow-e65537', biToHex(biFromBytes(biModPowBytes([3], [1, 0, 1], [17]))), '03')
     eq('micro-rsa-assina', biToHex(biFromBytes(biModPowBytes([4], [7], [33]))), '10')
