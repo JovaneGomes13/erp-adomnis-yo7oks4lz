@@ -868,9 +868,31 @@ routerAdd(
         reais = { ok: false, motivo: String(errReal).slice(0, 160) }
       }
       // 3) assina o infNFe da etapa 7 (não altera det7 — nada transmite)
-      var ass = D.signInfNFe(det7.xml, certAberto.key, certAberto.cert)
+      var ass = null
+      try {
+        ass = D.signInfNFe(det7.xml, certAberto.key, certAberto.cert)
+      } catch (errAss) {
+        return {
+          ok: false,
+          motivo: 'exceção ao assinar: ' + String(errAss).slice(0, 140),
+          fonte_modulo: fonteD,
+          vetores: vetores,
+          aritmetica_chave_real: reais,
+        }
+      }
       // 4) verificador local: digest + RSA pública sobre o XML assinado
-      var ver = D.verifyInfNFeSignature(ass.assinado, certAberto.cert)
+      var ver = null
+      try {
+        ver = D.verifyInfNFeSignature(ass.assinado, certAberto.cert)
+      } catch (errVer8) {
+        return {
+          ok: false,
+          motivo: 'exceção no verificador local: ' + String(errVer8).slice(0, 140),
+          fonte_modulo: fonteD,
+          vetores: vetores,
+          aritmetica_chave_real: reais,
+        }
+      }
       var okFinal = !!ver.ok && vetores === 'ok 17/17' && !!reais.ok
       // 0.0.411 — diagnóstico CURTO (3 linhas < 200 chars) só quando falha: o
       // detail do nfe_diag chega truncado na leitura da plataforma e o log é a
@@ -887,8 +909,10 @@ routerAdd(
             String(ver.uri_ok) +
             ' si_iguais=' +
             String(siIguais) +
+            ' em_head=' +
+            String(ver.em_head_hex || '').slice(0, 16) +
             ' rsa_motivo=' +
-            String(ver.rsa_motivo || '').slice(0, 60),
+            String(ver.rsa_motivo || ver.motivo || '(vazio)').slice(0, 60),
         )
         console.log('[nfe et8] reais: ' + JSON.stringify(reais).slice(0, 180))
         try {
@@ -926,7 +950,8 @@ routerAdd(
           ? 'assinatura XMLDSig gerada e verificada localmente (digest + RSA-SHA1 pública)'
           : ver.ok
             ? 'assinatura ok mas vetores/aritmética falharam (' + String(vetores) + ')'
-            : 'verificação local falhou: ' + String(ver.motivo || '').slice(0, 140),
+            : 'verificação local falhou: ' +
+              String(ver.motivo || ver.rsa_motivo || '(vazio)').slice(0, 140),
         fonte_modulo: fonteD,
         vetores: vetores,
         aritmetica_chave_real: reais,

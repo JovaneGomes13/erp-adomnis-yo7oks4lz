@@ -450,10 +450,18 @@
       var num = uTop * BI_B + u2[j + t2 - 1]
       var qhat = Math.floor(num / v[t2 - 1])
       var rhat = num - qhat * v[t2 - 1]
-      while (qhat >= BI_B || (t2 >= 2 && qhat * v[t2 - 2] > rhat * BI_B + u2[j + t2 - 2])) {
+      // 0.0.418 — estimativa CAPADA antes do refinamento (Knuth D): com
+      // v[t2-1] == B/2 exato o bruto chega a 2B-1 e qhat >= B derrubava o
+      // carry alto do produto qhat*v (o laço descarta cNew quando i == t2),
+      // corrompendo o resto — o `break` antigo em rhat >= B truncava o
+      // refinamento e deixava qhat ALTO (quociente errado, resto lixo).
+      if (qhat >= BI_B) {
+        qhat = BI_B - 1
+        rhat = num - qhat * v[t2 - 1]
+      }
+      while (t2 >= 2 && qhat * v[t2 - 2] > rhat * BI_B + u2[j + t2 - 2]) {
         qhat--
         rhat += v[t2 - 1]
-        if (rhat >= BI_B) break
       }
       // u2[j..j+t2] -= qhat * v (com add-back se estourar)
       var carry = 0
