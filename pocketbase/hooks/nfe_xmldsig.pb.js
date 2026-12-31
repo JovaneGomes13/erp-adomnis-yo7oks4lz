@@ -46,6 +46,27 @@
   // 16:31:36, detail selfcheck_rsa sig_len=256 vs verificador 830) — os bytes
   // originais estavam íntegros (selfcheck_rsa em_len=256, em_head 0001ff...).
   // Nada de atob/btoa: implementação pura em array/charCode, sem dependências.
+      out += B64_CHARS.charAt((trip >> 18) & 63)
+      out += B64_CHARS.charAt((trip >> 12) & 63)
+      out += i + 1 < bytes.length ? B64_CHARS.charAt((trip >> 6) & 63) : '='
+      out += i + 2 < bytes.length ? B64_CHARS.charAt(trip & 63) : '='
+    }
+    return out
+  }
+
+  function b64Decode(b64) {
+=======
+      out += i + 1 < bytes.length ? B64_CHARS.charAt((trip >> 6) & 63) : '='
+      out += i + 2 < bytes.length ? B64_CHARS.charAt(trip & 63) : '='
+    return out
+  }
+=======
+    return out
+  }
+
+  function b64Decode(b64) {
+    var clean = String(b64).replace(/[\s=\r\n]+/g, '')
+=======
   var B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
   function b64Encode(bytes) {
     var out = ''
@@ -59,6 +80,183 @@
       out += i + 1 < bytes.length ? B64_CHARS.charAt((trip >> 6) & 63) : '='
       out += i + 2 < bytes.length ? B64_CHARS.charAt(trip & 63) : '='
     }
+    return out
+  }
+
+  function b64Decode(b64) {
+    var clean = String(b64).replace(/[\s=\r\n]+/g, '')
+=======
+    return out
+  }
+
+  function b64Decode(b64) {
+=======
+      out += B64_CHARS.charAt((trip >> 18) & 63)
+      out += B64_CHARS.charAt((trip >> 12) & 63)
+      out += i + 1 < bytes.length ? B64_CHARS.charAt((trip >> 6) & 63) : '='
+      out += i + 2 < bytes.length ? B64_CHARS.charAt(trip & 63) : '='
+    }
+    return out
+  }
+
+  function b64Decode(b64) {
+=======
+      out += i + 1 < bytes.length ? B64_CHARS.charAt((trip >> 6) & 63) : '='
+      out += i + 2 < bytes.length ? B64_CHARS.charAt(trip & 63) : '='
+    return out
+  }
+=======
+    return out
+  }
+
+  function b64Decode(b64) {
+    var clean = String(b64).replace(/[\s=\r\n]+/g, '')
+=======
+  var B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  function b64Encode(bytes) {
+    var out = ''
+    for (var i = 0; i < bytes.length; i += 3) {
+      var b0 = bytes[i] & 0xff
+      var b1 = i + 1 < bytes.length ? bytes[i + 1] & 0xff : 0
+      var b2 = i + 2 < bytes.length ? bytes[i + 2] & 0xff : 0
+      var trip = (b0 << 16) | (b1 << 8) | b2
+      out += B64_CHARS.charAt((trip >> 18) & 63)
+      out += B64_CHARS.charAt((trip >> 12) & 63)
+      out += i + 1 < bytes.length ? B64_CHARS.charAt((trip >> 6) & 63) : '='
+      out += i + 2 < bytes.length ? B64_CHARS.charAt(trip & 63) : '='
+    }
+    return out
+  }
+
+  function b64Decode(b64) {
+    var clean = String(b64).replace(/[\s=\r\n]+/g, '')
+=======
+    return out
+  }
+
+  function b64Decode(b64) {
+=======
+      out += B64_CHARS.charAt((trip >> 18) & 63)
+      out += B64_CHARS.charAt((trip >> 12) & 63)
+      out += i + 1 < bytes.length ? B64_CHARS.charAt((trip >> 6) & 63) : '='
+      out += i + 2 < bytes.length ? B64_CHARS.charAt(trip & 63) : '='
+    }
+    return out
+  }
+
+  function b64Decode(b64) {
+=======
+      out += i + 1 < bytes.length ? B64_CHARS.charAt((trip >> 6) & 63) : '='
+      out += i + 2 < bytes.length ? B64_CHARS.charAt(trip & 63) : '='
+    return out
+  }
+=======
+    return out
+  }
+
+  function b64Decode(b64) {
+    var clean = String(b64).replace(/[\s=\r\n]+/g, '')
+=======
+  var B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  function b64Encode(bytes) {
+    var out = ''
+    for (var i = 0; i < bytes.length; i += 3) {
+      var b0 = bytes[i] & 0xff
+      var b1 = i + 1 < bytes.length ? bytes[i + 1] & 0xff : 0
+      var b2 = i + 2 < bytes.length ? bytes[i + 2] & 0xff : 0
+      var trip = (b0 << 16) | (b1 << 8) | b2
+      out += B64_CHARS.charAt((trip >> 18) & 63)
+      out += B64_CHARS.charAt((trip >> 12) & 63)
+      out += i + 1 < bytes.length ? B64_CHARS.charAt((trip >> 6) & 63) : '='
+      out += i + 2 < bytes.length ? B64_CHARS.charAt(trip & 63) : '='
+    }
+    return out
+  }
+
+  function b64Decode(b64) {
+    var clean = String(b64).replace(/[\s=\r\n]+/g, '')
+    var out = []
+=======
+  var B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  function b64Encode(bytes) {
+    var out = ''
+    for (var i = 0; i < bytes.length; i += 3) {
+      var b0 = bytes[i] & 0xff
+      var b1 = i + 1 < bytes.length ? bytes[i + 1] & 0xff : 0
+      var b2 = i + 2 < bytes.length ? bytes[i + 2] & 0xff : 0
+      var trip = (b0 << 16) | (b1 << 8) | b2
+      out += B64_CHARS.charAt((trip >> 18) & 63)
+      out += B64_CHARS.charAt((trip >> 12) & 63)
+      out += i + 1 < bytes.length ? B64_CHARS.charAt((trip >> 6) & 63) : '='
+      out += i + 2 < bytes.length ? B64_CHARS.charAt(trip & 63) : '='
+    }
+    return out
+  }
+
+  function b64Decode(b64) {
+    var clean = String(b64).replace(/[\s=\r\n]+/g, '')
+    var out = []
+=======
+      out += B64_CHARS.charAt((trip >> 18) & 63)
+      out += B64_CHARS.charAt((trip >> 12) & 63)
+      out += i + 1 < bytes.length ? B64_CHARS.charAt((trip >> 6) & 63) : '='
+      out += i + 2 < bytes.length ? B64_CHARS.charAt(trip & 63) : '='
+    }
+    return out
+  }
+
+  function b64Decode(b64) {
+=======
+      out += i + 1 < bytes.length ? B64_CHARS.charAt((trip >> 6) & 63) : '='
+      out += i + 2 < bytes.length ? B64_CHARS.charAt(trip & 63) : '='
+    return out
+  }
+=======
+    return out
+  }
+
+  function b64Decode(b64) {
+    var clean = String(b64).replace(/[\s=\r\n]+/g, '')
+=======
+  var B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  function b64Encode(bytes) {
+    var out = ''
+    for (var i = 0; i < bytes.length; i += 3) {
+      var b0 = bytes[i] & 0xff
+      var b1 = i + 1 < bytes.length ? bytes[i + 1] & 0xff : 0
+      var b2 = i + 2 < bytes.length ? bytes[i + 2] & 0xff : 0
+      var trip = (b0 << 16) | (b1 << 8) | b2
+      out += B64_CHARS.charAt((trip >> 18) & 63)
+      out += B64_CHARS.charAt((trip >> 12) & 63)
+      out += i + 1 < bytes.length ? B64_CHARS.charAt((trip >> 6) & 63) : '='
+      out += i + 2 < bytes.length ? B64_CHARS.charAt(trip & 63) : '='
+    }
+    return out
+  }
+
+  function b64Decode(b64) {
+    var clean = String(b64).replace(/[\s=\r\n]+/g, '')
+=======
+    return out
+  }
+
+  function b64Decode(b64) {
+=======
+      out += B64_CHARS.charAt((trip >> 18) & 63)
+      out += B64_CHARS.charAt((trip >> 12) & 63)
+      out += i + 1 < bytes.length ? B64_CHARS.charAt((trip >> 6) & 63) : '='
+      out += i + 2 < bytes.length ? B64_CHARS.charAt(trip & 63) : '='
+    }
+    return out
+  }
+
+  function b64Decode(b64) {
+=======
+      out += i + 1 < bytes.length ? B64_CHARS.charAt((trip >> 6) & 63) : '='
+      out += i + 2 < bytes.length ? B64_CHARS.charAt(trip & 63) : '='
+    return out
+  }
+=======
     return out
   }
 
@@ -695,21 +893,39 @@
     return (b.length - 1) * 8 + nbitsOf(b[0])
   }
 
+  // 0.0.426 — CONVENÇÃO de biModPowBytes (baseBE/expBE/modBE): TODOS os três
+  // parâmetros são BYTES big-endian. O caminho de assinatura passava o expoente
+  // d como LIMBS (saído de biFromBytes) — dentro do modPow o biFromBytes
+  // re-interpretava cada limb base 2^26 como um byte base 256 e o expoente
+  // efetivo virava OUTRO número: assinatura = em^(d') mod n com d' lixo, 256
+  // bytes de valor aleatório (prova no ar: aritmética toda true com bloco
+  // decifrado aleatório; o roundtrip da 0.0.421 passava porque nesse caminho
+  // o expoente ia em BYTES — trimmedBytes(priv.d)). O caminho de VERIFICAÇÃO
+  // tinha o mesmo vício, benigno por acidente: biFromBytes([65537]) === 65537
+  // (limb único < 2^26) para e=010001. Ambos agora passam bytes.
   function rsaSignPkcs1Sha1(digest20, priv) {
     var nB = trimmedBytes(priv.n)
-    var d = biFromBytes(trimmedBytes(priv.d))
+    var d = trimmedBytes(priv.d)
     var k = Math.ceil(bitLenOfBytes(nB) / 8)
     var em = emExpectedBytesOf(digest20, k) // 0.0.421 — construtor único
-    // CORREÇÃO 0.0.421 — o segundo biMod aqui recebia BYTES do modPow no lugar
-    // de LIMBS: os 256 bytes viravam "256 limbs" e o biCmp comparava uma
-    // "chave" de 2^26×256 contra n (≈2^2048) → s >= n sempre e a divisão de
-    // Knuth D interpretava a base errada, devolvendo lixo que NEM SEMPRE
-    // perdia o 00 01 (daí a assinatura às vezes sair correta e o verify
-    // falhar com '00 01 ausente' — base errada, valor parecido). modPow já
-    // devolve biToBytes(biMod(...)) — o valor JÁ é < n. s = value^d mod n.
+    // modPow devolve biToBytes(biMod(...)) — o valor JÁ é < n. s = em^d mod n.
+  function rsaVerifyPkcs1Sha1(sigBytes, digest20, pub) {
+    var nB = trimmedBytes(pub.n)
+    var n = biFromBytes(nB)
+    var e = biFromBytes(trimmedBytes(pub.e))
+
+  // Verificação RSA real: s^e mod n tem que reconstruir EM = 00 01 FF..00 ||
+=======
     var s = biModPowBytes(em, d, nB)
     return biToBytesFixedWidth(s, k)
   }
+
+  // Verificação RSA real: s^e mod n tem que reconstruir EM = 00 01 FF..00 ||
+=======
+  function rsaVerifyPkcs1Sha1(sigBytes, digest20, pub) {
+    var nB = trimmedBytes(pub.n)
+    var n = biFromBytes(nB)
+    var e = biFromBytes(trimmedBytes(pub.e))
 
   // Verificação RSA real: s^e mod n tem que reconstruir EM = 00 01 FF..00 ||
   // DigestInfo(SHA-1) com o digest esperado. Nunca compara com a assinatura.
