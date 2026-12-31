@@ -319,12 +319,20 @@
       for (var i = 0; i < a.length; i++) out[i + ls] = a[i] & 0x3ffffff
       return biTrim(out)
     }
+    // 0.0.413 — bs>0: `lo` chega a 2^51 e `hi` a 2^bs-1; slot i recebe o hi do
+    // limb anterior + o lo deste slot — SEM normalização por slot a soma passa
+    // de 2^26 (lixo em todos os biDivRem, que normalizam via biShl). Cada slot
+    // é normalizado aqui: carry <= 1, valor final < 2^26 garantido.
+    var carryShl = 0
     for (var i2 = 0; i2 < a.length; i2++) {
-      var lo = (a[i2] & 0x3ffffff) << bs // entra inteiro no slot ls+i2
+      var lo = (a[i2] & ((1 << (26 - bs)) - 1)) << bs
       var hi = a[i2] >> (26 - bs) // <= 2^bs-1, vai para o slot seguinte
-      out[i2 + ls] += lo
-      out[i2 + ls + 1] += hi
+      var slot = i2 + ls
+      var v = out[slot] + lo + hi + carryShl
+      carryShl = v >= BI_B ? 1 : 0
+      out[slot] = v - carryShl * BI_B
     }
+    if (carryShl > 0) out[a.length + ls] += carryShl
     return biTrim(out)
   }
 
@@ -339,9 +347,12 @@
     if (rs >= a.length) return [0]
     var out = zeros(a.length - rs)
     for (var i = 0; i < out.length; i++) {
-      var low = a[i + rs] >> bs
-      var hi = i + rs + 1 < a.length ? a[i + rs + 1] << (26 - bs) : 0
-      out[i] = (low + (hi & 0x3ffffff)) & 0x3ffffff
+      var low = (a[i + rs] & 0x3ffffff) >> bs
+      // 0.0.413 — isolar os bits BAIXOS do limb vizinho ANTES do deslocamento:
+      // a[i+rs+1] << (26-bs) com limb < 2^26 estoura o int32 do goja quando
+      // 26-bs > 5 e produzia lixo (bug provado pelo vetor bi-shr do selftest).
+      var carryBits = i + rs + 1 < a.length ? (a[i + rs + 1] & ((1 << bs) - 1)) << (26 - bs) : 0
+      out[i] = (low + carryBits) & 0x3ffffff
     }
     return biTrim(out)
   }
@@ -373,9 +384,13 @@
     var x = biTrim(a.slice())
     if (x.length === 1 && x[0] === 0) return [0]
     var hexChars = []
+    // 0.0.413 — limb base 2^26 tem ATÉ 7 nibbles (0xFFFFFFF = 2^28-1); o laço
+    // antigo emitia só 6 (chunk 5..0) e PERDIA o nibble alto de todo limb
+    // intermediário >= 2^24 — exatamente o got=800000007fffffff do vetor
+    // bi-mul-ffffffff (mul certa, serialização errada).
     for (var i = x.length - 1; i >= 0; i--) {
       var limb = x[i]
-      for (var chunk = 5; chunk >= 0; chunk--) {
+      for (var chunk = 6; chunk >= 0; chunk--) {
         var nibble = Math.floor(limb / Math.pow(16, chunk)) % 16
         if (hexChars.length > 0 || nibble > 0) hexChars.push(nibble)
       }
@@ -838,6 +853,12 @@
     eq('micro-rsa-assina', biToHex(biFromBytes(biModPowBytes([4], [7], [33]))), '10')
     eq('micro-rsa-verifica', biToHex(biFromBytes(biModPowBytes([0x10], [3], [33]))), '04')
     eq('c14n-crlf', c14nXml('<a>\r\n<x>1</x>\r</a>'), '<a>\n<x>1</x>\n</a>')
+    // 0.0.413 — vetores dos bugs provados no ar (round 0.0.412):
+    eq('bi-shl-25bits', biToHex(biShl(biFromHex('ffffffff'), 25)), '1fffffffe0000000')
+    eq('bi-shr-25bits', biToHex(biShr(biFromHex('1fffffffe0000000'), 25)), 'ffffffff')
+    eq('bi-shl-27bits', biToHex(biShl(biFromHex('ffffffff'), 27)), '7fffffffc0000000')
+    eq('bi-shr-27bits', biToHex(biShr(biFromHex('7fffffffc0000000'), 27)), 'ffffffff')
+    eq('bi-div-shlpath', biToHex(biDivRem(biFromHex('1ffffffff'), biFromHex('ff')).q), '2020202')
     // 0.0.412 — vetores canônicos do núcleo bigint (regressão do modpow):
     eq('bi-modpow-2-10-1000', biToHex(biFromBytes(biModPowBytes([2], [10], [3, 232]))), '18')
     eq(

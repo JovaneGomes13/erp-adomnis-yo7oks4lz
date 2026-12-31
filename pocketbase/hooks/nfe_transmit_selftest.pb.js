@@ -818,7 +818,11 @@ routerAdd(
       // carregamento do módulo SEMPRE do disco (mesmo padrão das etapas 5/7):
       // o runtime não executa bibliotecas no boot e globalThis velho teria
       // código antigo.
-      var candsD = ['pb_hooks/nfe_xmldsig_pb.pb.js', 'pb_hooks/nfe_xmldsig.pb.js']
+      // 0.0.413 — o nome em underscore é a renomeação FEITA PELO DEPLOYER e pode
+      // ficar velho no disco (rodada 0.0.412 provou isso: o ar avaliava uma cópia
+      // antiga e os vetores bigint mostravam lixo que a árvore nem produz). Nome
+      // da árvore (fonte da verdade) primeiro, renomeação só como fallback.
+      var candsD = ['pb_hooks/nfe_xmldsig.pb.js', 'pb_hooks/nfe_xmldsig_pb.pb.js']
       var fonteD = ''
       for (var cd = 0; cd < candsD.length && !D; cd++) {
         try {
