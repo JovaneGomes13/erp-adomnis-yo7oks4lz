@@ -82,9 +82,16 @@
     return out
   }
 
+  // 0.0.423 — hex de comprimento ÍMPAR era lido desalinhado: '100000000'
+  // (2^32, 9 chars) virava [0x10,00,00,00,00] = 2^36. Era a causa do falso
+  // negativo do vetor bi-div-2p32 (got=10/10: 2^36 / (2^32-1) = 16 resta 16 —
+  // a DIVISÃO de Knuth D estava certa; a entrada é que valia 2^36). Pad à
+  // esquerda antes de parear.
   function hexToBytes(hex) {
+    var s = String(hex)
+    if (s.length % 2 === 1) s = '0' + s
     var out = []
-    for (var i = 0; i < hex.length; i += 2) out.push(parseInt(hex.substr(i, 2), 16))
+    for (var i = 0; i < s.length; i += 2) out.push(parseInt(s.substr(i, 2), 16))
     return out
   }
 
