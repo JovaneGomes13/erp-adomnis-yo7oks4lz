@@ -394,28 +394,25 @@
     return biTrim(acc)
   }
 
+  // 0.0.416 — biToBytes REESCRITO: extração byte a byte LSB→BE via biShr(8). A
+  // versão anterior serializava 7 nibbles por limb, mas base 2^26 NÃO é potência
+  // de 16: todo número com mais de um limb (a chave RSA de 2048 bits) saía com
+  // lixo/bytes a mais — a assinatura de 276 bytes em vez de 256 e
+  // n_eq_pq/modpow_roundtrip_2=false, com micro_rsa=true (limb único não
+  // exercitava o desalinhamento). Agora: byte_k = V mod 256 (limb[0] & 0xff,
+  // exato pois 2^26 é múltiplo de 256) e V = floor(V/256) = biShr(V, 8) — que é
+  // exato por construção e já está provado pelos vetores bi-shr-*
+  // (25/26/27 bits) do dsigSelfTest. Custo: 1 biShr por byte (256 iterações de
+  // ~80 limbs na assinatura RSA — trivial).
   function biToBytes(a) {
     var x = biTrim(a.slice())
     if (x.length === 1 && x[0] === 0) return [0]
-    var hexChars = []
-    // 0.0.413 — limb base 2^26 tem ATÉ 7 nibbles (0xFFFFFFF = 2^28-1); o laço
-    // antigo emitia só 6 (chunk 5..0) e PERDIA o nibble alto de todo limb
-    // intermediário >= 2^24 — exatamente o got=800000007fffffff do vetor
-    // bi-mul-ffffffff (mul certa, serialização errada).
-    for (var i = x.length - 1; i >= 0; i--) {
-      var limb = x[i]
-      for (var chunk = 6; chunk >= 0; chunk--) {
-        var nibble = Math.floor(limb / Math.pow(16, chunk)) % 16
-        if (hexChars.length > 0 || nibble > 0) hexChars.push(nibble)
-      }
-    }
-    if (!hexChars.length) return [0]
-    if (hexChars.length % 2 === 1) hexChars.unshift(0)
     var out = []
-    for (var h = 0; h < hexChars.length; h += 2) {
-      out.push(hexChars[h] * 16 + hexChars[h + 1])
+    while (!(x.length === 1 && x[0] === 0)) {
+      out.unshift(x[0] & 0xff)
+      x = biShr(x, 8)
     }
-    return out
+    return out.length ? out : [0]
   }
 
   function biFromHex(hex) {
@@ -884,6 +881,29 @@
     eq('bi-roundtrip-3b', biToHex(biFromBytes(biToBytes(biFromHex('abcdef0123')))), 'abcdef0123')
     eq('bi-shr-26bits', biToHex(biShr(biFromHex('100000000'), 26)), '10')
     eq('bi-shl-26bits', biToHex(biShl(biFromHex('10'), 26)), '100000000')
+    // 0.0.416 — serialização MULTI-LIMB de bytes (base 2^26 não é potência de
+    // 16: o antigo biToBytes de 7 nibbles/limb só funcionava com 1 limb):
+    eq('bi-tobytes-2limbs', bytesToHex(biToBytes(biFromHex('ffffffff'))), 'ffffffff')
+    eq(
+      'bi-tobytes-mul-quadrado',
+      bytesToHex(biToBytes(biMul(biFromHex('ffffffff'), biFromHex('ffffffff')))),
+      'fffffffe00000001',
+    )
+    eq(
+      'bi-tobytes-64bits',
+      bytesToHex(biToBytes(biFromHex('7fffffffffffffff'))),
+      '7fffffffffffffff',
+    )
+    eq(
+      'bi-tobytes-modulo',
+      bytesToHex(biToBytes(biFromHex('1fffffffe0000000'))),
+      '1fffffffe0000000',
+    )
+    eq(
+      'bi-roundtrip-2p40',
+      biToHex(biFromBytes(biToBytes(biFromHex('10000000000')))),
+      '10000000000',
+    )
     return fails
   }
 
