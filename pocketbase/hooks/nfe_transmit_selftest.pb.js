@@ -898,6 +898,29 @@ routerAdd(
       // não derrubam a etapa); a prova da etapa é o verificador + aritmética.
       var vetoresOk = vetores.indexOf('FALHAS') !== 0 && vetores.indexOf('erro:') !== 0
       var okFinal = !!ver.ok && vetoresOk && !!reais.ok
+      // 0.0.421 — TAREFA (1): primeiro/último 16 bytes hex do bloco RECUPERADO
+      // vs ESPERADO no console do cron (via detail no nfe_diag), mesmo com a
+      // etapa ok — divergência fica visível sem precisar de falha.
+      try {
+        console.log(
+          '[nfe et8] blocos: em_head=' +
+            String((ver && ver.em_head_hex) || '') +
+            ' em_tail=' +
+            String((ver && ver.em_tail_hex) || '') +
+            ' exp_head=' +
+            String((ver && ver.exp_head_hex) || '') +
+            ' exp_tail=' +
+            String((ver && ver.exp_tail_hex) || '') +
+            ' head_igual=' +
+            String((ver && ver.head_igual) !== undefined ? ver.head_igual : '') +
+            ' tail_igual=' +
+            String((ver && ver.tail_igual) !== undefined ? ver.tail_igual : '') +
+            ' first_div=' +
+            String((ver && ver.first_div) !== undefined ? ver.first_div : '') +
+            ' selfcheck_ok=' +
+            String(!!(ass && ass.selfcheck_rsa && ass.selfcheck_rsa.ok)),
+        )
+      } catch (errLogB) {}
       // 0.0.411 — diagnóstico CURTO (3 linhas < 200 chars) só quando falha: o
       // detail do nfe_diag chega truncado na leitura da plataforma e o log é a
       // única via para o rsa_motivo e a aritmética da chave real.

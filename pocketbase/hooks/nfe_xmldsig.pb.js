@@ -41,23 +41,45 @@
 
   // ------------------------------ base64 / hex --------------------------------
 
-  function b64Decode(b64) {
-    var clean = String(b64).replace(/\s+/g, '')
-    var bin = atob(clean)
-    var out = []
-    for (var i = 0; i < bin.length; i++) out.push(bin.charCodeAt(i) & 0xff)
+  // 0.0.421 — par base64 PRÓPRIO (RFC 4648): o par atob/btoa do goja na VM
+  // devolveu uma assinatura de 830 bytes a partir de um array de 256 (nfe_diag
+  // 16:31:36, detail selfcheck_rsa sig_len=256 vs verificador 830) — os bytes
+  // originais estavam íntegros (selfcheck_rsa em_len=256, em_head 0001ff...).
+  // Nada de atob/btoa: implementação pura em array/charCode, sem dependências.
+  var B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  function b64Encode(bytes) {
+    var out = ''
+    for (var i = 0; i < bytes.length; i += 3) {
+      var b0 = bytes[i] & 0xff
+      var b1 = i + 1 < bytes.length ? bytes[i + 1] & 0xff : 0
+      var b2 = i + 2 < bytes.length ? bytes[i + 2] & 0xff : 0
+      var trip = (b0 << 16) | (b1 << 8) | b2
+      out += B64_CHARS.charAt((trip >> 18) & 63)
+      out += B64_CHARS.charAt((trip >> 12) & 63)
+      out += i + 1 < bytes.length ? B64_CHARS.charAt((trip >> 6) & 63) : '='
+      out += i + 2 < bytes.length ? B64_CHARS.charAt(trip & 63) : '='
+    }
     return out
   }
 
-  function b64Encode(bytes) {
-    var bin = ''
-    for (var i = 0; i < bytes.length; i += 4096) {
-      var chunk = []
-      var end = Math.min(i + 4096, bytes.length)
-      for (var j = i; j < end; j++) chunk.push(String.fromCharCode(bytes[j] & 0xff))
-      bin += chunk.join('')
+  function b64Decode(b64) {
+    var clean = String(b64).replace(/[\s=\r\n]+/g, '')
+    var out = []
+    var acc = 0
+    var bits = 0
+    for (var i = 0; i < clean.length; i++) {
+      var c = clean.charAt(i)
+      var v = B64_CHARS.indexOf(c)
+      if (v < 0) throw new Error('base64: caractere inválido ' + JSON.stringify(c).slice(0, 20))
+      acc = acc * 64 + v
+      bits += 6
+      if (bits >= 8) {
+        bits -= 8
+        out.push((acc >> bits) & 0xff)
+        acc &= (1 << bits) - 1
+      }
     }
-    return btoa(bin)
+    return out
   }
 
   function hexToBytes(hex) {
@@ -546,6 +568,21 @@
     return biToBytes(result)
   }
 
+  // 0.0.421 — biModPowBytes LIMPO: já devolve o valor exato mod n serializado
+  // (por construção biToBytes(biMod(...))), SEM segunda redução. O helper antigo
+  // biModPowBytesEM (redução dupla com biMod de BYTES) e o biToBytesFixedWidth
+  // desnecessário aqui somem; a largura fixa é do EM montado (00 01 FF..00),
+  // que JÁ nasce com k bytes exatos.
+  function emExpectedBytesOf(digest20, k) {
+    var di = hexToBytes(SHA1_DIGESTINFO_PREFIX_HEX).concat(digest20)
+    var padLen = k - 3 - di.length
+    if (padLen < 8) throw new Error('módulo muito curto para PKCS#1 v1.5')
+    var em = [0, 1]
+    for (var i = 0; i < padLen; i++) em.push(0xff)
+    em.push(0)
+    return em.concat(di)
+  }
+
   // ------------------------------- ASN.1 / DER ---------------------------------
 
   function asn1Read(der, offset) {
@@ -629,18 +666,17 @@
 
   function rsaSignPkcs1Sha1(digest20, priv) {
     var nB = trimmedBytes(priv.n)
-    var n = biFromBytes(nB)
     var d = biFromBytes(trimmedBytes(priv.d))
     var k = Math.ceil(bitLenOfBytes(nB) / 8)
-    var di = hexToBytes(SHA1_DIGESTINFO_PREFIX_HEX).concat(digest20)
-    var padLen = k - 3 - di.length
-    if (padLen < 8) throw new Error('módulo muito curto para PKCS#1 v1.5')
-    var em = [0, 1]
-    for (var i = 0; i < padLen; i++) em.push(0xff)
-    em.push(0)
-    em = em.concat(di)
-    var s = biMod(biModPowBytes(em, trimmedBytes(priv.d), nB), n)
-    // 0.0.420 — helper de largura fixa (mesmo caminho do verificador)
+    var em = emExpectedBytesOf(digest20, k) // 0.0.421 — construtor único
+    // CORREÇÃO 0.0.421 — o segundo biMod aqui recebia BYTES do modPow no lugar
+    // de LIMBS: os 256 bytes viravam "256 limbs" e o biCmp comparava uma
+    // "chave" de 2^26×256 contra n (≈2^2048) → s >= n sempre e a divisão de
+    // Knuth D interpretava a base errada, devolvendo lixo que NEM SEMPRE
+    // perdia o 00 01 (daí a assinatura às vezes sair correta e o verify
+    // falhar com '00 01 ausente' — base errada, valor parecido). modPow já
+    // devolve biToBytes(biMod(...)) — o valor JÁ é < n. s = value^d mod n.
+    var s = biModPowBytes(em, d, nB)
     return biToBytesFixedWidth(s, k)
   }
 
@@ -664,19 +700,34 @@
     var s = biFromBytes(sigBytes)
     if (biCmp(s, n) >= 0)
       return { ok: false, motivo: 'assinatura >= módulo', em_head_hex: '', em_len: 0 }
-    var emBytes = biModPowBytes(sigBytes, trimmedBytes(pub.e), nB)
-    // 0.0.420 — modPow devolve a representação MÍNIMA (biToBytes): o bloco
-    // PKCS#1 v1.5 por definição COMEÇA em 00 01, então o EM de um módulo de
-    // 2048 bits é SEMPRE k=256 bytes e o byte zero inicial é obrigatório —
-    // sem ele a checagem "00 01 ausente" falhava sempre (em=255 bytes, 01 FF
-    // ..). Mesma correção provada na SAÍDA (rsaSignPkcs1Sha1, 0.0.416):
-    // unshift de zeros até a largura do módulo, agora padronizado no helper
-    // biToBytesFixedWidth (largura k, zeros à esquerda).
-    var em = biToBytesFixedWidth(biMod(emBytes, n), k)
+    // CORREÇÃO 0.0.421 — mesmo bug do caminho de assinatura: o biMod duplo
+    // recebia BYTES do modPow como LIMBS (base 2^26 interpretada errada).
+    // modPow já devolve o valor reduzido serializado — o EM reconstruído é
+    // biToBytes(biToBytesFixedWidth) com o byte 00 inicial OBRIGATÓRIO.
+    var emRaw = biModPowBytes(sigBytes, e, nB)
+    var em = biToBytesFixedWidth(biFromBytes(emRaw), k)
+    // 0.0.421 — TAREFA (1): 16 PRIMEIROS e ÚLTIMOS bytes hex do bloco
+    // RECUPERADO e do ESPERADO (00 01 FF..FF 00 || DigestInfo) — mostra
+    // exatamente ONDE divergem (head = 00 01 FF.., tail = 00 || DigestInfo).
+    var emExpected = emExpectedBytesOf(digest20, k)
     var diag = {
-      em_head_hex: bytesToHex(em.slice(0, 12)),
+      em_head_hex: bytesToHex(em.slice(0, 16)),
+      em_tail_hex: bytesToHex(em.slice(Math.max(0, em.length - 16))),
+      exp_head_hex: bytesToHex(emExpected.slice(0, 16)),
+      exp_tail_hex: bytesToHex(emExpected.slice(Math.max(0, emExpected.length - 16))),
       em_len: em.length,
-      raw_len: emBytes.length,
+      exp_len: emExpected.length,
+      raw_len: emRaw.length,
+      head_igual: bytesToHex(em.slice(0, 16)) === bytesToHex(emExpected.slice(0, 16)),
+      tail_igual:
+        bytesToHex(em.slice(Math.max(0, em.length - 16))) ===
+        bytesToHex(emExpected.slice(Math.max(0, emExpected.length - 16))),
+      first_div: (function () {
+        for (var fi = 0; fi < Math.min(em.length, emExpected.length); fi++) {
+          if (em[fi] !== emExpected[fi]) return fi
+        }
+        return em.length === emExpected.length ? -1 : Math.min(em.length, emExpected.length)
+      })(),
       div_idem: bytesToHex(biToBytes(biMod(biFromBytes(sigBytes), n))),
     }
     if (em[0] !== 0x00 || em[1] !== 0x01)
@@ -833,12 +884,29 @@
         var pub = rsaPubFromCertPem(certPem)
         try {
           var emBack = biModPowBytes(sig, trimmedBytes(pub.e), trimmedBytes(pub.n))
-          // 0.0.420 — largura fixa do módulo (helper único, igual ao verificador)
-          var emB = biToBytesFixedWidth(emBack, trimmedBytes(pub.n).length)
+          // 0.0.421 — biToBytesFixedWidth espera LIMBS, não BYTES: o emBack do
+          // modPow (bytes) entrava direto e era lido como limbs base 2^26
+          // (valor ~2^6600, largura 256 nunca atingida, ok=false). Mesma
+          // convenção do verificador: biFromBytes antes da largura fixa.
+          var kSc = trimmedBytes(pub.n).length
+          var emB = biToBytesFixedWidth(biFromBytes(emBack), kSc)
+          var emExp = emExpectedBytesOf(sha1RawBytes(utf8Bytes(c14nXml(siCanon))), kSc)
           return {
             sig_len: sig.length,
+            // 0.0.421 — prova do par b64: o roundtrip sig → b64 → sig' tem que
+            // devolver os 256 bytes exatos (o atob do goja devolvia 830 —
+            // nfe_diag 16:31:36).
+            b64_roundtrip_len: b64Decode(b64Encode(sig)).length,
+            b64_roundtrip_ok: (function () {
+              var rt = b64Decode(b64Encode(sig))
+              for (var ib = 0; ib < sig.length; ib++) if (sig[ib] !== rt[ib]) return false
+              return rt.length === sig.length
+            })(),
             em_len: emB.length,
             em_head_hex: bytesToHex(emB.slice(0, 16)),
+            em_tail_hex: bytesToHex(emB.slice(Math.max(0, emB.length - 16))),
+            exp_head_hex: bytesToHex(emExp.slice(0, 16)),
+            exp_tail_hex: bytesToHex(emExp.slice(Math.max(0, emExp.length - 16))),
             ok: emB[0] === 0x00 && emB[1] === 0x01,
           }
         } catch (errSc) {
@@ -919,9 +987,13 @@
     var x = biModPowBytes([2], trimmedBytes(priv.d), nB)
     var deVolta = biModPowBytes(x, trimmedBytes(pub.e), trimmedBytes(pub.n))
     var roundtrip = bytesToHex(deVolta) === '02'
+    // 0.0.421 — correção da REGRESSÃO micro_rsa: biToHex agora é MINIMAL (sem
+    // padding do byte inicial), então 16^3 mod 33 = 4 devolve '4' e não '04'.
+    // A comparação da 0.0.420 ainda esperava a forma padded ('04') — valor certo,
+    // convenção errada. Vetores do dsigSelfTest alinhados na mesma convenção.
     var microAss = biToHex(biFromBytes(biModPowBytes([4], [7], [33])))
     var microVer = biToHex(biFromBytes(biModPowBytes(hexToBytes(microAss), [3], [33])))
-    var microOk = microAss === '10' && microVer === '04'
+    var microOk = microAss === '10' && microVer === '4'
     return {
       ok: nEqPq && roundtrip && microOk,
       n_eq_pq: nEqPq,
@@ -934,14 +1006,14 @@
   // ------------------------------ auto-teste (vetores) -------------------------
 
   function dsigSelfTest() {
-    // 0.0.420 — marcador de versão no PRIMEIRO vetor: o runtime (goja) executa
+    // 0.0.421 — marcador de versão no PRIMEIRO vetor: o runtime (goja) executa
     // o arquivo que está em Disco na VM, que pode ser uma cópia velha mesmo
     // depois do deploy (provas no ar: 0.0.412 e hoje 0.0.420, 16:08-16:14 — o
     // verificador saía pela cópia pb_hooks/nfe_xmldsig_pb.pb.js com os
     // vetores da 0.0.413). O fail 'bi-vetor-versao' na saída identifica em
-    // qual fonte o vetor rodou: 42 ⇒ esta rodada (largura fixa + hex minimal).
+    // qual fonte o vetor rodou: 421 ⇒ biMod limpo + diagnóstico head/tail 16B.
     var fails = []
-    fails.push('bi-vetor-versao=0420')
+    fails.push('bi-vetor-versao=0421')
     function eq(name, got, want) {
       if (got !== want) fails.push(name + ' got=' + got + ' want=' + want)
     }
@@ -977,9 +1049,12 @@
       '000000ffffffff',
     )
     eq('bi-modpow-2p13-100', biToHex(biFromBytes(biModPowBytes([2], [13], [100]))), '5c')
-    eq('bi-modpow-e65537', biToHex(biFromBytes(biModPowBytes([3], [1, 0, 1], [17]))), '03')
+    // 0.0.421 — hex MINIMAL: 3 mod 65537 = 3 devolve '3', e 16^7 mod 33 = 4
+    // devolve '4' (não '03'/'04' — a convenção padded da 0.0.420 derrubava o
+    // micro_rsa com a aritmética CERTA).
+    eq('bi-modpow-e65537', biToHex(biFromBytes(biModPowBytes([3], [1, 0, 1], [17]))), '3')
     eq('micro-rsa-assina', biToHex(biFromBytes(biModPowBytes([4], [7], [33]))), '10')
-    eq('micro-rsa-verifica', biToHex(biFromBytes(biModPowBytes([0x10], [3], [33]))), '04')
+    eq('micro-rsa-verifica', biToHex(biFromBytes(biModPowBytes([0x10], [3], [33]))), '4')
     eq('c14n-crlf', c14nXml('<a>\r\n<x>1</x>\r</a>'), '<a>\n<x>1</x>\n</a>')
     // 0.0.413 — vetores dos bugs provados no ar (round 0.0.412):
     eq('bi-shl-25bits', biToHex(biShl(biFromHex('ffffffff'), 25)), '1fffffffe0000000')
