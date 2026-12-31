@@ -11,6 +11,10 @@
 //   - Digest SHA-1 (RFC 6234) sobre os bytes UTF-8 do infNFe canonicado.
 //   - SignedInfo com CanonicalizationMethod C14N / SignatureMethod rsa-sha1 /
 //     Reference URI="#NFe<44>" com DigestMethod sha1 + DigestValue.
+//   - 0.0.418 — VERIFICAÇÃO (modPow expoente público e=010001) devolve vazio:
+//     micro_rsa=true, roundtrip com expoente PRIVADO true, mas s^e mod n false.
+//     Diagnóstico estrutural embutido (em_head_hex / em_len / div_idem em TODA
+//     saída de rsaVerifyPkcs1Sha1) + vetores de regressão no dsigSelfTest.
 //   - Assinatura RSA-SHA1 PKCS#1 v1.5 (tipo 1) com aritmética big-int própria
 //     (limbs base 2^26, multiplicação schoolbook e divisão Knuth D).
 //   - Chave privada lida do PEM "RSA PRIVATE KEY" (PKCS#1, saída da etapa 6 do
@@ -624,6 +628,9 @@
 
   // Verificação RSA real: s^e mod n tem que reconstruir EM = 00 01 FF..00 ||
   // DigestInfo(SHA-1) com o digest esperado. Nunca compara com a assinatura.
+  // 0.0.418 — diagnóstico em TODAS as saídas: o EM reconstruído (head hex, len)
+  // e a identidade s = (s^e)^d mod n vão junto, porque o modpow com expoente
+  // PÚBLICO é o trecho que sai vazio no ar (assinatura funciona, verify não).
   function rsaVerifyPkcs1Sha1(sigBytes, digest20, pub) {
     var nB = trimmedBytes(pub.n)
     var n = biFromBytes(nB)
@@ -633,36 +640,67 @@
       return {
         ok: false,
         motivo: 'assinatura com ' + sigBytes.length + ' bytes (esperado ' + k + ')',
+        em_head_hex: '',
+        em_len: 0,
       }
     var s = biFromBytes(sigBytes)
-    if (biCmp(s, n) >= 0) return { ok: false, motivo: 'assinatura >= módulo' }
-    var em = biToBytes(biMod(biModPowBytes(sigBytes, trimmedBytes(pub.e), nB), n))
+    if (biCmp(s, n) >= 0)
+      return { ok: false, motivo: 'assinatura >= módulo', em_head_hex: '', em_len: 0 }
+    var emBytes = biModPowBytes(sigBytes, trimmedBytes(pub.e), nB)
+    var em = biToBytes(biMod(emBytes, n))
     while (em.length < k) em.unshift(0)
+    var diag = {
+      em_head_hex: bytesToHex(em.slice(0, 12)),
+      em_len: em.length,
+      raw_len: emBytes.length,
+      div_idem: bytesToHex(biToBytes(biMod(biFromBytes(sigBytes), n))),
+    }
     if (em[0] !== 0x00 || em[1] !== 0x01)
-      return { ok: false, motivo: 'bloco PKCS#1 inválido (00 01 ausente)' }
+      return Object.assign(
+        {
+          ok: false,
+          motivo: 'bloco PKCS#1 inválido (00 01 ausente)',
+          digest_from_signature_hex: '',
+        },
+        diag,
+      )
     var idx = 2
     while (idx < em.length && em[idx] === 0xff) idx++
-    if (idx < 10) return { ok: false, motivo: 'padding 0xFF curto' }
-    if (idx >= em.length || em[idx] !== 0x00) return { ok: false, motivo: 'separador 0x00 ausente' }
+    if (idx < 10)
+      return Object.assign(
+        { ok: false, motivo: 'padding 0xFF curto', digest_from_signature_hex: '' },
+        diag,
+      )
+    if (idx >= em.length || em[idx] !== 0x00)
+      return Object.assign(
+        { ok: false, motivo: 'separador 0x00 ausente', digest_from_signature_hex: '' },
+        diag,
+      )
     idx++
     var di = em.slice(idx)
     var digestFromSig = di.length > 15 ? di.slice(15) : []
     var expected = hexToBytes(SHA1_DIGESTINFO_PREFIX_HEX).concat(digest20)
     if (di.length !== expected.length)
-      return {
-        ok: false,
-        motivo: 'DigestInfo com ' + di.length + ' bytes (esperado ' + expected.length + ')',
-        digest_from_signature_hex: bytesToHex(digestFromSig),
-      }
+      return Object.assign(
+        {
+          ok: false,
+          motivo: 'DigestInfo com ' + di.length + ' bytes (esperado ' + expected.length + ')',
+          digest_from_signature_hex: bytesToHex(digestFromSig),
+        },
+        diag,
+      )
     for (var i = 0; i < expected.length; i++) {
       if (di[i] !== expected[i])
-        return {
-          ok: false,
-          motivo: 'DigestInfo divergente no byte ' + i,
-          digest_from_signature_hex: bytesToHex(digestFromSig),
-        }
+        return Object.assign(
+          {
+            ok: false,
+            motivo: 'DigestInfo divergente no byte ' + i,
+            digest_from_signature_hex: bytesToHex(digestFromSig),
+          },
+          diag,
+        )
     }
-    return { ok: true, digest_from_signature_hex: bytesToHex(digestFromSig) }
+    return Object.assign({ ok: true, digest_from_signature_hex: bytesToHex(digestFromSig) }, diag)
   }
 
   // ------------------------------ XMLDSig NFe ----------------------------------
@@ -761,6 +799,28 @@
       signature_b64: sigB64,
       signature_xml: signatureXml,
       assinado: assinado,
+      // 0.0.418 — self-check da própria assinatura: modpow com o expoente
+      // PÚBLICO sobre os bytes da assinatura TEM que devolver o bloco 00 01
+      // (a chave privada é a inversa do par). Vai no detail do nfe_diag e
+      // isola a quebra (assina true / verify false ⇒ dado ou escala, não
+      // aritmética).
+      selfcheck_rsa: (function () {
+        var priv = parseRsaPrivateKey(keyPem)
+        var pub = rsaPubFromCertPem(certPem)
+        try {
+          var emBack = biModPowBytes(sig, trimmedBytes(pub.e), trimmedBytes(pub.n))
+          var emB = biToBytes(emBack)
+          while (emB.length < 256) emB.unshift(0)
+          return {
+            sig_len: sig.length,
+            em_len: emB.length,
+            em_head_hex: bytesToHex(emB.slice(0, 16)),
+            ok: emB[0] === 0x00 && emB[1] === 0x01,
+          }
+        } catch (errSc) {
+          return { ok: false, motivo: String(errSc).slice(0, 120) }
+        }
+      })(),
     }
   }
 

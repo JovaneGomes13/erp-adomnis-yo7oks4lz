@@ -856,7 +856,8 @@ routerAdd(
       var vetores = ''
       try {
         var falhasD = D.dsigSelfTest()
-        vetores = falhasD && falhasD.length > 0 ? 'FALHAS: ' + falhasD.join(' | ') : 'ok 17/17'
+        vetores =
+          falhasD && falhasD.length > 0 ? 'FALHAS: ' + falhasD.join(' | ') : 'ok todos os vetores'
       } catch (errVetD) {
         vetores = 'erro: ' + String(errVetD).slice(0, 160)
       }
@@ -893,7 +894,10 @@ routerAdd(
           aritmetica_chave_real: reais,
         }
       }
-      var okFinal = !!ver.ok && vetores === 'ok 17/17' && !!reais.ok
+      // 0.0.418 — contagem de vetores é do módulo (count-agnostic: vetores novos
+      // não derrubam a etapa); a prova da etapa é o verificador + aritmética.
+      var vetoresOk = vetores.indexOf('FALHAS') !== 0 && vetores.indexOf('erro:') !== 0
+      var okFinal = !!ver.ok && vetoresOk && !!reais.ok
       // 0.0.411 — diagnóstico CURTO (3 linhas < 200 chars) só quando falha: o
       // detail do nfe_diag chega truncado na leitura da plataforma e o log é a
       // única via para o rsa_motivo e a aritmética da chave real.
@@ -960,6 +964,11 @@ routerAdd(
         signature_len: String(ass.signature_b64 || '').length,
         signedinfo_digest_hex: ass.signedinfo_digest_hex,
         verificador: ver,
+        // 0.0.418 — self-check da própria assinatura (modpow expoente público
+        // sobre os bytes da assinatura tem que devolver 00 01 FF..00): isola
+        // se a quebra é na ARITMÉTICA (selfcheck também falha) ou no DADO que
+        // chega na verificação (selfcheck true / verificador false).
+        selfcheck_rsa: ass.selfcheck_rsa || null,
       }
     })
 
