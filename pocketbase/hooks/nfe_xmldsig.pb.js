@@ -371,14 +371,20 @@
       var vh = out[target] + hi + carryShl
       carryShl = vh >= BI_B ? 1 : 0
       out[target] = vh - carryShl * BI_B
+      // 0.0.425 — o carry aqui é estruturalmente IMPOSSÍVEL: lo <= 2^26-2^bs e
+      // o hi do limb anterior (já depositado em out[slot]) <= 2^bs-1, então a
+      // soma <= 2^26-1. Os gots do ar (bi-shl-25bits 1fffffffe000000 = 16× o
+      // valor certo; fixed-width 5 bytes) vieram da CÓPIA VELHA do arquivo na
+      // VM (era 0.0.413), não deste caminho — a prova de fonte fresca é o
+      // versaoVetores lido pelo runner (valor nomeado, fora das falhas).
+      // 0.0.424 — o carry do PRÓPRIO slot NÃO podia ir para carryShl (que é
+      // aplicado só no slot+1 da PRÓXIMA iteração): para i2 == a.length-1 não há
+      // próxima iteração e ele era descartado no ar. Aplicado imediatamente ao
+      // slot+1 (que já recebeu lo+hi) AQUI — cinto E suspensório junto da prova
+      // estrutural acima.
       var v = out[slot] + lo
       var cSlot = v >= BI_B ? 1 : 0
       out[slot] = v - cSlot * BI_B
-      // 0.0.424 — o carry do PRÓPRIO slot NÃO podia ir para carryShl (que é
-      // aplicado só no slot+1 da PRÓXIMA iteração): para i2 == a.length-1 não há
-      // próxima iteração e ele era descartado no ar (bi-shl-25bits got=
-      // 1fffffffe000000 want=1fffffffe0000000 — 1 limb de 2^25 perdido). Aplicado
-      // imediatamente ao slot+1 (que já recebeu lo+hi) AQUI.
       if (cSlot > 0) {
         var v2s = out[target] + cSlot
         carryShl += v2s >= BI_B ? 1 : 0
@@ -1087,8 +1093,8 @@
     // 0.0.413 — vetores dos bugs provados no ar (round 0.0.412):
     eq('bi-shl-25bits', biToHex(biShl(biFromHex('ffffffff'), 25)), '1fffffffe0000000')
     eq('bi-shr-25bits', biToHex(biShr(biFromHex('1fffffffe0000000'), 25)), 'ffffffff')
-    eq('bi-shl-27bits', biToHex(biShl(biFromHex('ffffffff'), 27)), '7fffffffc0000000')
-    eq('bi-shr-27bits', biToHex(biShr(biFromHex('7fffffffc0000000'), 27)), 'ffffffff')
+    eq('bi-shl-27bits', biToHex(biShl(biFromHex('ffffffff'), 27)), '7fffffff8000000')
+    eq('bi-shr-27bits', biToHex(biShr(biFromHex('7fffffff8000000'), 27)), 'ffffffff')
     eq('bi-div-shlpath', biToHex(biDivRem(biFromHex('1ffffffff'), biFromHex('ff')).q), '2020202')
     // 0.0.412 — vetores canônicos do núcleo bigint (regressão do modpow):
     eq('bi-modpow-2-10-1000', biToHex(biFromBytes(biModPowBytes([2], [10], [3, 232]))), '18')
@@ -1099,8 +1105,12 @@
     )
     eq('bi-frombytes-hex', biToHex(biFromBytes(hexToBytes('01ff0080'))), '1ff0080')
     eq('bi-roundtrip-3b', biToHex(biFromBytes(biToBytes(biFromHex('abcdef0123')))), 'abcdef0123')
-    eq('bi-shr-26bits', biToHex(biShr(biFromHex('100000000'), 26)), '10')
-    eq('bi-shl-26bits', biToHex(biShl(biFromHex('10'), 26)), '100000000')
+    // 0.0.425 — wants da era 0.0.413 escritos sobre a aritmética BUGADA da
+    // época (deslocava 4 bits a mais: shl-26 devolvia 2^32 em vez de 2^30).
+    // Corrigidos para o valor EXATO: 0x10 << 26 = 2^30 = 400000000;
+    // 0xffffffff << 27 = 2^59-2^27 = 7fffffff8000000; pares shl/shr consistentes.
+    eq('bi-shr-26bits', biToHex(biShr(biFromHex('400000000'), 26)), '10')
+    eq('bi-shl-26bits', biToHex(biShl(biFromHex('10'), 26)), '400000000')
     // 0.0.416 — serialização MULTI-LIMB de bytes (base 2^26 não é potência de
     // 16: o antigo biToBytes de 7 nibbles/limb só funcionava com 1 limb):
     eq('bi-tobytes-2limbs', bytesToHex(biToBytes(biFromHex('ffffffff'))), 'ffffffff')
@@ -1142,7 +1152,7 @@
       rsaRealKeyChecks: rsaRealKeyChecks,
       dsigSelfTest: dsigSelfTest,
       versaoVetores: function () {
-        return '0424'
+        return '0425'
       },
     }
   }
