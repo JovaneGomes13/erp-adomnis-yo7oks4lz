@@ -122,7 +122,18 @@ const App = () => (
                 apenas quando não há empresa vinculada — usuário COM empresa
                 que digitar a URL cai na home (fluxo atual intacto). */}
             <Route path="/onboarding" element={<OnboardingRoute />} />
-            <Route element={<Layout />}>
+            {/* A CASINHA TAMBÉM É COBERTA: Layout/AppHeader/AppSidebar ficavam
+                FORA da boundary por rota — um erro na renderização do shell
+                derrubava a rota inteira (a "/" mostrava o ErrorBoundary com
+                nenhuma boundary acima dele). A boundary agora envolve o Layout;
+                as boundaries por rota continuam como segunda camada. */}
+            <Route
+              element={
+                <ErrorBoundary>
+                  <Layout />
+                </ErrorBoundary>
+              }
+            >
               <Route
                 path="/"
                 element={
