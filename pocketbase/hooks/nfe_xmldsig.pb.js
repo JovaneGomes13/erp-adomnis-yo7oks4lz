@@ -326,20 +326,24 @@
     var carryShl = 0
     for (var i2 = 0; i2 < a.length; i2++) {
       var lo = (a[i2] & ((1 << (26 - bs)) - 1)) << bs
-      var hi = a[i2] >> (26 - bs) // <= 2^bs-1, vai para o slot SEGUINTE
+      var hi = a[i2] >>> (26 - bs) // <= 2^bs-1, vai para o slot SEGUINTE
       var slot = i2 + ls
-      // 0.0.414 — hi pertence ao slot i2+ls+1 (não ao próprio slot): somá-lo em
-      // out[slot] deslocava o número inteiro (prova: biShl([0,64],20) devolvia
-      // 2^26 em vez de 2^52) e corrompia a normalização do Knuth D inteira.
-      var v = out[slot] + lo + carryShl
-      carryShl = v >= BI_B ? 1 : 0
-      out[slot] = v - carryShl * BI_B
-      var vh = out[slot + 1] + hi
-      carryShl += vh >= BI_B ? 1 : 0
-      out[slot + 1] = vh - (vh >= BI_B ? BI_B : 0)
+      // 0.0.417 — hi pertence ao slot SEGUINTE (i2+ls+1) e o carry entre slots
+      // era PERDIDO: carryShl gerado em out[slot] era recalculado/sobrescrito
+      // antes de chegar em out[slot+1] (que já recebera o hi sozinho), derrubando
+      // o bit superior no cruzamento de limbs (prova: biShl(ffffffff,25)
+      // devolvia 01fffffffe000000 em vez de 1fffffffe0000000). Agora hi entra
+      // JÁ SOMADO ao carry: slot+1 = lo próximo + hi + carry, tudo normalizado.
+      var target = slot + 1
+      var vh = out[target] + hi + carryShl
+      carryShl = vh >= BI_B ? 1 : 0
+      out[target] = vh - carryShl * BI_B
+      var v = out[slot] + lo
+      carryShl += v >= BI_B ? 1 : 0
+      out[slot] = v - (v >= BI_B ? BI_B : 0)
     }
     if (carryShl > 0) {
-      var kc = a.length + ls
+      var kc = a.length + ls + 1
       while (carryShl > 0 && kc < out.length) {
         var vk = out[kc] + carryShl
         carryShl = vk >= BI_B ? 1 : 0
