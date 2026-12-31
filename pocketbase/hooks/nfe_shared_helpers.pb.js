@@ -393,7 +393,8 @@
       vProdTotal.toFixed(2) +
       '</vProd><vDesc>0.00</vDesc><vNF>' +
       vTotal.toFixed(2) +
-      '</vNF></ICMSTot></total>'
+      '</vNF></ICMSTot></total>' +
+      '</infNFe>'
 
     return {
       ok: true,
@@ -401,6 +402,8 @@
         ? 'montado com ' + violacoes.length + ' violações de cadastro'
         : 'envelope 4.00 montado (não transmitido)',
       chave: chave,
+      // 0.0.409 — fechamento </infNFe> incluso: a etapa 8 (assinatura XMLDSig)
+      // e qualquer consumidor do envelope esperam o elemento completo.
       xml: infNFeXml,
       violacoes: violacoes,
       fonte_cmun_emit: fonteEmit,
