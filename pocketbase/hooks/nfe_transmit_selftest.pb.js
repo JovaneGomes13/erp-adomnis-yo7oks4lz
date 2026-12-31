@@ -853,18 +853,22 @@ routerAdd(
             'módulo XMLDSig indisponível — ' + String(fonteD || 'nenhuma tentativa').slice(0, 160),
         }
       // 1) vetores internos do módulo (hashes, big-int, C14N)
-      // 0.0.423 — o módulo carrega UM marcador de fonte em execução
-      // (bi-vetor-versao=NNNN) no fim da lista: NÃO é falha de vetor — é a
-      // prova de qual fonte o goja executou (a cópia velha da VM marcava 0421
-      // mesmo com deploy ok). Separado antes da avaliação de vetoresOk.
+      // 0.0.424 — a versão dos vetores vem de D.versaoVetores() (valor nomeado,
+      // fora da lista de falhas): qualquer entrada na lista AGORA é falha real
+      // de vetor. Compat: cópia velha da VM (sem versaoVetores) ainda pode
+      // trazer o marcador 'bi-vetor-versao=NNNN' no fim da lista — reconhecido
+      // e removido antes de vetoresOk (a lista falha só com vetor de verdade).
       var versaoVetores = ''
       var vetores = ''
+      try {
+        if (typeof D.versaoVetores === 'function') versaoVetores = String(D.versaoVetores() || '')
+      } catch (errVvD) {}
       try {
         var falhasD = D.dsigSelfTest()
         if (falhasD && falhasD.length > 0) {
           var ult = falhasD[falhasD.length - 1]
           if (String(ult).indexOf('bi-vetor-versao=') === 0) {
-            versaoVetores = String(ult).split('=')[1] || ''
+            if (!versaoVetores) versaoVetores = String(ult).split('=')[1] || ''
             falhasD = falhasD.slice(0, falhasD.length - 1)
           }
           vetores = falhasD.length > 0 ? 'FALHAS: ' + falhasD.join(' | ') : 'ok todos os vetores'

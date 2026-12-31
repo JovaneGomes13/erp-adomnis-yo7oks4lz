@@ -372,8 +372,18 @@
       carryShl = vh >= BI_B ? 1 : 0
       out[target] = vh - carryShl * BI_B
       var v = out[slot] + lo
-      carryShl += v >= BI_B ? 1 : 0
-      out[slot] = v - (v >= BI_B ? BI_B : 0)
+      var cSlot = v >= BI_B ? 1 : 0
+      out[slot] = v - cSlot * BI_B
+      // 0.0.424 — o carry do PRÓPRIO slot NÃO podia ir para carryShl (que é
+      // aplicado só no slot+1 da PRÓXIMA iteração): para i2 == a.length-1 não há
+      // próxima iteração e ele era descartado no ar (bi-shl-25bits got=
+      // 1fffffffe000000 want=1fffffffe0000000 — 1 limb de 2^25 perdido). Aplicado
+      // imediatamente ao slot+1 (que já recebeu lo+hi) AQUI.
+      if (cSlot > 0) {
+        var v2s = out[target] + cSlot
+        carryShl += v2s >= BI_B ? 1 : 0
+        out[target] = v2s - (v2s >= BI_B ? BI_B : 0)
+      }
     }
     if (carryShl > 0) {
       var kc = a.length + ls + 1
@@ -473,9 +483,17 @@
   // fazia o unshift inline): serializa o bigint e completa à ESQUERDA com zeros
   // até width bytes. O EM do PKCS#1 v1.5 (00 01 FF..00 || DigestInfo) tem SEMPRE
   // a largura do módulo — o byte 00 inicial é parte do bloco.
+  // 0.0.424 — biToBytesFixedWidth devolve EXATAMENTE `width` bytes: quando a
+  // serialização minimal passa de width, DESCARTA os bytes excedentes de ALTO
+  // VALOR (slice) — e não devolve mais largo, que era o got do vetor
+  // bi-tohex-fixed-vs-minimal no ar (0000ffffffff, 5 bytes, want 6: a leitura
+  // velha do arquivo na VM nem chegava aqui, mas o mesmo sintoma nasce deste
+  // caminho quando o valor tem bits acima de width·8). Padding à esquerda até
+  // a largura exata pedida é o caso normal do EM PKCS#1 (00 01 FF..00).
   function biToBytesFixedWidth(a, width) {
     var out = biToBytes(a)
     while (out.length < width) out.unshift(0)
+    if (out.length > width) out = out.slice(out.length - width)
     return out
   }
 
@@ -1106,7 +1124,9 @@
       biToHex(biFromBytes(biToBytes(biFromHex('10000000000')))),
       '10000000000',
     )
-    fails.push('bi-vetor-versao=0423')
+    // 0.0.424 — o marcador sai de `fails` (a 0423 nele derrubava vetoresOk do
+    // runner quando a cópia velha da VM ainda rodava): vai como VALOR nomeado na
+    // globalThis.__nfeXmlDsig.versaoVetores() e o runner o lê por lá.
     return fails
   }
 
@@ -1122,7 +1142,7 @@
       rsaRealKeyChecks: rsaRealKeyChecks,
       dsigSelfTest: dsigSelfTest,
       versaoVetores: function () {
-        return '0423'
+        return '0424'
       },
     }
   }
