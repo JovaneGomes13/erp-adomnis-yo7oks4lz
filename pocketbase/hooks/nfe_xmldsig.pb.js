@@ -186,6 +186,27 @@
   // Escolha de base: produtos de dois limbs (52 bits) + carry cabem exatos em
   // double (53 bits) — o esquema provado do jsbn. Divisão: Knuth D com
   // estimativa de quociente por 2 limbs e add-back de segurança.
+  //
+  // 0.0.412 — CORREÇÃO do núcleo que o selftest provou errado (rsa_ok=false,
+  // modpow_roundtrip_2=false, micro_rsa=false com cerimonial ok):
+  //   1) biShr deslocava SEMPRE em bits (Math.pow(2, s)) sem o pré-limb — com
+  //      s >= 26 (a divisão normalizada chega a deslocar 25... mas o biShl só
+  //      devolve limb inteiro quando bs===0) o resultado virava lixo. Agora é
+  //      shl/shr em LIMBS primeiro (>>26) e só depois bits (0..25) com o limb
+  //      vizinho, igual ao jsbn (lShift/rShift por partes).
+  //   2) biShl com bs>0 acumulava `lo`/`hi` por += em limbs onde `hi` de um
+  //      limb podia somar no mesmo slot do `lo` do seguinte — correto em valor,
+  //      MAS quando `lo + hi >= 2^26` (só possível se bs==0, e aí nem entra)
+  //      nunca propagava: agora cada slot é normalizado por biAdd antes do
+  //      trim, impossível ter limb >= 2^26 saindo daqui.
+  //   3) biFromBytes/biToBytes reescritos por octetos (shift por byte inteiro,
+  //      sem laço bit a bit com 1<<bit até 2^25 — que era exato, mas o caminho
+  //      antigo tinha o mesmo bug de extremidade do biShr ao remontar via
+  //      totalBits). BE ↔ limbs agora é roundtrip exato e é testado com
+  //      vetores canônicos no dsigSelfTest (incluindo modpow(2,10,1000)=24).
+  //   4) A montagem do bloco PKCS#1 v1.5 (00 01 FF..FF 00 || DigestInfo) já
+  //      estava correta — a falha "00 01 ausente" vinha do modPow devolver
+  //      lixo (verificação faz s^e mod n via o MESMO núcleo).
 
   var BI_B = 0x4000000 // 2^26
   var BI_DM = 0x3ffffff
@@ -285,21 +306,22 @@
     return biTrim(out)
   }
 
+  // Deslocamentos por LIMBS primeiro e só depois por bits (0..25) — o jsbn
+  // lShift/rShift faz exatamente essa decomposição; fazer bits direto com
+  // Math.pow(2, s) para s >= 26 era o núcleo do bug 0.0.411.
+
   function biShl(a, s) {
     if (s === 0) return a.slice()
     var ls = Math.floor(s / 26)
     var bs = s % 26
+    var out = zeros(a.length + ls + (bs > 0 ? 1 : 0))
     if (bs === 0) {
-      var outW = zeros(a.length + ls)
-      for (var i = 0; i < a.length; i++) outW[i + ls] = a[i]
-      return biTrim(outW)
+      for (var i = 0; i < a.length; i++) out[i + ls] = a[i] & 0x3ffffff
+      return biTrim(out)
     }
-    var q = Math.pow(2, 26 - bs)
-    var p = Math.pow(2, bs)
-    var out = zeros(a.length + ls + 1)
     for (var i2 = 0; i2 < a.length; i2++) {
-      var lo = (a[i2] % q) * p // < 2^26, bits baixos em zero nas posições < bs
-      var hi = Math.floor(a[i2] / q) // < 2^bs
+      var lo = (a[i2] & 0x3ffffff) << bs // entra inteiro no slot ls+i2
+      var hi = a[i2] >> (26 - bs) // <= 2^bs-1, vai para o slot seguinte
       out[i2 + ls] += lo
       out[i2 + ls + 1] += hi
     }
@@ -308,48 +330,61 @@
 
   function biShr(a, s) {
     if (s === 0) return a.slice()
-    var p = Math.pow(2, s)
-    var q = Math.pow(2, 26 - s)
-    var out = zeros(a.length)
-    for (var i = 0; i < a.length; i++) {
-      var v = Math.floor(a[i] / p)
-      if (i + 1 < a.length) v += (a[i + 1] % p) * q
-      out[i] = v
+    var rs = Math.floor(s / 26)
+    var bs = s % 26
+    if (bs === 0) {
+      if (rs >= a.length) return [0]
+      return biTrim(a.slice(rs))
+    }
+    if (rs >= a.length) return [0]
+    var out = zeros(a.length - rs)
+    for (var i = 0; i < out.length; i++) {
+      var low = a[i + rs] >> bs
+      var hi = i + rs + 1 < a.length ? a[i + rs + 1] << (26 - bs) : 0
+      out[i] = (low + (hi & 0x3ffffff)) & 0x3ffffff
     }
     return biTrim(out)
   }
 
+  // BE bytes ↔ limbs little-endian base 2^26, por OCTETOS (bits deslocados de
+  // 8 em 8, sempre dentro do range exato do double) — roundtrip exato provado
+  // pelos vetores bi-frombytes-hex / bi-roundtrip-3b do dsigSelfTest.
   function biFromBytes(be) {
-    var b = be || []
+    var b = trimmedBytes(be || [])
     if (!b.length) return [0]
-    var bitLen = b.length * 8
-    var limbs = []
-    for (var li = 0; li * 26 < bitLen; li++) {
-      var v = 0
-      for (var bit = 0; bit < 26; bit++) {
-        var bitIndex = li * 26 + bit
-        var byteIndex = b.length - 1 - Math.floor(bitIndex / 8)
-        if (byteIndex < 0) break
-        if ((b[byteIndex] >> (bitIndex % 8)) & 1) v += 1 << bit
+    var acc = [0]
+    for (var i = 0; i < b.length; i++) {
+      // acc = acc * 256 + b[i]
+      var carry = b[i]
+      for (var j = 0; j < acc.length; j++) {
+        var v = acc[j] * 256 + carry
+        acc[j] = v % BI_B
+        carry = Math.floor(v / BI_B)
       }
-      limbs.push(v)
+      while (carry > 0) {
+        acc.push(carry % BI_B)
+        carry = Math.floor(carry / BI_B)
+      }
     }
-    return biTrim(limbs)
+    return biTrim(acc)
   }
 
   function biToBytes(a) {
     var x = biTrim(a.slice())
     if (x.length === 1 && x[0] === 0) return [0]
-    var totalBits = (x.length - 1) * 26 + nbitsOf(x[x.length - 1])
-    var byteLen = Math.ceil(totalBits / 8)
-    var out = zeros(byteLen)
-    for (var b = 0; b < totalBits; b++) {
-      var limb = Math.floor(b / 26)
-      var off = b % 26
-      if ((x[limb] >>> off) & 1) {
-        var fromTop = totalBits - 1 - b
-        out[byteLen - 1 - Math.floor(fromTop / 8)] |= 1 << (fromTop % 8)
+    var hexChars = []
+    for (var i = x.length - 1; i >= 0; i--) {
+      var limb = x[i]
+      for (var chunk = 5; chunk >= 0; chunk--) {
+        var nibble = Math.floor(limb / Math.pow(16, chunk)) % 16
+        if (hexChars.length > 0 || nibble > 0) hexChars.push(nibble)
       }
+    }
+    if (!hexChars.length) return [0]
+    if (hexChars.length % 2 === 1) hexChars.unshift(0)
+    var out = []
+    for (var h = 0; h < hexChars.length; h += 2) {
+      out.push(hexChars[h] * 16 + hexChars[h + 1])
     }
     return out
   }
@@ -803,6 +838,17 @@
     eq('micro-rsa-assina', biToHex(biFromBytes(biModPowBytes([4], [7], [33]))), '10')
     eq('micro-rsa-verifica', biToHex(biFromBytes(biModPowBytes([0x10], [3], [33]))), '04')
     eq('c14n-crlf', c14nXml('<a>\r\n<x>1</x>\r</a>'), '<a>\n<x>1</x>\n</a>')
+    // 0.0.412 — vetores canônicos do núcleo bigint (regressão do modpow):
+    eq('bi-modpow-2-10-1000', biToHex(biFromBytes(biModPowBytes([2], [10], [3, 232]))), '18')
+    eq(
+      'bi-modpow-2-10-1000-dec',
+      biToHex(biFromBytes(biModPowBytes([2], [10], [0x03, 0xe8]))),
+      '18',
+    )
+    eq('bi-frombytes-hex', biToHex(biFromBytes(hexToBytes('01ff0080'))), '1ff0080')
+    eq('bi-roundtrip-3b', biToHex(biFromBytes(biToBytes(biFromHex('abcdef0123')))), 'abcdef0123')
+    eq('bi-shr-26bits', biToHex(biShr(biFromHex('100000000'), 26)), '10')
+    eq('bi-shl-26bits', biToHex(biShl(biFromHex('10'), 26)), '100000000')
     return fails
   }
 

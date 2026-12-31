@@ -852,7 +852,7 @@ routerAdd(
       var vetores = ''
       try {
         var falhasD = D.dsigSelfTest()
-        vetores = falhasD && falhasD.length > 0 ? 'FALHAS: ' + falhasD.join(' | ') : 'ok 12/12'
+        vetores = falhasD && falhasD.length > 0 ? 'FALHAS: ' + falhasD.join(' | ') : 'ok 17/17'
       } catch (errVetD) {
         vetores = 'erro: ' + String(errVetD).slice(0, 160)
       }
@@ -867,7 +867,7 @@ routerAdd(
       var ass = D.signInfNFe(det7.xml, certAberto.key, certAberto.cert)
       // 4) verificador local: digest + RSA pública sobre o XML assinado
       var ver = D.verifyInfNFeSignature(ass.assinado, certAberto.cert)
-      var okFinal = !!ver.ok && vetores === 'ok 12/12' && !!reais.ok
+      var okFinal = !!ver.ok && vetores === 'ok 17/17' && !!reais.ok
       // 0.0.411 — diagnóstico CURTO (3 linhas < 200 chars) só quando falha: o
       // detail do nfe_diag chega truncado na leitura da plataforma e o log é a
       // única via para o rsa_motivo e a aritmética da chave real.

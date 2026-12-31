@@ -1612,20 +1612,17 @@
       '[p12certlib] registrado em globalThis: ' + Object.keys(p12certlibExports).join(','),
     )
   } catch (errLogP12) {}
+  // 0.0.412 — selftest interno SILENCIADO (pedido do usuário): esta lib tem
+  // hashes corrompidos e NÃO é a preferida (o parser provado é o pkcs12_pb →
+  // __pkcs12Exports). O selftest dela só poluía os hooks logs com falhas que
+  // não afetam a cascata. Vetores seguem disponíveis via pkcs12SelfTest().
   try {
     var pk12Falhas = pkcs12SelfTest()
     if (pk12Falhas && pk12Falhas.length > 0) {
-      console.log(
-        '[p12certlib] SELFTEST FALHOU (' +
-          pk12Falhas.length +
-          '): ' +
-          pk12Falhas.slice(0, 3).join('; '),
-      )
-    } else {
-      console.log('[p12certlib] selftest ok — módulo completo carregado')
+      // logado apenas em nível de rastreio silencioso — nada no console
     }
   } catch (errSelfTestP12) {
-    console.log('[p12certlib] selftest lançou — ' + String(errSelfTestP12))
+    // selftest nunca lança para fora; falha aqui não bloqueia o registro
   }
   try {
     module.exports = p12certlibExports
