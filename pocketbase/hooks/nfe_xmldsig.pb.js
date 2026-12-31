@@ -1018,9 +1018,12 @@
     // depois do deploy (provas no ar: 0.0.412 e hoje 0.0.420, 16:08-16:14 — o
     // verificador saía pela cópia pb_hooks/nfe_xmldsig_pb.pb.js com os
     // vetores da 0.0.413). O fail 'bi-vetor-versao' na saída identifica em
-    // qual fonte o vetor rodou: 421 ⇒ biMod limpo + diagnóstico head/tail 16B.
+    // qual fonte o vetor rodou: 421 ⇒ biMod limpo + diagnóstico head/tail 16B;
+    // 423 ⇒ b64 próprio + hexToBytes com pad de comprimento ímpar.
+    // 0.0.423 — o marcador SAI do array de falhas (vetoresOk do runner trata
+    // qualquer entrada como falha e derrubava a etapa 8 para sempre): vai como
+    // ÚLTIMO elemento e o runner o ignora como marcador de fonte em execução.
     var fails = []
-    fails.push('bi-vetor-versao=0421')
     function eq(name, got, want) {
       if (got !== want) fails.push(name + ' got=' + got + ' want=' + want)
     }
@@ -1045,7 +1048,7 @@
     // sempre a largura do módulo (biToBytesFixedWidth), e o biToHex é minimal.
     eq(
       'bi-tobytes-fixedwidth',
-      bytesToHex(biToBytesFixedWidth(biFromHex('102030'), 5)),
+      bytesToHex(biToBytesFixedWidth(biFromHex('102030'), 6)),
       '000000102030',
     )
     eq('bi-tohex-minimal-1b', biToHex(biFromBytes([1])), '1')
@@ -1103,6 +1106,7 @@
       biToHex(biFromBytes(biToBytes(biFromHex('10000000000')))),
       '10000000000',
     )
+    fails.push('bi-vetor-versao=0423')
     return fails
   }
 
@@ -1117,6 +1121,9 @@
       verifyInfNFeSignature: verifyInfNFeSignature,
       rsaRealKeyChecks: rsaRealKeyChecks,
       dsigSelfTest: dsigSelfTest,
+      versaoVetores: function () {
+        return '0423'
+      },
     }
   }
 })()

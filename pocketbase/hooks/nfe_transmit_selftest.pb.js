@@ -853,11 +853,24 @@ routerAdd(
             'módulo XMLDSig indisponível — ' + String(fonteD || 'nenhuma tentativa').slice(0, 160),
         }
       // 1) vetores internos do módulo (hashes, big-int, C14N)
+      // 0.0.423 — o módulo carrega UM marcador de fonte em execução
+      // (bi-vetor-versao=NNNN) no fim da lista: NÃO é falha de vetor — é a
+      // prova de qual fonte o goja executou (a cópia velha da VM marcava 0421
+      // mesmo com deploy ok). Separado antes da avaliação de vetoresOk.
+      var versaoVetores = ''
       var vetores = ''
       try {
         var falhasD = D.dsigSelfTest()
-        vetores =
-          falhasD && falhasD.length > 0 ? 'FALHAS: ' + falhasD.join(' | ') : 'ok todos os vetores'
+        if (falhasD && falhasD.length > 0) {
+          var ult = falhasD[falhasD.length - 1]
+          if (String(ult).indexOf('bi-vetor-versao=') === 0) {
+            versaoVetores = String(ult).split('=')[1] || ''
+            falhasD = falhasD.slice(0, falhasD.length - 1)
+          }
+          vetores = falhasD.length > 0 ? 'FALHAS: ' + falhasD.join(' | ') : 'ok todos os vetores'
+        } else {
+          vetores = 'ok todos os vetores'
+        }
       } catch (errVetD) {
         vetores = 'erro: ' + String(errVetD).slice(0, 160)
       }
@@ -980,6 +993,7 @@ routerAdd(
             : 'verificação local falhou: ' +
               String(ver.motivo || ver.rsa_motivo || '(vazio)').slice(0, 140),
         fonte_modulo: fonteD,
+        versao_vetores: versaoVetores,
         vetores: vetores,
         aritmetica_chave_real: reais,
         chave_acesso: ass.chave,
