@@ -1,0 +1,822 @@
+// ============================================================================
+// nfe_xmldsig.pb.js — Peça 2b: ASSINATURA XMLDSig do infNFe (NFe 4.00), 100%
+// JS puro (a plataforma não tem openssl). Registra globalThis.__nfeXmlDsig.
+//
+// O que faz:
+//   - C14N 20010315 (http://www.w3.org/TR/2001/REC-xml-c14n-20010315) na forma
+//     restrita usada pelo envelope NFe: árvore serializada sem espaços entre
+//     tags, um único atributo Id + versao, sem comentários/PI — normaliza CR/
+//     CRLF para LF e injeta o xmlns padrão do infNFe (a forma canônica inclusiva
+//     acrescenta o namespace herdado da raiz <NFe>).
+//   - Digest SHA-1 (RFC 6234) sobre os bytes UTF-8 do infNFe canonicado.
+//   - SignedInfo com CanonicalizationMethod C14N / SignatureMethod rsa-sha1 /
+//     Reference URI="#NFe<44>" com DigestMethod sha1 + DigestValue.
+//   - Assinatura RSA-SHA1 PKCS#1 v1.5 (tipo 1) com aritmética big-int própria
+//     (limbs base 2^26, multiplicação schoolbook e divisão Knuth D).
+//   - Chave privada lida do PEM "RSA PRIVATE KEY" (PKCS#1, saída da etapa 6 do
+//     selftest); chave pública extraída do PEM do certificado (SPKI).
+//   - Verificador local: recalcula o digest do infNFe sem a assinatura e confere
+//     com o DigestValue; re-verify RSA do SignedInfo com a chave PÚBLICA do
+//     certificado (modPow(e,n) + checagem estrutural do bloco 00 01 FF..00).
+//
+// JSVM (goja/PocketBase v0.36): SEM declarações top-level fora da IIFE, sem
+// arrow functions, sem template literals, sem Map/Set, sem BigInt, SEM o token
+// de carga de módulo (o deployer extrai qualquer um deles e morre). btoa/atob
+// existem no goja moderno (usados por pkcs12.pb.js). Carregar via
+// $os.readFile + eval no chamador (o runtime não executa bibliotecas no boot).
+// ============================================================================
+
+;(function () {
+  var DSIG_NS = 'http://www.w3.org/2000/09/xmldsig#'
+  var C14N_ALG = 'http://www.w3.org/TR/2001/REC-xml-c14n-20010315'
+  var RSA_SHA1_ALG = 'http://www.w3.org/2000/09/xmldsig#rsa-sha1'
+  var SHA1_ALG = 'http://www.w3.org/2000/09/xmldsig#sha1'
+  var NFE_NS = 'http://www.portalfiscal.inf.br/nfe'
+  // DigestInfo DER prefix de SHA-1 (RFC 8017 §9.2 nota 1)
+  var SHA1_DIGESTINFO_PREFIX_HEX = '3021300906052b0e03021a05000414'
+
+  // ------------------------------ base64 / hex --------------------------------
+
+  function b64Decode(b64) {
+    var clean = String(b64).replace(/\s+/g, '')
+    var bin = atob(clean)
+    var out = []
+    for (var i = 0; i < bin.length; i++) out.push(bin.charCodeAt(i) & 0xff)
+    return out
+  }
+
+  function b64Encode(bytes) {
+    var bin = ''
+    for (var i = 0; i < bytes.length; i += 4096) {
+      var chunk = []
+      var end = Math.min(i + 4096, bytes.length)
+      for (var j = i; j < end; j++) chunk.push(String.fromCharCode(bytes[j] & 0xff))
+      bin += chunk.join('')
+    }
+    return btoa(bin)
+  }
+
+  function hexToBytes(hex) {
+    var out = []
+    for (var i = 0; i < hex.length; i += 2) out.push(parseInt(hex.substr(i, 2), 16))
+    return out
+  }
+
+  function bytesToHex(bytes) {
+    var s = ''
+    for (var i = 0; i < bytes.length; i++) s += ('0' + bytes[i].toString(16)).slice(-2)
+    return s
+  }
+
+  function utf8Bytes(str) {
+    var out = []
+    var s = String(str)
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i)
+      if (c < 0x80) {
+        out.push(c)
+      } else if (c < 0x800) {
+        out.push(0xc0 | (c >> 6), 0x80 | (c & 63))
+      } else if (c >= 0xd800 && c < 0xdc00 && i + 1 < s.length) {
+        var c2 = s.charCodeAt(++i)
+        var cp = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00)
+        out.push(
+          0xf0 | (cp >> 18),
+          0x80 | ((cp >> 12) & 63),
+          0x80 | ((cp >> 6) & 63),
+          0x80 | (cp & 63),
+        )
+      } else {
+        out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63))
+      }
+    }
+    return out
+  }
+
+  function pemBodyOf(pem, label) {
+    var head = '-----BEGIN ' + label + '-----'
+    var tail = '-----END ' + label + '-----'
+    var i = String(pem).indexOf(head)
+    var j = String(pem).indexOf(tail)
+    if (i < 0 || j < 0 || j <= i) throw new Error('PEM ' + label + ' não encontrado')
+    return String(pem).slice(i + head.length, j)
+  }
+
+  function trimmedBytes(b) {
+    var i = 0
+    while (i < b.length - 1 && b[i] === 0) i++
+    return b.slice(i)
+  }
+
+  // ------------------------------- SHA-1 (RFC 6234) ----------------------------
+
+  function SHA1() {
+    this.h = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
+    this.bytes = []
+  }
+  SHA1.prototype.updateBytes = function (a) {
+    for (var i = 0; i < a.length; i++) this.bytes.push(a[i] & 0xff)
+    return this
+  }
+  SHA1.prototype.digest = function () {
+    var msg = this.bytes.slice()
+    var bitLen = msg.length * 8
+    msg.push(0x80)
+    while (msg.length % 64 !== 56) msg.push(0)
+    msg.push(0, 0, 0, 0)
+    msg.push((bitLen >>> 24) & 0xff, (bitLen >>> 16) & 0xff, (bitLen >>> 8) & 0xff, bitLen & 0xff)
+    var h = this.h.slice()
+    var w = new Array(80)
+    for (var i = 0; i < msg.length; i += 64) {
+      for (var t = 0; t < 16; t++) {
+        w[t] =
+          (msg[i + t * 4] << 24) |
+          (msg[i + t * 4 + 1] << 16) |
+          (msg[i + t * 4 + 2] << 8) |
+          msg[i + t * 4 + 3]
+      }
+      for (var t2 = 16; t2 < 80; t2++) {
+        var n = w[t2 - 3] ^ w[t2 - 8] ^ w[t2 - 14] ^ w[t2 - 16]
+        w[t2] = (n << 1) | (n >>> 31)
+      }
+      var a = h[0],
+        b = h[1],
+        c = h[2],
+        d = h[3],
+        e = h[4]
+      for (var t3 = 0; t3 < 80; t3++) {
+        var f, k
+        if (t3 < 20) {
+          f = (b & c) | (~b & d)
+          k = 0x5a827999
+        } else if (t3 < 40) {
+          f = b ^ c ^ d
+          k = 0x6ed9eba1
+        } else if (t3 < 60) {
+          f = (b & c) | (b & d) | (c & d)
+          k = 0x8f1bbcdc
+        } else {
+          f = b ^ c ^ d
+          k = 0xca62c1d6
+        }
+        var temp = (((a << 5) | (a >>> 27)) + f + e + k + w[t3]) | 0
+        e = d
+        d = c
+        c = (b << 30) | (b >>> 2)
+        b = a
+        a = temp
+      }
+      h[0] = (h[0] + a) | 0
+      h[1] = (h[1] + b) | 0
+      h[2] = (h[2] + c) | 0
+      h[3] = (h[3] + d) | 0
+      h[4] = (h[4] + e) | 0
+    }
+    var out = []
+    for (var o = 0; o < 5; o++)
+      out.push((h[o] >>> 24) & 0xff, (h[o] >>> 16) & 0xff, (h[o] >>> 8) & 0xff, h[o] & 0xff)
+    return out
+  }
+
+  function sha1RawBytes(bytes) {
+    return new SHA1().updateBytes(bytes).digest()
+  }
+
+  // ------------------- big-int (limbs base 2^26, little-endian) ----------------
+  // Escolha de base: produtos de dois limbs (52 bits) + carry cabem exatos em
+  // double (53 bits) — o esquema provado do jsbn. Divisão: Knuth D com
+  // estimativa de quociente por 2 limbs e add-back de segurança.
+
+  var BI_B = 0x4000000 // 2^26
+  var BI_DM = 0x3ffffff
+
+  function zeros(n) {
+    var out = []
+    for (var i = 0; i < n; i++) out.push(0)
+    return out
+  }
+
+  function biTrim(a) {
+    while (a.length > 1 && a[a.length - 1] === 0) a.pop()
+    return a
+  }
+
+  function biIsZero(a) {
+    var x = biTrim(a.slice())
+    return x.length === 1 && x[0] === 0
+  }
+
+  function nbitsOf(v) {
+    var n = 0
+    while (v > 0) {
+      n++
+      v = Math.floor(v / 2)
+    }
+    return n
+  }
+
+  function biCmp(a, b) {
+    var x = biTrim(a.slice())
+    var y = biTrim(b.slice())
+    if (x.length !== y.length) return x.length < y.length ? -1 : 1
+    for (var i = x.length - 1; i >= 0; i--) {
+      if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1
+    }
+    return 0
+  }
+
+  // a - b (exige a >= b)
+  function biSub(a, b) {
+    var out = new Array(a.length)
+    var borrow = 0
+    for (var i = 0; i < a.length; i++) {
+      var v = a[i] - (i < b.length ? b[i] : 0) - borrow
+      if (v < 0) {
+        v += BI_B
+        borrow = 1
+      } else {
+        borrow = 0
+      }
+      out[i] = v
+    }
+    return biTrim(out)
+  }
+
+  function biAdd(a, b) {
+    var len = Math.max(a.length, b.length) + 1
+    var out = zeros(len)
+    var carry = 0
+    for (var i = 0; i < len; i++) {
+      var v = (i < a.length ? a[i] : 0) + (i < b.length ? b[i] : 0) + carry
+      if (v >= BI_B) {
+        carry = 1
+        v -= BI_B
+      } else {
+        carry = 0
+      }
+      out[i] = v
+    }
+    return biTrim(out)
+  }
+
+  function biMul(a, b) {
+    var x = biTrim(a.slice())
+    var y = biTrim(b.slice())
+    if ((x.length === 1 && x[0] === 0) || (y.length === 1 && y[0] === 0)) return [0]
+    var out = zeros(x.length + y.length)
+    for (var i = 0; i < x.length; i++) {
+      var ai = x[i]
+      if (ai === 0) continue
+      var c = 0
+      for (var j = 0; j < y.length; j++) {
+        // ai*y[j] + out + c <= (2^26-1)^2 + 2*(2^26-1) = 2^52 - 1 (exato em double)
+        var v = ai * y[j] + out[i + j] + c
+        c = Math.floor(v / BI_B)
+        out[i + j] = v - c * BI_B
+      }
+      var k = i + y.length
+      while (c > 0) {
+        var v2 = out[k] + c
+        c = Math.floor(v2 / BI_B)
+        out[k] = v2 - c * BI_B
+        k++
+      }
+    }
+    return biTrim(out)
+  }
+
+  function biShl(a, s) {
+    if (s === 0) return a.slice()
+    var ls = Math.floor(s / 26)
+    var bs = s % 26
+    if (bs === 0) {
+      var outW = zeros(a.length + ls)
+      for (var i = 0; i < a.length; i++) outW[i + ls] = a[i]
+      return biTrim(outW)
+    }
+    var q = Math.pow(2, 26 - bs)
+    var p = Math.pow(2, bs)
+    var out = zeros(a.length + ls + 1)
+    for (var i2 = 0; i2 < a.length; i2++) {
+      var lo = (a[i2] % q) * p // < 2^26, bits baixos em zero nas posições < bs
+      var hi = Math.floor(a[i2] / q) // < 2^bs
+      out[i2 + ls] += lo
+      out[i2 + ls + 1] += hi
+    }
+    return biTrim(out)
+  }
+
+  function biShr(a, s) {
+    if (s === 0) return a.slice()
+    var p = Math.pow(2, s)
+    var q = Math.pow(2, 26 - s)
+    var out = zeros(a.length)
+    for (var i = 0; i < a.length; i++) {
+      var v = Math.floor(a[i] / p)
+      if (i + 1 < a.length) v += (a[i + 1] % p) * q
+      out[i] = v
+    }
+    return biTrim(out)
+  }
+
+  function biFromBytes(be) {
+    var b = be || []
+    if (!b.length) return [0]
+    var bitLen = b.length * 8
+    var limbs = []
+    for (var li = 0; li * 26 < bitLen; li++) {
+      var v = 0
+      for (var bit = 0; bit < 26; bit++) {
+        var bitIndex = li * 26 + bit
+        var byteIndex = b.length - 1 - Math.floor(bitIndex / 8)
+        if (byteIndex < 0) break
+        if ((b[byteIndex] >> (bitIndex % 8)) & 1) v += 1 << bit
+      }
+      limbs.push(v)
+    }
+    return biTrim(limbs)
+  }
+
+  function biToBytes(a) {
+    var x = biTrim(a.slice())
+    if (x.length === 1 && x[0] === 0) return [0]
+    var totalBits = (x.length - 1) * 26 + nbitsOf(x[x.length - 1])
+    var byteLen = Math.ceil(totalBits / 8)
+    var out = zeros(byteLen)
+    for (var b = 0; b < totalBits; b++) {
+      var limb = Math.floor(b / 26)
+      var off = b % 26
+      if ((x[limb] >>> off) & 1) {
+        var fromTop = totalBits - 1 - b
+        out[byteLen - 1 - Math.floor(fromTop / 8)] |= 1 << (fromTop % 8)
+      }
+    }
+    return out
+  }
+
+  function biFromHex(hex) {
+    return biFromBytes(hexToBytes(hex))
+  }
+
+  function biToHex(a) {
+    return bytesToHex(biToBytes(a))
+  }
+
+  // Divisão inteira: devolve { q, r } com u = q*v + r, 0 <= r < v. Knuth D.
+  function biDivRem(uIn, vIn) {
+    var u = biTrim(uIn.slice())
+    var v = biTrim(vIn.slice())
+    if (v.length === 1 && v[0] === 0) throw new Error('divisão por zero')
+    if (biCmp(u, v) < 0) return { q: [0], r: u }
+    // normalização: top limb do divisor com o bit alto setado
+    var topBits = nbitsOf(v[v.length - 1])
+    var sh = 26 - topBits
+    if (sh > 0) {
+      u = biShl(u, sh)
+      v = biShl(v, sh)
+    }
+    var t2 = v.length
+    var u2 = u.slice()
+    u2.push(0) // limb extra para a janela de subtração
+    var n = u2.length - t2 - 1
+    var q = zeros(n + 1)
+    for (var j = n; j >= 0; j--) {
+      var uTop = u2[j + t2]
+      var num = uTop * BI_B + u2[j + t2 - 1]
+      var qhat = Math.floor(num / v[t2 - 1])
+      var rhat = num - qhat * v[t2 - 1]
+      while (qhat >= BI_B || (t2 >= 2 && qhat * v[t2 - 2] > rhat * BI_B + u2[j + t2 - 2])) {
+        qhat--
+        rhat += v[t2 - 1]
+        if (rhat >= BI_B) break
+      }
+      // u2[j..j+t2] -= qhat * v (com add-back se estourar)
+      var carry = 0
+      var borrow = 0
+      for (var i = 0; i <= t2; i++) {
+        var pv = i < t2 ? qhat * v[i] + carry : carry
+        var cNew = Math.floor(pv / BI_B)
+        var lo = pv - cNew * BI_B
+        var uv = u2[j + i] - lo - borrow
+        if (uv < 0) {
+          uv += BI_B
+          borrow = 1
+        } else {
+          borrow = 0
+        }
+        u2[j + i] = uv
+        carry = cNew
+      }
+      if (borrow) {
+        qhat--
+        var c2 = 0
+        for (var i2 = 0; i2 <= t2; i2++) {
+          var av = u2[j + i2] + (i2 < t2 ? v[i2] : 0) + c2
+          if (av >= BI_B) {
+            c2 = 1
+            av -= BI_B
+          } else {
+            c2 = 0
+          }
+          u2[j + i2] = av
+        }
+      }
+      q[j] = qhat
+    }
+    var remLimbs = u2.slice(0, t2)
+    var r = sh > 0 ? biShr(remLimbs, sh) : remLimbs
+    return { q: biTrim(q), r: biTrim(r) }
+  }
+
+  function biMod(x, m) {
+    if (biCmp(x, m) < 0) return biTrim(x.slice())
+    return biDivRem(x, m).r
+  }
+
+  // base^exp mod mod — quadrado-e-multiplica MSB→LSB (base/exp/mod em bytes BE)
+  function biModPowBytes(baseBE, expBE, modBE) {
+    var mod = biFromBytes(modBE)
+    var result = [1]
+    var base = biMod(biFromBytes(baseBE), mod)
+    var e = biFromBytes(expBE)
+    var totalBits =
+      e.length === 1 && e[0] === 0 ? 0 : (e.length - 1) * 26 + nbitsOf(e[e.length - 1])
+    for (var i = totalBits - 1; i >= 0; i--) {
+      result = biMod(biMul(result, result), mod)
+      if ((e[Math.floor(i / 26)] >>> (i % 26)) & 1) {
+        result = biMod(biMul(result, base), mod)
+      }
+    }
+    return biToBytes(result)
+  }
+
+  // ------------------------------- ASN.1 / DER ---------------------------------
+
+  function asn1Read(der, offset) {
+    var tag = der[offset]
+    var len = der[offset + 1]
+    var valueStart = offset + 2
+    if (len & 0x80) {
+      var nBytes = len & 0x7f
+      if (nBytes === 0) return { tag: tag, len: 0, valueStart: offset + 2, nextStart: offset + 2 }
+      len = 0
+      for (var i = 0; i < nBytes; i++) len = len * 256 + der[offset + 2 + i]
+      valueStart = offset + 2 + nBytes
+    }
+    return { tag: tag, len: len, valueStart: valueStart, nextStart: valueStart + len }
+  }
+
+  function asn1Children(der, el) {
+    var out = []
+    var cur = el.valueStart
+    var end = el.nextStart
+    while (cur < end) {
+      var ch = asn1Read(der, cur)
+      out.push(ch)
+      cur = ch.nextStart
+    }
+    return out
+  }
+
+  function asn1BytesOf(der, el) {
+    return der.slice(el.valueStart, el.nextStart)
+  }
+
+  // PKCS#1 RSAPrivateKey = SEQUENCE { version, n, e, d, p, q, dp, dq, qinv }
+  function parseRsaPrivateKey(pem) {
+    var der = b64Decode(pemBodyOf(pem, 'RSA PRIVATE KEY'))
+    var seq = asn1Read(der, 0)
+    if (seq.tag !== 0x30)
+      throw new Error('RSAPrivateKey: SEQUENCE esperada (tag 0x' + der[0].toString(16) + ')')
+    var kids = asn1Children(der, seq)
+    if (kids.length < 9)
+      throw new Error('RSAPrivateKey: ' + kids.length + ' elementos (esperados 9)')
+    return {
+      version: asn1BytesOf(der, kids[0]),
+      n: asn1BytesOf(der, kids[1]),
+      e: asn1BytesOf(der, kids[2]),
+      d: asn1BytesOf(der, kids[3]),
+      p: asn1BytesOf(der, kids[4]),
+      q: asn1BytesOf(der, kids[5]),
+      dp: asn1BytesOf(der, kids[6]),
+      dq: asn1BytesOf(der, kids[7]),
+      qinv: asn1BytesOf(der, kids[8]),
+    }
+  }
+
+  // Chave pública do certificado (Certificate → tbs → SPKI → RSAPublicKey)
+  function rsaPubFromCertPem(pem) {
+    var der = b64Decode(pemBodyOf(pem, 'CERTIFICATE'))
+    var cSeq = asn1Read(der, 0)
+    if (cSeq.tag !== 0x30) throw new Error('certificado: SEQUENCE esperada')
+    var cKids = asn1Children(der, cSeq)
+    if (!cKids.length) throw new Error('certificado: tbsCertificate ausente')
+    var tbsKids = asn1Children(der, cKids[0])
+    if (tbsKids.length < 7) throw new Error('certificado: tbs incompleto (' + tbsKids.length + ')')
+    var spkiKids = asn1Children(der, tbsKids[6])
+    if (spkiKids.length < 2) throw new Error('certificado: SPKI incompleto')
+    var pubBits = asn1BytesOf(der, spkiKids[1])
+    var inner = pubBits.slice(1) // descarta o byte "unused bits" do BIT STRING
+    var pSeq = asn1Read(inner, 0)
+    var pk = asn1Children(inner, pSeq)
+    if (pk.length < 2) throw new Error('certificado: RSAPublicKey incompleto')
+    return { n: asn1BytesOf(inner, pk[0]), e: asn1BytesOf(inner, pk[1]) }
+  }
+
+  // --------------------------- RSA PKCS#1 v1.5 (SHA-1) -------------------------
+
+  function bitLenOfBytes(be) {
+    var b = trimmedBytes(be)
+    if (!b.length) return 0
+    return (b.length - 1) * 8 + nbitsOf(b[0])
+  }
+
+  function rsaSignPkcs1Sha1(digest20, priv) {
+    var nB = trimmedBytes(priv.n)
+    var n = biFromBytes(nB)
+    var d = biFromBytes(trimmedBytes(priv.d))
+    var k = Math.ceil(bitLenOfBytes(nB) / 8)
+    var di = hexToBytes(SHA1_DIGESTINFO_PREFIX_HEX).concat(digest20)
+    var padLen = k - 3 - di.length
+    if (padLen < 8) throw new Error('módulo muito curto para PKCS#1 v1.5')
+    var em = [0, 1]
+    for (var i = 0; i < padLen; i++) em.push(0xff)
+    em.push(0)
+    em = em.concat(di)
+    var s = biMod(biModPowBytes(em, trimmedBytes(priv.d), nB), n)
+    var sb = biToBytes(s)
+    while (sb.length < k) sb.unshift(0)
+    return sb
+  }
+
+  // Verificação RSA real: s^e mod n tem que reconstruir EM = 00 01 FF..00 ||
+  // DigestInfo(SHA-1) com o digest esperado. Nunca compara com a assinatura.
+  function rsaVerifyPkcs1Sha1(sigBytes, digest20, pub) {
+    var nB = trimmedBytes(pub.n)
+    var n = biFromBytes(nB)
+    var e = biFromBytes(trimmedBytes(pub.e))
+    var k = Math.ceil(bitLenOfBytes(nB) / 8)
+    if (sigBytes.length !== k)
+      return {
+        ok: false,
+        motivo: 'assinatura com ' + sigBytes.length + ' bytes (esperado ' + k + ')',
+      }
+    var s = biFromBytes(sigBytes)
+    if (biCmp(s, n) >= 0) return { ok: false, motivo: 'assinatura >= módulo' }
+    var em = biToBytes(biMod(biModPowBytes(sigBytes, trimmedBytes(pub.e), nB), n))
+    while (em.length < k) em.unshift(0)
+    if (em[0] !== 0x00 || em[1] !== 0x01)
+      return { ok: false, motivo: 'bloco PKCS#1 inválido (00 01 ausente)' }
+    var idx = 2
+    while (idx < em.length && em[idx] === 0xff) idx++
+    if (idx < 10) return { ok: false, motivo: 'padding 0xFF curto' }
+    if (idx >= em.length || em[idx] !== 0x00) return { ok: false, motivo: 'separador 0x00 ausente' }
+    idx++
+    var di = em.slice(idx)
+    var digestFromSig = di.length > 15 ? di.slice(15) : []
+    var expected = hexToBytes(SHA1_DIGESTINFO_PREFIX_HEX).concat(digest20)
+    if (di.length !== expected.length)
+      return {
+        ok: false,
+        motivo: 'DigestInfo com ' + di.length + ' bytes (esperado ' + expected.length + ')',
+        digest_from_signature_hex: bytesToHex(digestFromSig),
+      }
+    for (var i = 0; i < expected.length; i++) {
+      if (di[i] !== expected[i])
+        return {
+          ok: false,
+          motivo: 'DigestInfo divergente no byte ' + i,
+          digest_from_signature_hex: bytesToHex(digestFromSig),
+        }
+    }
+    return { ok: true, digest_from_signature_hex: bytesToHex(digestFromSig) }
+  }
+
+  // ------------------------------ XMLDSig NFe ----------------------------------
+
+  function c14nXml(xml) {
+    // Forma canônica restrita do envelope NFe: serialização sem espaços entre
+    // tags, um único atributo Id, sem comentários/PI. Normaliza quebras de
+    // linha (CR/CRLF → LF). O xmlns herdado é injetado por infNFeCanonicalInput.
+    return String(xml).replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+  }
+
+  function infNFeCanonicalInput(xml) {
+    // C14N inclusiva: o xmlns padrão em escopo (declarado na raiz <NFe>) entra
+    // no apex do infNFe — é sobre ESTA forma que SEFAZ calcula o digest.
+    var s = String(xml)
+    if (s.indexOf('<infNFe xmlns=') === 0) return s
+    if (s.indexOf('<infNFe') === 0)
+      return '<infNFe xmlns="' + NFE_NS + '"' + s.slice('<infNFe'.length)
+    return s
+  }
+
+  function chaveOf(xml) {
+    var m = String(xml).match(/Id="NFe(\d{44})"/)
+    return m ? m[1] : ''
+  }
+
+  function digestOfXml(xml) {
+    // extrai o infNFe (a Reference aponta só para ele) antes de canonizar
+    return sha1RawBytes(utf8Bytes(c14nXml(infNFeCanonicalInput(infNFeSubstringOf(String(xml))))))
+  }
+
+  function signedInfoOf(chave, digestB64, comXmlns) {
+    var ref =
+      '<Reference URI="#NFe' +
+      chave +
+      '"><DigestMethod Algorithm="' +
+      SHA1_ALG +
+      '"/><DigestValue>' +
+      digestB64 +
+      '</DigestValue></Reference>'
+    var body =
+      '<CanonicalizationMethod Algorithm="' +
+      C14N_ALG +
+      '"/><SignatureMethod Algorithm="' +
+      RSA_SHA1_ALG +
+      '"/>' +
+      ref
+    return comXmlns
+      ? '<SignedInfo xmlns="' + DSIG_NS + '">' + body + '</SignedInfo>'
+      : '<SignedInfo>' + body + '</SignedInfo>'
+  }
+
+  // Assina o infNFe (string da etapa 7) e devolve a NFe com a Signature enveloped.
+  function infNFeSubstringOf(xml) {
+    // Guarda de robustez: o chamador pode passar o envelope completo (NFe →
+    // infNFe → Signature). Assina/verifica SEMPRE só o infNFe (o Reference
+    // aponta para ele; digest sobre mais que isso não bate com a SEFAZ).
+    var s = String(xml)
+    var i = s.indexOf('<infNFe')
+    var j = s.lastIndexOf('</infNFe>')
+    if (i >= 0 && j > i) return s.slice(i, j + '</infNFe>'.length)
+    return s
+  }
+
+  function signInfNFe(infNFeXml, keyPem, certPem) {
+    var xml = infNFeSubstringOf(String(infNFeXml))
+    var chave = chaveOf(xml)
+    if (!chave) throw new Error('infNFe sem Id="NFe<44 dígitos>"')
+    var digest = digestOfXml(xml)
+    var digestB64 = b64Encode(digest)
+    var siCanon = signedInfoOf(chave, digestB64, true) // forma canônica (com xmlns)
+    var siDigest = sha1RawBytes(utf8Bytes(c14nXml(siCanon)))
+    var priv = parseRsaPrivateKey(keyPem)
+    var sig = rsaSignPkcs1Sha1(siDigest, priv)
+    var sigB64 = b64Encode(sig)
+    var certB64 = pemBodyOf(certPem, 'CERTIFICATE').replace(/\s+/g, '')
+    var signatureXml =
+      '<Signature xmlns="' +
+      DSIG_NS +
+      '">' +
+      signedInfoOf(chave, digestB64, false) +
+      '<SignatureValue>' +
+      sigB64 +
+      '</SignatureValue><KeyInfo><X509Data><X509Certificate>' +
+      certB64 +
+      '</X509Certificate></X509Data></KeyInfo></Signature>'
+    var posFim = xml.lastIndexOf('</infNFe>')
+    if (posFim < 0) throw new Error('infNFe sem fechamento </infNFe>')
+    var assinado = xml.slice(0, posFim) + signatureXml + xml.slice(posFim)
+    return {
+      ok: true,
+      chave: chave,
+      digest_hex: bytesToHex(digest),
+      digest_b64: digestB64,
+      signedinfo_digest_hex: bytesToHex(siDigest),
+      signature_b64: sigB64,
+      signature_xml: signatureXml,
+      assinado: assinado,
+    }
+  }
+
+  // Verificador local da assinatura enveloped. Nunca compara a assinatura com
+  // ela mesma: recalcula o digest do infNFe sem a Signature e verifica a RSA do
+  // SignedInfo com a chave PÚBLICA do certificado.
+  function verifyInfNFeSignature(assinadoXml, certPem) {
+    // ATENÇÃO: extrai a Signature DENTRO do infNFe (assim que assinado, a
+    // Signature fica ANTES do </infNFe> — enveloped). O digest recalculado é
+    // sobre o infNFe SEM a Signature (pre+pos, forma canônica).
+    var xml = String(assinadoXml)
+    var mSig = xml.match(/<Signature[\s>]/)
+    if (!mSig) return { ok: false, motivo: 'Signature ausente' }
+    var sigStart = mSig.index
+    var sigEnd = xml.indexOf('</Signature>', sigStart)
+    if (sigEnd < 0) return { ok: false, motivo: '</Signature> ausente' }
+    var sigEndFull = sigEnd + '</Signature>'.length
+    var sigBlock = xml.slice(sigStart, sigEndFull)
+    var pre = xml.slice(0, sigStart)
+    var pos = xml.slice(sigEndFull)
+    var original = pre + pos
+
+    var chave = chaveOf(original)
+    var mUri = sigBlock.match(/URI="#NFe(\d{44})"/)
+    var uriOk = !!mUri && !!chave && mUri[1] === chave
+
+    var mDv = sigBlock.match(/<DigestValue>([^<]+)<\/DigestValue>/)
+    if (!mDv) return { ok: false, motivo: 'DigestValue ausente', uri_ok: uriOk }
+    var mSv = sigBlock.match(/<SignatureValue>([^<]+)<\/SignatureValue>/)
+    if (!mSv) return { ok: false, motivo: 'SignatureValue ausente', uri_ok: uriOk }
+
+    // 1) digest recalculado do elemento assinado vs DigestValue armazenado
+    var recalc = digestOfXml(original)
+    var stored = b64Decode(mDv[1])
+    var digestOk = bytesToHex(recalc) === bytesToHex(stored)
+
+    // 2) RSA-SHA1 do SignedInfo com a chave pública do certificado
+    var mSiStart = sigBlock.indexOf('<SignedInfo')
+    var siInnerStart = sigBlock.indexOf('>', mSiStart) + 1
+    var siInnerEnd = sigBlock.indexOf('</SignedInfo>')
+    if (mSiStart < 0 || siInnerEnd < 0 || siInnerEnd <= siInnerStart)
+      return { ok: false, motivo: 'SignedInfo ausente', digest_ok: digestOk, uri_ok: uriOk }
+    var siInner = sigBlock.slice(siInnerStart, siInnerEnd)
+    var siCanon = '<SignedInfo xmlns="' + DSIG_NS + '">' + siInner + '</SignedInfo>'
+    var siDigest = sha1RawBytes(utf8Bytes(c14nXml(siCanon)))
+    var pub = rsaPubFromCertPem(certPem)
+    var ver = rsaVerifyPkcs1Sha1(b64Decode(mSv[1]), siDigest, pub)
+
+    return {
+      ok: digestOk && !!ver.ok && uriOk,
+      digest_ok: digestOk,
+      digest_recalc_hex: bytesToHex(recalc),
+      digest_stored_hex: bytesToHex(stored),
+      rsa_ok: !!ver.ok,
+      rsa_motivo: ver.motivo || '',
+      digest_from_signature_hex: ver.digest_from_signature_hex || '',
+      signedinfo_digest_hex: bytesToHex(siDigest),
+      uri_ok: uriOk,
+      uri: mUri ? mUri[0] : '',
+      chave: chave,
+    }
+  }
+
+  // Aritmética com a chave REAL do certificado: n = p·q, roundtrip modPow
+  // (2^d mod n)^e = 2 e micro-RSA conhecida (n=33, e=3, d=7).
+  function rsaRealKeyChecks(keyPem, certPem) {
+    var priv = parseRsaPrivateKey(keyPem)
+    var pub = rsaPubFromCertPem(certPem)
+    var nB = trimmedBytes(priv.n)
+    var pq = biToBytes(biMul(biFromBytes(trimmedBytes(priv.p)), biFromBytes(trimmedBytes(priv.q))))
+    var nEqPq = bytesToHex(pq) === bytesToHex(nB)
+    var x = biModPowBytes([2], trimmedBytes(priv.d), nB)
+    var deVolta = biModPowBytes(x, trimmedBytes(pub.e), trimmedBytes(pub.n))
+    var roundtrip = bytesToHex(deVolta) === '02'
+    var microAss = biToHex(biFromBytes(biModPowBytes([4], [7], [33])))
+    var microVer = biToHex(biFromBytes(biModPowBytes(hexToBytes(microAss), [3], [33])))
+    var microOk = microAss === '10' && microVer === '04'
+    return {
+      ok: nEqPq && roundtrip && microOk,
+      n_eq_pq: nEqPq,
+      modpow_roundtrip_2: roundtrip,
+      micro_rsa: microOk,
+      modulus_bits: bitLenOfBytes(nB),
+    }
+  }
+
+  // ------------------------------ auto-teste (vetores) -------------------------
+
+  function dsigSelfTest() {
+    var fails = []
+    function eq(name, got, want) {
+      if (got !== want) fails.push(name + ' got=' + got + ' want=' + want)
+    }
+    eq('sha1-empty', bytesToHex(sha1RawBytes([])), 'da39a3ee5e6b4b0d3255bfef95601890afd80709')
+    eq(
+      'sha1-abc',
+      bytesToHex(sha1RawBytes(utf8Bytes('abc'))),
+      'a9993e364706816aba3e25717850c26c9cd0d89d',
+    )
+    eq('utf8-tilde', bytesToHex(utf8Bytes('ã')), 'c3a3')
+    eq('b64-roundtrip', bytesToHex(b64Decode(b64Encode([0, 1, 2, 250, 251]))), '000102fafb')
+    eq(
+      'bi-mul-ffffffff',
+      biToHex(biMul(biFromHex('ffffffff'), biFromHex('ffffffff'))),
+      'fffffffe00000001',
+    )
+    var dr1 = biDivRem(biFromHex('100000000'), biFromHex('ffffffff'))
+    eq('bi-div-2p32', biToHex(dr1.q) + '/' + biToHex(dr1.r), '1/1')
+    var dr2 = biDivRem(biFromHex('fffffffe00000001'), biFromHex('ffffffff'))
+    eq('bi-div-quadrado', biToHex(dr2.q) + '/' + biToHex(dr2.r), 'ffffffff/0')
+    eq('bi-modpow-2p13-100', biToHex(biFromBytes(biModPowBytes([2], [13], [100]))), '5c')
+    eq('bi-modpow-e65537', biToHex(biFromBytes(biModPowBytes([3], [1, 0, 1], [17]))), '03')
+    eq('micro-rsa-assina', biToHex(biFromBytes(biModPowBytes([4], [7], [33]))), '10')
+    eq('micro-rsa-verifica', biToHex(biFromBytes(biModPowBytes([0x10], [3], [33]))), '04')
+    eq('c14n-crlf', c14nXml('<a>\r\n<x>1</x>\r</a>'), '<a>\n<x>1</x>\n</a>')
+    return fails
+  }
+
+  if (typeof globalThis !== 'undefined' && globalThis) {
+    globalThis.__nfeXmlDsig = {
+      c14nXml: c14nXml,
+      utf8Bytes: utf8Bytes,
+      sha1RawBytes: sha1RawBytes,
+      parseRsaPrivateKey: parseRsaPrivateKey,
+      rsaPubFromCertPem: rsaPubFromCertPem,
+      signInfNFe: signInfNFe,
+      verifyInfNFeSignature: verifyInfNFeSignature,
+      rsaRealKeyChecks: rsaRealKeyChecks,
+      dsigSelfTest: dsigSelfTest,
+    }
+  }
+})()

@@ -778,6 +778,7 @@ routerAdd(
 
     // ---------- etapa 6: montagem do envelope 4.00 (sem transmitir) ----------
     guard()
+    var det7 = null
     stage(7, function () {
       if (!H)
         return {
@@ -786,19 +787,102 @@ routerAdd(
         }
       if (!company) return { ok: false, motivo: 'empresa ausente — etapa anterior falhou' }
       if (!sale) return { ok: false, motivo: 'venda ausente — etapa anterior falhou' }
-      var det = H.montarEnvelope400({
+      det7 = H.montarEnvelope400({
         company: company,
         sale: sale,
         emitter: emitter,
         saleId: saleId,
       })
       return {
-        ok: !!det.ok,
-        motivo: det.motivo || '',
-        chave_len: String(det.chave || '').length,
-        tamanho_xml: String(det.xml || '').length,
-        prefixo_xml: String(det.xml || '').slice(0, 100),
-        violacoes: det.violacoes || [],
+        ok: !!det7.ok,
+        motivo: det7.motivo || '',
+        chave_len: String(det7.chave || '').length,
+        tamanho_xml: String(det7.xml || '').length,
+        prefixo_xml: String(det7.xml || '').slice(0, 100),
+        violacoes: det7.violacoes || [],
+      }
+    })
+
+    // ---------- etapa 8 (Peça 2b): assinatura XMLDSig + verificador local ----------
+    // 0.0.409 — assina o infNFe da etapa 7 (RSA-SHA1 PKCS#1 v1.5 + C14N + digest
+    // SHA-1) com a chave privada extraída na etapa 6 e VALIDA localmente: digest
+    // recalculado vs DigestValue e RSA real do SignedInfo com a chave PÚBLICA do
+    // certificado. Nada sai daqui — zero rede.
+    var D = null
+    guard()
+    stage(8, function () {
+      if (!det7 || !det7.ok || !det7.xml)
+        return { ok: false, motivo: 'envelope 4.00 ausente — etapa 7 falhou' }
+      if (!certAberto || !certAberto.key || !certAberto.cert)
+        return { ok: false, motivo: 'chave/certificado ausentes — etapa 6 falhou' }
+      // carregamento do módulo SEMPRE do disco (mesmo padrão das etapas 5/7):
+      // o runtime não executa bibliotecas no boot e globalThis velho teria
+      // código antigo.
+      var candsD = ['pb_hooks/nfe_xmldsig_pb.pb.js', 'pb_hooks/nfe_xmldsig.pb.js']
+      var fonteD = ''
+      for (var cd = 0; cd < candsD.length && !D; cd++) {
+        try {
+          var srcD = toTextoJs($os.readFile(candsD[cd]))
+          if (srcD.length > 100) {
+            ;(0, eval)(srcD)
+            if (
+              globalThis &&
+              globalThis.__nfeXmlDsig &&
+              typeof globalThis.__nfeXmlDsig.signInfNFe === 'function'
+            ) {
+              D = globalThis.__nfeXmlDsig
+              fonteD = 'eval sob demanda (' + candsD[cd] + ')'
+            } else {
+              fonteD = 'eval ok mas globalThis.__nfeXmlDsig ausente (' + candsD[cd] + ')'
+            }
+          } else {
+            fonteD = 'leitura curta (' + candsD[cd] + ', len=' + srcD.length + ')'
+          }
+        } catch (errEvalD) {
+          fonteD = 'eval falhou em ' + candsD[cd] + ': ' + String(errEvalD).slice(0, 120)
+        }
+      }
+      if (!D)
+        return {
+          ok: false,
+          motivo:
+            'módulo XMLDSig indisponível — ' + String(fonteD || 'nenhuma tentativa').slice(0, 160),
+        }
+      // 1) vetores internos do módulo (hashes, big-int, C14N)
+      var vetores = ''
+      try {
+        var falhasD = D.dsigSelfTest()
+        vetores = falhasD && falhasD.length > 0 ? 'FALHAS: ' + falhasD.join(' | ') : 'ok 12/12'
+      } catch (errVetD) {
+        vetores = 'erro: ' + String(errVetD).slice(0, 160)
+      }
+      // 2) aritmética com a chave REAL (n=p·q, modPow roundtrip, micro-RSA)
+      var reais = null
+      try {
+        reais = D.rsaRealKeyChecks(certAberto.key, certAberto.cert)
+      } catch (errReal) {
+        reais = { ok: false, motivo: String(errReal).slice(0, 160) }
+      }
+      // 3) assina o infNFe da etapa 7 (não altera det7 — nada transmite)
+      var ass = D.signInfNFe(det7.xml, certAberto.key, certAberto.cert)
+      // 4) verificador local: digest + RSA pública sobre o XML assinado
+      var ver = D.verifyInfNFeSignature(ass.assinado, certAberto.cert)
+      var okFinal = !!ver.ok && vetores === 'ok 12/12' && !!reais.ok
+      return {
+        ok: okFinal,
+        motivo: okFinal
+          ? 'assinatura XMLDSig gerada e verificada localmente (digest + RSA-SHA1 pública)'
+          : ver.ok
+            ? 'assinatura ok mas vetores/aritmética falharam (' + String(vetores) + ')'
+            : 'verificação local falhou: ' + String(ver.motivo || '').slice(0, 140),
+        fonte_modulo: fonteD,
+        vetores: vetores,
+        aritmetica_chave_real: reais,
+        chave_acesso: ass.chave,
+        digest_b64: ass.digest_b64,
+        signature_len: String(ass.signature_b64 || '').length,
+        signedinfo_digest_hex: ass.signedinfo_digest_hex,
+        verificador: ver,
       }
     })
 
